@@ -548,7 +548,7 @@ TA 零结算修复、PAI C 组实际秒改价、完整表达式对 Harness 开�
 | Wan3 旧任务 410 | task 158 SUCCESS 100%，finish 11-25 01:03:34，channel 81，`wan3-480p-second-1`，quota 80,000；settlement 15676 settled $0.16（UUID `54159f04...`）；结果 URL 仍存。CDN HEAD→404，供应商 metadata GET→200，供应商 `/content`→502，旧 task token 的网关 content→401。无 purge 记录。 | 直接供应商存储/留存策略 | 要供应商 TTL/删除事件；我方补本地留存/归档策略，不能依赖供应商 URL |
 | Nano 历史 | 所有 Nano settlement 均为 settled：1K 21/$0.189、2K 5/$0.045、2.1 4K 4/$0.044、Pro 1K/2K/4K $0.064/$0.064/$0.048；无 pending/failed。11-27/28 两次 1K 成功 $0.009（15990 有 `hrq_banana_mime_20261127`；16060 无 Harness ID），两次 301 见上，无 4K。历史 4K：11-25 05:35 settled $0.011（109.5s）；11-20 16:46 500、11-24 16:41 Pro2K 524，quota 0。 | 历史超时为我方代理/供应商延迟（已修）；301 为供应商 | 补 Harness UUID；确认 11-28 成功单无 ID 的原因；保留 600s 超时 |
 | 40,594 tokens | settlement/ledger/logs/tasks 中无精确 40594。最近为 settlement 16015，request `202611280714...`，UUID `dea1f3cc...`，40,105+485=40,590，`usage_source=upstream`；ledger usage 3655/cost 3656 均 40,590；B1/B3 一致，$0.0004198147。另 40,602（UUID `e9a5da1d...`）也为 upstream。 | 未知 | 要 Harness 给精确 request/UUID；若为 40,590，说明 4 token 差异 |
-| TVC 4 UUID/8 请求 | 4 个 UUID 在 settlements/ledger/logs/tasks 均 0 行；8 个网关 request_id 各自 3 条 type=5 日志（共 24，quota 0）；无 type=2 扣费、无 settlement/ledger/task。原 15 号文档记录的“¥0.52×8 预扣/退款”数据库未持久化。 | 我方（UUID/退款未落库；80/82 abilities 过宽）+ 直接供应商 69 503 | 绝不能编造 UUID 映射；补数据库退款流水/财务证据；收窄 abilities；要 Harness 给 UUID 时间戳 |
+| TVC 4 UUID/8 请求 | 4 个 UUID 在 settlements/ledger/logs/tasks 均 0 行；8 个网关 request_id 各自 3 条 type=5 日志（共 24，quota 0）；无 type=2 扣费、无 settlement/ledger/task。15 号文档的“USD 0.52×8 预扣/退款”已校正为：按 `PreConsumeBilling` → `DoRequest` 顺序可证预扣发生，失败后进入异步 `BillingSession.Refund`；数据库不保存预扣/退款流水，不能单独证明退款完成。 | 我方（预扣/退款无持久化审计；UUID 未落库；80/82 abilities 过宽）+ 直接供应商 69 503 | 绝不能编造 UUID 映射；退款完成需服务端日志/余额基线取证；补持久化审计属 P1-B；收窄 abilities；要 Harness 给 UUID 时间戳 |
 | 11-28 8 笔 400 | 3 笔 12:47 + 5 笔 09:51-09:53，全部 channel 69 `once-1`，同 400 `MODEL_DISABLED`（4-5），quota 0；tasks/settlements/ledger 0。 | 直接供应商；我方目录继续广告 | 供应商修复/替代路由；无法恢复则精确下架 |
 | A3 | `HarnessCatalog` v12：chat30/video49/image10/plan17/audio0；106 candidates，全部有价（`/api/pricing` 106）；21 启用渠道、145 启用 abilities，无禁用。路由顺序 chat 64/79/65/84/73/72/75/74/76/77，video 68/67/78/81/83，image 70/71，plan 66/69/80/82。Entitlement：`GET /v1/models` + JWT `gateway.catalog.read` + ETag/304。Failover trace log 99628：ch69 503→ch80 503→ch82 503，无扣费。 | 不适用（目录/运营证据） | 下架后重拉 A3；补 real JWT/304；补同步日志留存 |
 
@@ -564,7 +564,7 @@ TA 零结算修复、PAI C 组实际秒改价、完整表达式对 Harness 开�
 - A2 隔离：`HarnessMediaLedgerSubjectAllowlist` / `HarnessMediaLedgerModelAllowlist`，精确匹配、逗号/换行分隔；全局开关仍默认关闭；任务按提交时决策冻结。
 - Kling input/output：输入组件使用 `input_video_second` basis，输出仍 `video_second`；`input_video_second` 属待 Harness allowlist 确认的新增枚举，未开启账本前不生效。
 - PAI C 差异测试：B1 输出 8s upstream、B3 请求 10s request、金额不变。
-- 76 模型矩阵：Video 49（A14/B19/C8/D8）+ Plan 17 + Image 10，逐模型走对应派生路径。
+- 76 模型矩阵：Video 49（A14/B19/C8/D8）+ Plan 17 + Image 10，逐模型名称覆盖；首版使用组级代表表达式，生产真实表达式拓扑修订见 §10.14。
 - ignored_models 回归：手动移除 + 精确忽略后，下一轮同步不会重新加回。
 - CI：backend job 增加 MySQL 8.2 与 PostgreSQL 15 service 和 `TEST_*_DSN`。
 
@@ -577,3 +577,47 @@ TA 零结算修复、PAI C 组实际秒改价、完整表达式对 Harness 开�
 - 数据库：ledger 4002 行；`HarnessMediaLedgerEnabled` 不存在，账本关闭
 - 未执行：Nano 301 真实复测、Seedance MODEL_DISABLED 真实复测、Harness JWT B1/B3、付费上游调用
 - 回滚：恢复上述 compose 备份并重建旧镜像 `harness-api-20261129-55ac744`（再前为 `harness-api-20261128-c5544b5`）
+
+### 10.14 完整 CI 与生产计费配置审计（2026-11-29）
+
+**完整 CI 首次全绿**
+
+- 手动 `workflow_dispatch` run `46250994065`，提交 `5b870d7b8`；前端 typecheck/test、后端 vet/build/test 全部通过。
+- 后端实际运行 MySQL `8.2.0` 与 PostgreSQL `15.20`；`TEST_MYSQL_DSN` / `TEST_POSTGRES_DSN` 生效，不是跳过。
+- 首次失败的 `TestDeleteRedemptionBatch/mysql|postgres` 是测试库隔离问题：CI 的多个 Go 测试包共享 `newapi_test`，该用例却断言库为空。已改为外部数据库每条用例独立建库，并补充 `Option` 迁移与 legacy token 截止时间初始化；业务代码未改。
+- 该用例 SQLite 定向通过；完整 CI 在 Linux/MySQL/PostgreSQL 通过。
+
+**JWT → allowlist 链路补测**
+
+- 新增 `TestHarnessJWTSetsVerifiedSubjectForMediaLedger`：真实签名 JWT 经 `HarnessJWT` 校验并映射 service token 后，`ContextKeyHarnessSubject` 被写入；同一请求调用 `GenRelayInfo` 后 `MediaLedgerEnabled=true`。
+- 新增 `TestHarnessJWTMediaAllowlistRejectsMismatchedIdentity`：表驱动覆盖 subject 不匹配、model 不匹配、非 JWT 调用者无 verified subject 三种拒绝场景，均断言 `MediaLedgerEnabled=false`。
+- 新增 `TestMediaLedgerAllowlistControlsB1B3` 与 `TestMediaLedgerAllowlistControlsSyncImageB1B3`：把 allowlist 决策冻结到 task/同步请求后，正例断言 B1 `media_usage` + B3 quantity/components 存在；反例即使携带 facts，也断言 B1 无 `media_usage`、B3 保持 `token` 且无数量/组件。
+- 尚未执行：JWT 驱动真实上游媒体请求后查询生产 B1/B3。原因是生产媒体开关仍关闭、未做新的付费上游调用；该段仍属于开启前的联调验收项，不能写成已通过。
+
+**生产 `billing_mode` / `billing_expr` 只读审计**
+
+审计方式：只读生产 options（`billing_setting.billing_mode`、`billing_setting.billing_expr`、`billing_setting.plugin_billing_expr`），不改配置、不调用上游。当前值：
+
+| 配置 | 数量/状态 |
+| --- | --- |
+| `billing_mode` | 140 项：`tiered_expr` 122、`ratio` 18 |
+| `billing_expr` | 122 项 |
+| `plugin_billing_expr` | `{}` |
+
+76 个 media 模型与真实计费模式对应关系：
+
+| 池/组 | 数量 | 生产模式 | 真实表达式拓扑 |
+| --- | ---: | --- | --- |
+| Video A | 14 | 全部 `tiered_expr` | `output_seconds`；其中 Kling with-video 2 个同时含 `input_seconds`，happyhorse edit 1 个 tier 名为 `video_edit_seconds` |
+| Video B | 19 | 全部 `tiered_expr` | 含 `reference_seconds` 的条件式，参考秒存在时按请求秒+参考秒 |
+| Video C | 8 | **全部 `ratio`** | 无 `billing_expr`，沿用 ModelPrice × 请求秒；当前 B3 继续按请求秒解释 |
+| Video D | 8 | `tiered_expr` | MiniMax 4 + muse 1 + flash 720p-second-2 为 `seconds`；flash 480p-second-1、720p-second-1 实为 reference-aware 表达式，走 B 组派生分支 |
+| Plan | 17 | 全部 `tiered_expr` | 全部 `tier("per_video", 常量)` |
+| Image | 10 | **全部 `ratio`** | 无 `billing_expr`；GPT Image 与 Nano Banana 均沿用既有 ModelPrice/倍率路径 |
+
+审计结论：
+
+- 76 个模型全部存在于 `billing_mode`；不存在“模型无计费模式”的静默缺口。
+- 已新增受版本管理的 76 行 fixture `service/testdata/media_model_matrix.json`（标注来源与 2026-11-29 只读快照）：逐模型保存 `pool/group/model/mode/expr`。`TestMediaModelCoverageManifest` 现在逐模型校验模式、表达式可编译、`ExprHash`/`ExprVersion` 透传、真实派生分支，并覆盖 A 组 Kling with-video 的 `input_video_second` 组件和 D 组两个 Flash second-1 的 requested+reference 分支；模型集合缺/多、模式或拓扑漂移都会失败。
+- 该测试锁定的是**计费模式/表达式拓扑与 B3 派生分支一致性**（fixture 只是当前生产配置快照）；生产单价调整后应同步更新 fixture，不能把 fixture 当成线上实时价格源。
+- 未发现需要改代码的配置错配。Video C 的 8 个 ratio 模型按既有“请求秒、金额不变”口径处理，不纳入本期改价。

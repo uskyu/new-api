@@ -49,17 +49,19 @@ TVC 侧提供了 4 个 Harness 订单 UUID：
 
 ### 1.3 费用与账本
 
-- 每次提交都发生临时预扣 **¥0.52**。
-- 8 次合计临时预扣 **¥4.16**。
-- 8 次均在失败后执行退款，**最终净扣费 ¥0**。
+- 每次提交都发生临时预扣 **USD 0.52**。依据是 `relay/relay_task.go` 的提交顺序：`PreConsumeBilling` 在 `DoRequest` 之前；24 条上游渠道失败日志证明 8 次请求都已经越过预扣并实际发出上游请求。
+- 8 次合计临时预扣 **USD 4.16**。
+- 8 次失败后都进入退款路径（`controller/relay.go` 的 `RefundFailedRequestBilling` → `service/billing_session.go` 的 `BillingSession.Refund`）；退款是异步执行。
+- **数据库不持久化预扣/退款流水**：钱包预扣/退款只修改 `users.quota`，令牌预扣/退款只修改 `tokens.remain_quota/used_quota`，`BillingSession.Refund` 失败也只写应用日志；没有 logs、ledger 或审计表记录。只有订阅计费可能留下 `subscription_pre_consume_records.status=refunded`，TVC 未显示使用订阅。
+- 因此数据库能证明“没有成功消费的 type=2/task/settlement/ledger 行”，但不能单独证明“退款已成功完成”；退款凭证需服务端日志或余额时间序列，当前数据库证据缺失。
 - 数据库该 10 秒窗口 `tasks=0`。
-- 数据库 `logs` 中 24 条 `type=5` 渠道错误日志（8×3），全部 `quota=0`。
+- 数据库 `logs` 中 24 条 `type=5` 渠道错误日志（8×3），全部 `quota=0`；`type=5` 是失败渠道尝试日志，不是费用凭证。
 - 该窗口 `harness_settlements` 的 4 条记录属于同时间窗内无关的 `deepseek-flash` 调用，不是 TVC 订单。
 - TVC 订单没有正式 B1 usage 事件和 B3 cost 事件。
 
 对外表述应为：
 
-> 八次请求均发生过临时预扣，但失败后已全部退款，最终没有实际扣费；未创建视频任务，也没有 B1/B3 正式账本记录。
+> 八次请求按代码顺序发生过临时预扣，失败后都进入了异步退款路径；数据库没有预扣/退款流水，也确认没有成功消费、任务或 B1/B3 正式账本记录。退款完成需以服务端日志或余额基线另行取证，不能仅凭数据库断言。
 
 ### 1.4 逐 UUID 对应说明
 
