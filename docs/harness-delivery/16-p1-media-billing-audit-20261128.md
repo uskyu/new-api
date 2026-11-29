@@ -4,7 +4,7 @@
 **生产基线**：`harness-api-20261127-7868b83`，A3 `catalog_version=v12`。\
 **审计范围**：media 池 76 个条目（video 49 + plan 17 + image 10）；按唯一模型 ID 去重后同为 76 个。\
 **数据来源**：生产只读 `billing_setting.billing_expr` / `ModelPrice` / `ModelRatio` / `abilities` / `channels` / `harness_settlements` / `harness_ledger_events`，本地代码与生产日志；未对 76 个模型逐个付费调用。\
-**P1-A 状态**：2026-11-28 冻结；A1 已合并 `c6ae2a125`；A2 第一切片已合并并部署，2026-11-29 生产当前镜像 `harness-api-20261129-4a90023`（媒体开关关闭）；A2 整体未验收；PostgreSQL 待补。冻结基线、wire 契约与验收矩阵见 §10。
+**P1-A 状态**：2026-11-28 冻结；A1 已合并 `c6ae2a125`；P1-A 最终研发收口镜像 `harness-api-20261129-82ca8c4` 已于 2026-11-29 部署（媒体开关关闭）；研发收口完成，A2 仍待 Harness 联合验收。冻结基线、wire 契约与验收矩阵见 §10。
 
 ## 1. 结论
 
@@ -655,5 +655,23 @@ TA 零结算修复、PAI C 组实际秒改价、完整表达式对 Harness 开�
 
 - 代码提交：`82ca8c448`（`fix(harness): close media reference, error, and ledger isolation gaps`）。
 - GHCR 镜像：`ghcr.io/uskyu/new-api:harness-api-20261129-82ca8c4`，digest `sha256:28272445731e913fca7081c611e42229ffaba2b0efa2b89ce8d006cacf7649da`。
-- 生产媒体账本开关保持关闭；本轮不部署、不执行付费上游调用。
+- 生产媒体账本开关保持关闭；生产已部署本镜像，未执行付费上游调用。
 - P1-B（pending/幂等/未知受理/异常退款状态机）和 TA ZeroSettlement 仍冻结，不在本轮修复。
+
+### 10.16 生产部署与冒烟（2026-11-29）
+
+**部署**
+
+- 镜像：`ghcr.io/uskyu/new-api:harness-api-20261129-82ca8c4`，pull digest `sha256:28272445731e913fca7081c611e42229ffaba2b0efa2b89ce8d006cacf7649da`。
+- 回滚基准：compose 备份 `/opt/new-api/backups/docker-compose.yml.before-p1afinal-20261129-162108`，数据库备份 `/opt/new-api/backups/newapi_db_before-p1afinal-20261129-162108.sql.gz`；旧镜像 `harness-api-20261129-4a90023`。
+- 容器：new-api 已重建，状态 `running` / `healthy`；版本头 `X-New-Api-Version: harness-api-20261129-82ca8c4`。
+
+**冒烟**
+
+- `/api/status` 200；`/api/pricing` 200。
+- 普通 sk 调用不存在的模型：503 `model_not_found`，原有契约保持。
+- 普通 sk `/v1/videos` 缺 prompt：400 `invalid_request`，确认 P0.2 稳定码没有破坏普通调用者；Harness stable `request_invalid` 依赖真实 JWT，生产侧未强行伪造测试（本地 CI 已覆盖）。
+- `/internal/v1/gateway/health` 无凭证：401 contract。
+- `harness_ledger_events` 4014 行；`HarnessMediaLedgerEnabled` 等媒体开关 options 不存在，媒体账本保持关闭。
+- 部署后日志未发现 panic/fatal/migration failed/data too long。
+- 未执行付费上游调用。
