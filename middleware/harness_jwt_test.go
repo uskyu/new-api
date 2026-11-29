@@ -487,6 +487,74 @@ func TestHarnessJWTPassesThroughWhenDisabled(t *testing.T) {
 	assert.False(t, ok)
 }
 
+// TestHarnessJWTClearsUnverifiedHarnessCorrelation pins the isolation boundary
+// between RequestId and HarnessJWT: RequestId copies the correlation headers
+// before any credential is checked, so the two pass-through branches must erase
+// them again. Otherwise any sk- caller could forge the ids and enter the
+// platform settlement feed as a Harness request.
+func TestHarnessJWTClearsUnverifiedHarnessCorrelation(t *testing.T) {
+	db := setupHarnessJWTTestDB(t)
+	serviceToken := createHarnessServiceToken(t, db, "harness-gateway", common.TokenStatusEnabled)
+	signer := newHarnessTestSigner(t, "kid-clear-correlation")
+	jwks := newHarnessTestJWKS(t, signer.jwks())
+
+	for _, test := range []struct {
+		name          string
+		jwksURL       string
+		authorization string
+	}{
+		{
+			name:          "non-JWT caller",
+			jwksURL:       jwks.server.URL,
+			authorization: "Bearer sk-" + serviceToken.Key,
+		},
+		{
+			name:          "JWT integration disabled",
+			jwksURL:       "",
+			authorization: "Bearer " + signer.token(t, harnessTestClaims()),
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			setupHarnessJWTOptions(t, test.jwksURL, fmt.Sprintf(`{"harness-gateway": %d}`, serviceToken.Id))
+
+			gin.SetMode(gin.TestMode)
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			c.Request.Header.Set("Authorization", test.authorization)
+			c.Request.Header.Set(HarnessRequestIdHeader, "hrq_forged_unverified")
+			c.Request.Header.Set(HarnessRunIdHeader, "run_forged_unverified")
+
+			RequestId()(c)
+			require.Equal(t, "hrq_forged_unverified", GetHarnessRequestId(c),
+				"RequestId copies the headers before authentication runs")
+			require.Equal(t, "run_forged_unverified", GetHarnessRunId(c))
+
+			HarnessJWT()(c)
+
+			assert.False(t, c.IsAborted())
+			assert.Equal(t, http.StatusOK, recorder.Code)
+			_, ok := GetHarnessPrincipal(c)
+			assert.False(t, ok)
+			_, ok = c.Get(HarnessRequestIdContextKey)
+			assert.False(t, ok, "the copied gin key must be removed")
+			_, ok = c.Get(HarnessRunIdContextKey)
+			assert.False(t, ok, "the copied gin key must be removed")
+			assert.Empty(t, GetHarnessRequestId(c))
+			assert.Empty(t, GetHarnessRunId(c))
+			assert.Empty(t, c.Request.Context().Value(HarnessRequestIdContextKey))
+			assert.Empty(t, c.Request.Context().Value(HarnessRunIdContextKey))
+			assert.Empty(t, common.GetContextKeyString(c, constant.ContextKeyHarnessSubject))
+			assert.Equal(t, test.authorization, c.Request.Header.Get("Authorization"),
+				"a normal caller keeps its credential untouched")
+			assert.NotEmpty(t, c.GetString(common.RequestIdKey),
+				"the ordinary gateway request id is not affected")
+			assert.NotEmpty(t, recorder.Header().Get(NewAPIRequestIdHeader))
+			assert.Equal(t, 0, jwks.fetchCount(), "neither branch may reach the JWKS endpoint")
+		})
+	}
+}
+
 func TestRequireHarnessScopeRejectsMissingScope(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()

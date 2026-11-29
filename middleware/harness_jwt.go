@@ -59,6 +59,25 @@ func GetHarnessPrincipal(c *gin.Context) (HarnessPrincipal, bool) {
 	return principal, ok
 }
 
+// clearUnverifiedHarnessCorrelation removes the correlation ids RequestId copied
+// from the inbound headers. RequestId runs before this middleware and cannot
+// know whether the caller is a verified Harness platform, so any sk- client
+// could otherwise attach arbitrary request/run ids and appear in the platform's
+// settlement feed (B1/B3). Only HarnessJWT can establish that the ids belong to
+// the platform, so the non-Harness and disabled branches erase them from both
+// surfaces the rest of the request reads: the gin keys and the request context.
+func clearUnverifiedHarnessCorrelation(c *gin.Context) {
+	delete(c.Keys, HarnessRequestIdContextKey)
+	delete(c.Keys, HarnessRunIdContextKey)
+	if c.Request == nil {
+		return
+	}
+	ctx := c.Request.Context()
+	ctx = context.WithValue(ctx, HarnessRequestIdContextKey, "")
+	ctx = context.WithValue(ctx, HarnessRunIdContextKey, "")
+	c.Request = c.Request.WithContext(ctx)
+}
+
 // HarnessJWT converts a Harness-issued RS256 JWT into the internal service
 // token it maps to, so the existing TokenAuth middleware keeps enforcing every
 // token rule (IP allowlist, user status, group ratio, quota, resource pools).
@@ -68,11 +87,13 @@ func HarnessJWT() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		credential, ok := harnessJWTCredential(c.Request.Header.Get("Authorization"))
 		if !ok {
+			clearUnverifiedHarnessCorrelation(c)
 			c.Next()
 			return
 		}
 		config := setting.GetHarnessAuthConfig()
 		if !config.Enabled() {
+			clearUnverifiedHarnessCorrelation(c)
 			c.Next()
 			return
 		}

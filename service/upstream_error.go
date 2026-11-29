@@ -10,8 +10,10 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	taskdto "github.com/QuantumNous/new-api/dto"
 	kittypes "github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/gin-gonic/gin"
 )
 
 const (
@@ -189,6 +191,16 @@ func ClassifyTaskUpstreamFailure(status int, header http.Header, body []byte, mo
 
 // NormalizeTaskErrorContract upgrades a local task validation error to the
 // stable contract codes without touching an already classified error.
+// NormalizeTaskErrorForCaller applies the Harness stable task error contract
+// only to requests that arrived through a verified Harness JWT. Ordinary
+// sk-token callers keep the legacy task error codes.
+func NormalizeTaskErrorForCaller(c *gin.Context, taskErr *taskdto.TaskError) {
+	if c == nil || taskErr == nil || common.GetContextKeyString(c, constant.ContextKeyHarnessSubject) == "" {
+		return
+	}
+	NormalizeTaskErrorContract(taskErr)
+}
+
 func NormalizeTaskErrorContract(taskErr *taskdto.TaskError) {
 	if taskErr == nil || IsStableTaskErrorCode(taskErr.Code) {
 		return

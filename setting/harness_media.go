@@ -18,19 +18,20 @@ const (
 	// gating only the wire would still change event counts and record versions.
 	HarnessMediaLedgerOptionKey = "HarnessMediaLedgerEnabled"
 
-	// HarnessMediaLedgerSubjectAllowlistOptionKey narrows the switch to verified
-	// Harness subjects. Values are comma or newline separated and matched exactly
-	// (trimmed, case-sensitive). An empty value places no subject restriction,
-	// but it never enables the ledger by itself: the switch above must be on.
+	// HarnessMediaLedgerSubjectAllowlistOptionKey is required whenever the
+	// switch above is on. Values are comma or newline separated and matched
+	// exactly (trimmed, case-sensitive). An empty value denies every caller:
+	// the global switch alone must never enable fact capture (fail-closed).
 	//
 	// A configured subject list also excludes non-Harness callers, which carry no
 	// verified subject, so they cannot capture media facts by accident.
 	HarnessMediaLedgerSubjectAllowlistOptionKey = "HarnessMediaLedgerSubjectAllowlist"
 
-	// HarnessMediaLedgerModelAllowlistOptionKey narrows the switch to origin
-	// models. Values follow the same comma/newline separated, trimmed,
-	// case-sensitive exact-match rules. Every configured list must match: with
-	// both lists set, both the subject and the model are required.
+	// HarnessMediaLedgerModelAllowlistOptionKey optionally narrows the switch to
+	// origin models. Values follow the same comma/newline separated, trimmed,
+	// case-sensitive exact-match rules. An empty value places no model
+	// restriction for an allowed subject; a configured value additionally
+	// requires the origin model to match.
 	HarnessMediaLedgerModelAllowlistOptionKey = "HarnessMediaLedgerModelAllowlist"
 )
 
@@ -48,11 +49,12 @@ func HarnessMediaLedgerEnabled() bool {
 }
 
 // HarnessMediaLedgerEnabledFor decides whether this relay may capture media
-// facts. The global switch must be on. An empty allowlist does not restrict
-// anything, so with both lists empty every caller keeps the previous global-on
-// behavior. A configured list requires an exact match from the corresponding
-// identity; an unverified caller has an empty subject and therefore fails a
-// configured subject list.
+// facts. The global switch must be on and a non-empty subject allowlist must
+// contain the caller's verified subject; otherwise the decision is false
+// (fail-closed). Once the subject matches, an empty model allowlist leaves
+// models unrestricted, while a configured list must also contain the origin
+// model. An unverified caller has an empty subject, which can never match a
+// parsed list because parsing drops empty entries.
 func HarnessMediaLedgerEnabledFor(subject, model string) bool {
 	common.OptionMapRWMutex.RLock()
 	var enabledRaw, subjectRaw, modelRaw string
@@ -68,17 +70,16 @@ func HarnessMediaLedgerEnabledFor(subject, model string) bool {
 		return false
 	}
 	subjects := harnessMediaLedgerAllowlist(subjectRaw)
+	if len(subjects) == 0 {
+		// The switch is on but no subject was allowlisted. A global-on flag is
+		// not an authorization: without a named subject every caller is denied.
+		return false
+	}
+	if !slices.Contains(subjects, subject) {
+		return false
+	}
 	models := harnessMediaLedgerAllowlist(modelRaw)
-	if len(subjects) == 0 && len(models) == 0 {
-		return true
-	}
-	if len(subjects) > 0 && !slices.Contains(subjects, subject) {
-		return false
-	}
-	if len(models) > 0 && !slices.Contains(models, model) {
-		return false
-	}
-	return true
+	return len(models) == 0 || slices.Contains(models, model)
 }
 
 // harnessMediaLedgerAllowlist splits an allowlist option into trimmed, non-empty

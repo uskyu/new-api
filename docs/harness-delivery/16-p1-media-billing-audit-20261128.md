@@ -621,3 +621,37 @@ TA 零结算修复、PAI C 组实际秒改价、完整表达式对 Harness 开�
 - 已新增受版本管理的 76 行 fixture `service/testdata/media_model_matrix.json`（标注来源与 2026-11-29 只读快照）：逐模型保存 `pool/group/model/mode/expr`。`TestMediaModelCoverageManifest` 现在逐模型校验模式、表达式可编译、`ExprHash`/`ExprVersion` 透传、真实派生分支，并覆盖 A 组 Kling with-video 的 `input_video_second` 组件和 D 组两个 Flash second-1 的 requested+reference 分支；模型集合缺/多、模式或拓扑漂移都会失败。
 - 该测试锁定的是**计费模式/表达式拓扑与 B3 派生分支一致性**（fixture 只是当前生产配置快照）；生产单价调整后应同步更新 fixture，不能把 fixture 当成线上实时价格源。
 - 未发现需要改代码的配置错配。Video C 的 8 个 ratio 模型按既有“请求秒、金额不变”口径处理，不纳入本期改价。
+
+### 10.15 P1-A 最终研发收口（2026-11-29）
+
+本轮不修改计费公式、金额、扣费或退款逻辑，只修媒体账本解释/来源、错误响应和账本入口隔离。
+
+**代码修复**
+
+| 缺口 | 修复 |
+| --- | --- |
+| B 组无参考视频 | `harnessTaskMediaBilling` 在 reference 事实缺失时输出 requested 数量与 requested 组件；显式 `reference_seconds=0` 保留为 request 事实并输出零值 reference 组件；不再把未知 reference 伪造成 0 |
+| Reference 来源 | 提交阶段正数 reference 为 `estimated`，显式 0 为 `request`；完成阶段 `reference_seconds`/`input_seconds` 为 `upstream` |
+| 插件 429 | 进入插件错误渲染前设置 `Retry-After`：合法插件显式值 > 合法上游值 > 60 秒；插件值同样做长度/CRLF/delta-seconds 或 HTTP-date 校验 |
+| 非 JWT correlation | `RequestId` 复制的 Harness header 在非 JWT/未启用 JWT 分支被清除；同步结算 correlation 再校验已验证 subject；普通 sk 请求不生成 Harness B1/B3 事件 |
+
+**兼容性规则**
+
+- Harness 已验证 subject 使用 `request_invalid` 等稳定任务错误码；普通 sk 保留原有非空 `invalid_request`，空错误码补为 `invalid_request`。
+- 上游任务失败：Harness 使用稳定 `upstream_*` 码；普通 sk 保留旧 `fail_to_fetch_task`。
+- 媒体 allowlist：全局开关开启时 subject allowlist 必须非空，否则 fail-closed；subject 命中后 model allowlist 为空表示不限制模型，非空才精确匹配。
+- 固定 ID、固定时间戳新增 `TestHarnessLegacyWireGolden`，覆盖完整 pre-A2 B1/B3 JSON；switch-off 下新字段必须完全省略。
+
+**验证**
+
+- `TestReferenceAwareMediaModelsCoverAllReferenceScenarios`：21 个 reference-aware 模型 × 无 reference / 显式 0 / 正数估算三场景。
+- `TestTaskMediaFactsPreservesReferenceZeroAndSource`、`TestMergeTaskCompletionMediaFacts`、B 组单测覆盖来源与零值。
+- `TestMediaLedgerAllowlistControlsB1B3`、`...SyncImageB1B3` 覆盖同步图片/异步任务/退款路径的 B1/B3 门禁。
+- `TestHarnessJWTMediaAllowlistRejectsMismatchedIdentity`、`TestHarnessJWTClearsUnverifiedHarnessCorrelation`、`TestRecordRelayHarnessSettlementRejectsUnverifiedCorrelation` 覆盖 JWT/allowlist/伪造 header。
+- 已运行定向：`go test ./service`、`./middleware` 相关、`./relay` 任务、`./controller` 任务、`./setting` 均通过；最终完整 CI 与三库结果以本轮 CI 记录为准。
+
+**交付状态**
+
+- 生产媒体账本开关保持关闭；本轮不部署、不执行付费上游调用。
+- GHCR 镜像构建在提交后执行；镜像版本以实际构建结果为准。
+- P1-B（pending/幂等/未知受理/异常退款状态机）和 TA ZeroSettlement 仍冻结，不在本轮修复。

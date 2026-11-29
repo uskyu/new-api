@@ -174,12 +174,21 @@ func harnessTaskMediaBilling(bc *model.TaskBillingContext) *harnessMediaBilling 
 		if !hasRequested {
 			requested, requestedSource, hasRequested = harnessRequestSeconds(bc, facts)
 		}
-		reference, referenceSource, hasReference := harnessMediaFactValue(facts, relaycommon.MediaFactNameReferenceSeconds)
-		if !hasRequested || !hasReference {
+		if !hasRequested {
 			return billing
 		}
+		reference, referenceSource, hasReference := harnessMediaFactValue(facts, relaycommon.MediaFactNameReferenceSeconds)
 		requestedValue, err := decimal.NewFromString(requested)
 		if err != nil {
+			return billing
+		}
+		if !hasReference {
+			// No reference fact means the expression used zero and billed the
+			// requested seconds only. Explain that amount with the requested
+			// component; do not invent a zero reference fact.
+			billing.Quantity = requested
+			billing.QuantitySource = requestedSource
+			billing.Components = []HarnessBillingComponent{{Basis: "video_second", Quantity: requested, Source: requestedSource}}
 			return billing
 		}
 		referenceValue, err := decimal.NewFromString(reference)
@@ -320,14 +329,12 @@ func MergeTaskCompletionMediaFacts(task *model.Task, taskResult *relaycommon.Tas
 }
 
 // harnessCompletionMediaFact maps the plugin's completion keys to the frozen
-// fact names. output/input are upstream measurements; reference and requested
-// seconds remain request facts; image counts are observed.
+// fact names. output/input/reference are upstream measurements; requested
+// seconds and image counts keep their request/observed provenance.
 func harnessCompletionMediaFact(key string) (name, dimension, unit, source string, ok bool) {
 	switch key {
-	case relaycommon.MediaFactNameOutputSeconds, relaycommon.MediaFactNameInputSeconds:
+	case relaycommon.MediaFactNameOutputSeconds, relaycommon.MediaFactNameInputSeconds, relaycommon.MediaFactNameReferenceSeconds:
 		return key, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceUpstream, true
-	case relaycommon.MediaFactNameReferenceSeconds:
-		return key, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceRequest, true
 	case "seconds":
 		// Completion facts are upstream measurements. D-group providers often
 		// report usage.seconds instead of output_seconds; submission-side

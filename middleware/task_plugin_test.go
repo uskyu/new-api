@@ -1449,6 +1449,112 @@ export const native = {error: function(ctx, error) {
 	assert.NotContains(t, recorder.Body.String(), "password")
 }
 
+func TestTaskPluginRetryAfterValidation(t *testing.T) {
+	for _, testCase := range []struct {
+		name  string
+		value string
+		want  bool
+	}{
+		{name: "zero seconds", value: "0", want: true},
+		{name: "largest delta-seconds", value: "86400", want: true},
+		{name: "delta-seconds over the cap", value: "86401", want: false},
+		{name: "HTTP-date", value: "Sun, 06 Nov 1994 08:49:37 GMT", want: true},
+		{name: "empty", value: "", want: false},
+		{name: "over 256 bytes", value: strings.Repeat("1", 257), want: false},
+		{name: "CRLF injection", value: "30\r\nX-Injected: 1", want: false},
+		{name: "neither delta-seconds nor a date", value: "60s", want: false},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			assert.Equal(t, testCase.want, ValidRetryAfter(testCase.value))
+		})
+	}
+}
+
+// A 429 rendered by a task plugin must never lose its retry hint: a valid
+// plugin wrapper value wins, a valid upstream value is used when the renderer
+// sets none, an invalid upstream value becomes the 60-second default, and an
+// invalid plugin value is rejected before anything is written so the host
+// fallback still answers with a valid hint.
+func TestTaskPluginRetryAfterPriorityAndValidation(t *testing.T) {
+	const pluginFormat = `
+export const meta = {
+  apiVersion: 1, key: "task-plugin-retry-after", name: "Retry After", version: "1.0.0",
+  author: {name: "Test"},
+  models: ["retry-after-model"], fetchMode: "per_task",
+};
+export function buildSubmitRequest() { return {url: "https://example.com"}; }
+export function parseSubmitResponse() { return {taskId: "one"}; }
+export function buildQueryRequest() { return {url: "https://example.com"}; }
+export function parseTaskResult() { return {status: "SUCCESS"}; }
+%s
+`
+	for _, testCase := range []struct {
+		name       string
+		renderer   string
+		upstream   string
+		wantHeader string
+		wantBody   string
+	}{
+		{
+			name: "a valid plugin value overrides the upstream hint",
+			renderer: `export const native = {error: function(ctx, error) {
+				return {__status: 429, __headers: {"Retry-After": "17"}, __body: {message: error.message}};
+			}};`,
+			upstream:   "42",
+			wantHeader: "17",
+			wantBody:   `{"message":"Too many requests"}`,
+		},
+		{
+			name:       "a valid upstream value is used when the renderer sets none",
+			renderer:   `export const native = {error: function(ctx, error) { return {message: error.message, status: error.httpStatus}; }};`,
+			upstream:   "42",
+			wantHeader: "42",
+			wantBody:   `{"message":"Too many requests","status":429}`,
+		},
+		{
+			name:       "an invalid upstream value falls back to the default",
+			renderer:   `export const native = {error: function(ctx, error) { return {message: error.message, status: error.httpStatus}; }};`,
+			upstream:   "soon",
+			wantHeader: "60",
+			wantBody:   `{"message":"Too many requests","status":429}`,
+		},
+		{
+			name: "an invalid plugin value is rejected and the fallback keeps a valid hint",
+			renderer: `export const native = {error: function(ctx, error) {
+				return {__status: 429, __headers: {"Retry-After": "30\r\nX-Injected: 1"}, __body: {message: error.message}};
+			}};`,
+			upstream:   "42",
+			wantHeader: "42",
+			wantBody:   `{"code":"rate_limit_exceeded","message":"Too many requests","data":null}`,
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			plugin := compileTaskRoutePlugin(t, fmt.Sprintf(pluginFormat, testCase.renderer))
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/vendor/failure", nil)
+			c.Set(jsplugin.ContextKeyPinnedRoute, jsplugin.PinnedRoute{Plugin: plugin})
+			c.Set(jsplugin.ContextKeyRouteRequest, jsplugin.RouteRequestContext{
+				Path: "/vendor/failure", Method: http.MethodPost,
+				Params: map[string]string{}, Query: map[string][]string{},
+			})
+			common.SetContextKey(c, constant.ContextKeyUpstreamRetryAfter, testCase.upstream)
+
+			handled := RespondTaskPluginError(c, &dto.TaskError{
+				Code:       "rate_limit_exceeded",
+				Message:    "Too many requests",
+				StatusCode: http.StatusTooManyRequests,
+			})
+
+			require.True(t, handled)
+			assert.Equal(t, http.StatusTooManyRequests, recorder.Code)
+			assert.Equal(t, testCase.wantHeader, recorder.Header().Get("Retry-After"))
+			assert.Empty(t, recorder.Header().Get("X-Injected"))
+			assert.JSONEq(t, testCase.wantBody, recorder.Body.String())
+		})
+	}
+}
+
 func TestTaskPluginErrorFallbackIsSanitized(t *testing.T) {
 	for _, testCase := range []struct {
 		name       string
@@ -1547,6 +1653,10 @@ export function buildQueryRequest() { return {url: "https://example.com"}; }
 export function parseTaskResult() { return {status: "SUCCESS"}; }
 `)
 	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		common.SetContextKey(c, constant.ContextKeyHarnessSubject, "harness-gateway")
+		c.Next()
+	})
 	router.POST("/vendor/jobs", pinTaskPluginRoute(plugin, 0), PrepareTaskPluginRoute(), func(c *gin.Context) {
 		c.Status(http.StatusNoContent)
 	})
@@ -1561,6 +1671,23 @@ export function parseTaskResult() { return {status: "SUCCESS"}; }
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &body))
 	assert.Equal(t, "request_invalid", body.Code)
 	assert.Equal(t, "model is required", body.Message)
+	assert.Equal(t, map[string]any{"missing_field": "model"}, body.Data)
+
+	// The same validation without a verified Harness subject keeps the legacy
+	// sk-token contract and never receives the Harness stable code.
+	legacyRouter := gin.New()
+	legacyRouter.POST("/vendor/jobs", pinTaskPluginRoute(plugin, 0), PrepareTaskPluginRoute(), func(c *gin.Context) {
+		c.Status(http.StatusNoContent)
+	})
+	legacyRequest := httptest.NewRequest(http.MethodPost, "/vendor/jobs", strings.NewReader(`{"prompt":"x"}`))
+	legacyRequest.Header.Set("Content-Type", "application/json")
+	legacyRecorder := httptest.NewRecorder()
+	legacyRouter.ServeHTTP(legacyRecorder, legacyRequest)
+	assert.Equal(t, http.StatusBadRequest, legacyRecorder.Code)
+	var legacyBody dto.TaskError
+	require.NoError(t, common.Unmarshal(legacyRecorder.Body.Bytes(), &legacyBody))
+	assert.Equal(t, "invalid_request", legacyBody.Code)
+	assert.Nil(t, legacyBody.Data)
 }
 
 func TestPrepareTaskPluginRouteNativeErrorReceivesHookMessage(t *testing.T) {
@@ -1584,6 +1711,7 @@ export function parseTaskResult() { return {status: "SUCCESS"}; }
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		c.Set(common.RequestIdKey, "native-error-req")
+		common.SetContextKey(c, constant.ContextKeyHarnessSubject, "harness-gateway")
 		c.Next()
 	})
 	router.POST("/vendor/jobs", pinTaskPluginRoute(plugin, 0), PrepareTaskPluginRoute(), func(c *gin.Context) {
@@ -1678,6 +1806,7 @@ func TestTaskPluginErrorFallbackMessageIncludesRequestID(t *testing.T) {
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, "/vendor/failure", nil)
 	c.Set(common.RequestIdKey, "req-fallback-1")
+	common.SetContextKey(c, constant.ContextKeyHarnessSubject, "harness-gateway")
 	c.Set(jsplugin.ContextKeyPinnedRoute, jsplugin.PinnedRoute{Plugin: plugin})
 	c.Set(jsplugin.ContextKeyRouteRequest, jsplugin.RouteRequestContext{
 		Path: "/vendor/failure", Method: http.MethodPost,

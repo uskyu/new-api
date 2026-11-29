@@ -2,6 +2,8 @@ package middleware
 
 import (
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
@@ -11,16 +13,28 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// ValidRetryAfter reports whether value is a safe Retry-After header value:
+// delta-seconds from 0 to 86400 or an HTTP-date. Empty values, values longer
+// than 256 bytes and values containing CR/LF are refused so an upstream or
+// plugin value can never become an invalid or injected response header.
+func ValidRetryAfter(value string) bool {
+	if value == "" || len(value) > 256 || strings.ContainsAny(value, "\r\n") {
+		return false
+	}
+	// RFC 9110 allows either delta-seconds or an HTTP-date. Anything else must
+	// fall back to the gateway's conservative default rather than become an
+	// invalid response header.
+	if seconds, err := strconv.ParseUint(value, 10, 32); err == nil {
+		return seconds <= 86400
+	}
+	_, err := http.ParseTime(value)
+	return err == nil
+}
+
 func abortWithOpenAiMessage(c *gin.Context, statusCode int, message string, code ...types.ErrorCode) {
 	codeStr := ""
 	if len(code) > 0 {
 		codeStr = string(code[0])
-	}
-	if statusCode == http.StatusTooManyRequests && c.Writer.Header().Get("Retry-After") == "" {
-		// The gateway knows the configured window; a conservative whole-window
-		// value is better than an absent header. Upstream-provided values are set
-		// before this helper is reached and are never overwritten.
-		c.Header("Retry-After", "60")
 	}
 	userId := c.GetInt("id")
 	_, preparedPluginRoute := c.Get(pluginruntime.ContextKeyRouteRequest)
@@ -29,6 +43,11 @@ func abortWithOpenAiMessage(c *gin.Context, statusCode int, message string, code
 		Message:    message,
 		StatusCode: statusCode,
 	}) {
+		if statusCode == http.StatusTooManyRequests && c.Writer.Header().Get("Retry-After") == "" {
+			// A plugin route resolves its own hint before rendering, preferring a
+			// sanitized upstream value over this conservative whole-window default.
+			c.Header("Retry-After", "60")
+		}
 		c.JSON(statusCode, gin.H{
 			"error": gin.H{
 				"message": common.MessageWithRequestId(message, c.GetString(common.RequestIdKey)),

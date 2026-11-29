@@ -921,7 +921,7 @@ func PrepareTaskPluginEndpoint() gin.HandlerFunc {
 					failures[index] = strings.Join(rejectedPlugins[detail], ", ") + ": " + detail
 				}
 			}
-			abortWithOpenAiMessage(c, http.StatusBadRequest, strings.Join(failures, "; "), taskValidationErrorCode(strings.Join(failures, "; ")))
+			abortWithOpenAiMessage(c, http.StatusBadRequest, strings.Join(failures, "; "), taskValidationErrorCode(c, strings.Join(failures, "; ")))
 			return
 		}
 		pinned.Candidates = accepted
@@ -1511,8 +1511,8 @@ var nativeReplyHeaders = []string{"Location", "Retry-After"}
 // object with a __status member: such a reply wrapper, {__status, __headers?,
 // __body?}, answers with the vendor's own status, as xAI answers a pending
 // video with 202. The status is an integer from 200 to 599, __headers may set
-// only Location and Retry-After, and a wrapper without __body sends no body.
-// An invalid wrapper is an error and writes nothing.
+// only Location and a valid Retry-After, and a wrapper without __body sends no
+// body. An invalid wrapper is an error and writes nothing.
 func WriteNativeReply(c *gin.Context, status int, value any) error {
 	wrapper, ok := value.(map[string]any)
 	if !ok {
@@ -1553,6 +1553,12 @@ func WriteNativeReply(c *gin.Context, status int, value any) error {
 				if !slices.Contains(nativeReplyHeaders, canonical) || !isString {
 					return fmt.Errorf("reply wrapper may set only string Location and Retry-After headers")
 				}
+				if canonical == "Retry-After" {
+					text = strings.TrimSpace(text)
+					if !ValidRetryAfter(text) {
+						return fmt.Errorf("reply wrapper Retry-After must be delta-seconds from 0 to 86400 or an HTTP-date")
+					}
+				}
 				headers[canonical] = text
 			}
 		default:
@@ -1573,7 +1579,9 @@ func WriteNativeReply(c *gin.Context, status int, value any) error {
 
 // RespondTaskPluginError gives a pinned plugin a sanitized error DTO and writes
 // its native error body with the host's status, unless the body is a reply
-// wrapper that answers with the vendor's own status.
+// wrapper that answers with the vendor's own status. A 429 always carries a
+// Retry-After before the renderer runs: a valid upstream value, else 60, which
+// the renderer may override only with a valid Retry-After of its own.
 func RespondTaskPluginError(c *gin.Context, taskErr *dto.TaskError) bool {
 	if taskErr == nil {
 		return false
@@ -1583,7 +1591,16 @@ func RespondTaskPluginError(c *gin.Context, taskErr *dto.TaskError) bool {
 	if !exists || !ok || pinned.Plugin == nil {
 		return false
 	}
-	sanitized := sanitizedTaskPluginErrorForTask(taskErr)
+	sanitized := sanitizedTaskPluginErrorForTask(c, taskErr)
+	if sanitized.HTTPStatus == http.StatusTooManyRequests && c.Writer.Header().Get("Retry-After") == "" {
+		// The hint is resolved before the renderer so a plugin wrapper's valid
+		// Retry-After still overrides an upstream or default value.
+		value := strings.TrimSpace(common.GetContextKeyString(c, constant.ContextKeyUpstreamRetryAfter))
+		if !ValidRetryAfter(value) {
+			value = "60"
+		}
+		c.Header("Retry-After", value)
+	}
 	requestID := c.GetString(common.RequestIdKey)
 	hasRenderer, err := pinned.Plugin.Engine.HasCallablePath(c.Request.Context(), "native", "error")
 	requestValue, exists := c.Get(pluginruntime.ContextKeyRouteRequest)
@@ -1637,17 +1654,23 @@ func RespondTaskPluginError(c *gin.Context, taskErr *dto.TaskError) bool {
 	return true
 }
 
-// sanitizedTaskPluginErrorForTask keeps the status-derived sanitized shape but
-// lets a stable task/video contract code reach the client unchanged.
-func sanitizedTaskPluginErrorForTask(taskErr *dto.TaskError) dto.TaskPluginError {
+// sanitizedTaskPluginErrorForTask keeps the status-derived sanitized shape for
+// ordinary callers and lets a stable task/video contract code reach a verified
+// Harness client unchanged.
+func sanitizedTaskPluginErrorForTask(c *gin.Context, taskErr *dto.TaskError) dto.TaskPluginError {
 	sanitized := sanitizedTaskPluginError(taskErr.StatusCode, taskErr.Message)
-	if service.IsStableTaskErrorCode(taskErr.Code) {
+	if common.GetContextKeyString(c, constant.ContextKeyHarnessSubject) != "" && service.IsStableTaskErrorCode(taskErr.Code) {
 		sanitized.Code = taskErr.Code
 	}
 	return sanitized
 }
 
-func taskValidationErrorCode(message string) types.ErrorCode {
+func taskValidationErrorCode(c *gin.Context, message string) types.ErrorCode {
+	if common.GetContextKeyString(c, constant.ContextKeyHarnessSubject) == "" {
+		// The legacy sk-token contract keeps invalid_request and never exposes
+		// the Harness-only stable code or missing_field detail.
+		return types.ErrorCode("invalid_request")
+	}
 	taskErr := &dto.TaskError{Message: message, StatusCode: http.StatusBadRequest}
 	service.NormalizeTaskErrorContract(taskErr)
 	if service.IsStableTaskErrorCode(taskErr.Code) {
@@ -1662,13 +1685,17 @@ func abortTaskPluginRouteError(c *gin.Context, status int) {
 
 func abortTaskPluginRouteErrorDetail(c *gin.Context, status int, detail string) {
 	taskErr := sanitizedTaskPluginError(status, detail)
-	normalized := &dto.TaskError{Code: taskErr.Code, Message: detail, StatusCode: taskErr.HTTPStatus}
-	service.NormalizeTaskErrorContract(normalized)
-	if service.IsStableTaskErrorCode(normalized.Code) {
-		taskErr.Code = normalized.Code
+	var data any
+	if common.GetContextKeyString(c, constant.ContextKeyHarnessSubject) != "" {
+		normalized := &dto.TaskError{Code: taskErr.Code, Message: detail, StatusCode: taskErr.HTTPStatus}
+		service.NormalizeTaskErrorContract(normalized)
+		if service.IsStableTaskErrorCode(normalized.Code) {
+			taskErr.Code = normalized.Code
+			data = normalized.Data
+		}
 	}
 	c.Abort()
-	if RespondTaskPluginError(c, &dto.TaskError{Code: taskErr.Code, Message: detail, StatusCode: taskErr.HTTPStatus, Data: normalized.Data}) {
+	if RespondTaskPluginError(c, &dto.TaskError{Code: taskErr.Code, Message: detail, StatusCode: taskErr.HTTPStatus, Data: data}) {
 		return
 	}
 	message := taskErr.Message
@@ -1679,7 +1706,7 @@ func abortTaskPluginRouteErrorDetail(c *gin.Context, status int, detail string) 
 		Code:       taskErr.Code,
 		Message:    message,
 		StatusCode: taskErr.HTTPStatus,
-		Data:       normalized.Data,
+		Data:       data,
 	})
 }
 

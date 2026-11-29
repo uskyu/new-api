@@ -232,7 +232,7 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		}
 	}
 	if taskErr := adaptor.ValidateRequestAndSetAction(c, info); taskErr != nil {
-		service.NormalizeTaskErrorContract(taskErr)
+		service.NormalizeTaskErrorForCaller(c, taskErr)
 		return nil, taskErr
 	}
 
@@ -365,7 +365,11 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	if err != nil {
 		return nil, service.TaskErrorWrapper(err, "do_request_failed", http.StatusInternalServerError, common.UpstreamAddresses(c)...)
 	}
+	harnessVerified := common.GetContextKeyString(c, constant.ContextKeyHarnessSubject) != ""
 	if resp == nil {
+		if !harnessVerified {
+			return nil, service.TaskErrorWrapperLocal(errors.New("upstream returned an empty response"), "fail_to_fetch_task", http.StatusBadGateway)
+		}
 		return nil, service.TaskErrorWrapperLocal(errors.New("upstream returned an empty response"), string(kittypes.ErrorCodeUpstreamUnavailable), http.StatusBadGateway)
 	}
 	defer resp.Body.Close()
@@ -373,6 +377,11 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	// or 202 Accepted, and parseSubmitResponse receives the exact status code.
 	if resp.StatusCode/100 != 2 {
 		responseBody, _ := io.ReadAll(io.LimitReader(resp.Body, service.MaxUpstreamErrorBodyBytes))
+		if !harnessVerified {
+			// Preserve the pre-P0.2 task error contract for ordinary sk-token
+			// callers. The stable upstream codes belong to the Harness path.
+			return nil, service.TaskErrorWrapper(fmt.Errorf("%s", string(responseBody)), "fail_to_fetch_task", resp.StatusCode, common.UpstreamAddresses(c)...)
+		}
 		model := info.UpstreamModelName
 		if model == "" {
 			model = info.OriginModelName

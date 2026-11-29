@@ -644,7 +644,7 @@ func taskMediaFacts(relayInfo *relaycommon.RelayInfo, taskData []byte) string {
 	// facts; output/input stay unavailable until completion reports upstream
 	// usage, so a request estimate is never published as a measurement.
 	if snapshot := relayInfo.TieredBillingSnapshot; snapshot != nil {
-		if quantity, ok := taskUsageFactQuantity(snapshot.UsageFacts["seconds"]); ok {
+		if quantity, ok := taskUsageFactQuantity(snapshot.UsageFacts["seconds"], false); ok {
 			_ = relayInfo.MediaFacts.SetQuantity(
 				relaycommon.MediaFactNameRequestedSeconds,
 				relaycommon.MediaDimensionVideo,
@@ -653,12 +653,19 @@ func taskMediaFacts(relayInfo *relaycommon.RelayInfo, taskData []byte) string {
 				quantity,
 			)
 		}
-		if quantity, ok := taskUsageFactQuantity(snapshot.UsageFacts["reference_seconds"]); ok {
+		if quantity, ok := taskUsageFactQuantity(snapshot.UsageFacts["reference_seconds"], true); ok {
+			// A positive submit-side reference is the plugin's reservation
+			// estimate. An explicit zero means the request has no reference
+			// video, which is a request fact; a missing key stays unknown.
+			source := relaycommon.MediaFactSourceRequest
+			if parsed, err := decimal.NewFromString(quantity); err == nil && parsed.IsPositive() {
+				source = relaycommon.MediaFactSourceEstimated
+			}
 			_ = relayInfo.MediaFacts.SetQuantity(
 				relaycommon.MediaFactNameReferenceSeconds,
 				relaycommon.MediaDimensionVideo,
 				relaycommon.MediaUnitVideoSecond,
-				relaycommon.MediaFactSourceRequest,
+				source,
 				quantity,
 			)
 		}
@@ -666,19 +673,19 @@ func taskMediaFacts(relayInfo *relaycommon.RelayInfo, taskData []byte) string {
 	return relayInfo.MediaFacts.CanonicalJSON()
 }
 
-func taskUsageFactQuantity(value any) (string, bool) {
+func taskUsageFactQuantity(value any, allowZero bool) (string, bool) {
 	switch typed := value.(type) {
 	case float64:
-		if typed > 0 {
+		if typed >= 0 && (allowZero || typed > 0) {
 			return decimal.NewFromFloat(typed).String(), true
 		}
 	case int:
-		if typed > 0 {
+		if typed >= 0 && (allowZero || typed > 0) {
 			return decimal.NewFromInt(int64(typed)).String(), true
 		}
 	case string:
 		parsed, err := decimal.NewFromString(typed)
-		if err == nil && parsed.IsPositive() {
+		if err == nil && !parsed.IsNegative() && (allowZero || parsed.IsPositive()) {
 			return parsed.String(), true
 		}
 	}
@@ -1081,7 +1088,12 @@ func presentTaskSubmission(c *gin.Context, outcome *taskSubmissionOutcome) {
 }
 
 func respondTaskSubmissionError(c *gin.Context, taskErr *taskdto.TaskError) {
-	service.NormalizeTaskErrorContract(taskErr)
+	service.NormalizeTaskErrorForCaller(c, taskErr)
+	if taskErr.Code == "" && taskErr.StatusCode == http.StatusBadRequest {
+		// The legacy contract had an empty code on some local rejections; make
+		// those non-empty without inventing a Harness stable code.
+		taskErr.Code = "invalid_request"
+	}
 	service.RecordRequestPolicyTermination(c, taskSubmissionAPIError(taskErr))
 	newTaskPluginSubmitDiagnostics(c).presentError(taskErr)
 	// The client of a relayed event stream already has the vendor's events,

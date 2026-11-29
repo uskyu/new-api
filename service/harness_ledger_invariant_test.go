@@ -565,6 +565,9 @@ func TestPostTextConsumeQuotaRecordsUnavailableUsage(t *testing.T) {
 	ctx.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)
 	common.SetContextKey(ctx, constant.ContextKeyHarnessRequestId, "hrq_no_usage")
 	common.SetContextKey(ctx, constant.ContextKeyHarnessRunId, "run_no_usage")
+	// Correlation is platform data: only a subject HarnessJWT verified may carry
+	// it into the settlement ledger.
+	common.SetContextKey(ctx, constant.ContextKeyHarnessSubject, "harness-gateway")
 	// A request id is required for the settlement row to be written at all.
 	common.SetContextKey(ctx, common.RequestIdKey, "gw-no-usage")
 

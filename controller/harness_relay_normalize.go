@@ -2,7 +2,6 @@ package controller
 
 import (
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -82,23 +81,9 @@ func setRelayRetryAfter(c *gin.Context) {
 	if c == nil || c.Writer.Header().Get("Retry-After") != "" {
 		return
 	}
-	if value := strings.TrimSpace(common.GetContextKeyString(c, constant.ContextKeyUpstreamRetryAfter)); validRetryAfter(value) {
+	if value := strings.TrimSpace(common.GetContextKeyString(c, constant.ContextKeyUpstreamRetryAfter)); middleware.ValidRetryAfter(value) {
 		c.Header("Retry-After", value)
 		return
 	}
 	c.Header("Retry-After", "60")
-}
-
-func validRetryAfter(value string) bool {
-	if value == "" || len(value) > 256 || strings.ContainsAny(value, "\r\n") {
-		return false
-	}
-	// RFC 9110 allows either delta-seconds or an HTTP-date. Anything else must
-	// fall back to the gateway's conservative default rather than become an
-	// invalid response header.
-	if seconds, err := strconv.ParseUint(value, 10, 32); err == nil {
-		return seconds <= 86400
-	}
-	_, err := http.ParseTime(value)
-	return err == nil
 }

@@ -710,14 +710,22 @@ func harnessUsageHasMeasurement(usage harnessSettlementUsage) bool {
 }
 
 // harnessSettlementCorrelationFromContext reads the correlation ids the request
-// middleware stored. A non-Harness caller has none, and the events are still
-// written with empty ids so the cost stream stays complete.
+// middleware stored. The ids are platform-owned, and RequestId copies them from
+// the inbound headers before any credential is verified, so they are only
+// trustworthy once HarnessJWT has published a verified subject. This second
+// check keeps an unverified caller out of the B1/B3 feed even if a future
+// ingress path forgets to clear the copied headers. A non-Harness caller
+// therefore settles with no correlation: the operator's snapshot is still
+// recorded, but no platform event is emitted.
 func harnessSettlementCorrelationFromContext(ctx *gin.Context) harnessSettlementCorrelation {
 	correlation := harnessSettlementCorrelation{
 		UsageUnit:   harnessUsageUnitToken,
 		UsageSource: harnessUsageSourceUpstream,
 	}
 	if ctx == nil {
+		return correlation
+	}
+	if common.GetContextKeyString(ctx, constant.ContextKeyHarnessSubject) == "" {
 		return correlation
 	}
 	correlation.HarnessRequestId = common.GetContextKeyString(ctx, constant.ContextKeyHarnessRequestId)

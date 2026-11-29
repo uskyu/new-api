@@ -1,12 +1,18 @@
 package service
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	hosttypes "github.com/QuantumNous/new-api/types"
+	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -435,6 +441,79 @@ func TestRecordTaskHarnessSettlementIgnoresMediaFactsWhenSwitchOff(t *testing.T)
 	}
 }
 
+// TestHarnessLegacyWireGolden pins the complete pre-A2 JSON shape while the
+// media ledger is off. The new fields must be absent, not null or zero.
+func TestHarnessLegacyWireGolden(t *testing.T) {
+	usageEvent := model.HarnessLedgerEvent{
+		Stream:           model.HarnessLedgerStreamUsage,
+		EventId:          "usage_legacy",
+		EventType:        model.HarnessLedgerEventTypeUsage,
+		HarnessRequestId: "hrq_legacy",
+		GatewayRequestId: "gw_legacy",
+		RunId:            "run_legacy",
+		UsageUnit:        "token",
+		PromptTokens:     10,
+		CompletionTokens: 20,
+		CacheReadTokens:  3,
+		CacheWriteTokens: 4,
+		TotalTokens:      37,
+		TotalTokensKnown: true,
+		UsageSource:      "upstream",
+		RecordVersion:    1,
+		ObservedAtMs:     1795910400000,
+	}
+	encoded, err := common.Marshal(usageEventFromLedgerEvent(usageEvent))
+	require.NoError(t, err)
+	assert.JSONEq(t, `{
+		"event_id":"usage_legacy",
+		"event_type":"usage",
+		"request_id":"hrq_legacy",
+		"gateway_request_id":"gw_legacy",
+		"run_id":"run_legacy",
+		"usage_unit":"token",
+		"usage":{"input_tokens":10,"output_tokens":20,"cache_read_tokens":3,"cache_write_tokens":4,"total_tokens":37,"split_known":true},
+		"usage_source":"upstream",
+		"is_estimated":false,
+		"observed_at":"2026-11-29T00:00:00.000Z",
+		"record_version":1,
+		"supersedes_event_id":null
+	}`, string(encoded))
+
+	costEvent := model.HarnessLedgerEvent{
+		Stream:           model.HarnessLedgerStreamCost,
+		EventId:          "cost_legacy",
+		EventType:        model.HarnessLedgerEventTypeCost,
+		HarnessRequestId: "hrq_legacy",
+		GatewayRequestId: "gw_legacy",
+		Status:           model.HarnessLedgerStatusSettled,
+		Currency:         "USD",
+		BaseAmount:       "0.5",
+		TotalAmount:      "0.5",
+		GroupRatio:       1,
+		BillingBasis:     "token",
+		PricingVersion:   "price-v1",
+		RecordVersion:    1,
+		ObservedAtMs:     1795910400000,
+	}
+	encoded, err = common.Marshal(costRecordFromLedgerEvent(costEvent))
+	require.NoError(t, err)
+	assert.JSONEq(t, `{
+		"event_id":"cost_legacy",
+		"event_type":"cost",
+		"cost_id":"cost_gw_legacy",
+		"request_id":"hrq_legacy",
+		"gateway_request_id":"gw_legacy",
+		"status":"settled",
+		"currency":"USD",
+		"billing":{"base_amount":"0.5","group_ratio":1,"tax_rate_percent":0,"total_amount":"0.5"},
+		"billing_basis":"token",
+		"procurement_price_version":"price-v1",
+		"record_version":1,
+		"supersedes_event_id":null,
+		"observed_at":"2026-11-29T00:00:00.000Z"
+	}`, string(encoded))
+}
+
 // TestRecordTaskHarnessSettlementKeepsMediaFactsOnTokenCorrection covers the
 // correction path where a token change triggers a new B1 version but the settle
 // carries no fact list. The new version must inherit the facts, not erase them.
@@ -521,6 +600,51 @@ func TestRecordHarnessSettlementPublishesImageMediaFacts(t *testing.T) {
 	require.Len(t, costs, 1)
 	assert.Equal(t, "token", costs[0].BillingBasis)
 	assert.Empty(t, costs[0].MediaFacts)
+}
+
+// TestRecordRelayHarnessSettlementRejectsUnverifiedCorrelation pins the
+// synchronous settlement boundary: the request/run ids RequestId copied from
+// inbound headers are platform evidence only when HarnessJWT verified the caller
+// and published its subject. A forged pair on an ordinary sk- request must
+// produce neither a B1 usage event nor a B3 cost event, while the operator's
+// procurement snapshot still records the cost.
+func TestRecordRelayHarnessSettlementRejectsUnverifiedCorrelation(t *testing.T) {
+	ledgerTestDB(t)
+
+	originalQuotaPerUnit := common.QuotaPerUnit
+	t.Cleanup(func() { common.QuotaPerUnit = originalQuotaPerUnit })
+	common.QuotaPerUnit = 500_000
+
+	info := &relaycommon.RelayInfo{
+		RequestId:        "gw-forged-correlation",
+		TokenId:          7,
+		UserId:           9,
+		OriginModelName:  "economy",
+		ChannelMeta:      &relaycommon.ChannelMeta{ChannelId: 0},
+		ProcurementBasis: hosttypes.NewProcurementBasis(decimal.NewFromInt(1), 1),
+	}
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	ctx.Set(common.RequestIdKey, info.RequestId)
+	common.SetContextKey(ctx, constant.ContextKeyHarnessRequestId, "hrq_forged_request")
+	common.SetContextKey(ctx, constant.ContextKeyHarnessRunId, "run_forged_request")
+	// ContextKeyHarnessSubject stays empty: no HarnessJWT verified this caller,
+	// so the two ids above are untrusted inbound header input.
+
+	recordRelayHarnessSettlement(ctx, info, harnessSettlementUsage{
+		PromptTokens: 10, CompletionTokens: 20, TotalTokens: 30, TotalKnown: true, SplitKnown: true,
+	}, 500_000)
+
+	assert.Empty(t, harnessLedgerStreamCount(t, info.RequestId, model.HarnessLedgerStreamUsage),
+		"an unverified caller must not append a B1 usage event")
+	assert.Empty(t, harnessLedgerStreamCount(t, info.RequestId, model.HarnessLedgerStreamCost),
+		"an unverified caller must not append a B3 cost event")
+
+	var rows []model.HarnessSettlement
+	require.NoError(t, model.DB.Where("request_id = ?", info.RequestId).Find(&rows).Error)
+	require.Len(t, rows, 1, "the operator's procurement snapshot is still recorded")
+	assert.Empty(t, rows[0].HarnessRequestId, "the forged request id must not be persisted")
+	assert.Empty(t, rows[0].HarnessRunId, "the forged run id must not be persisted")
 }
 
 // TestRecordTaskHarnessSettlementPlanPerCallBilling pins the plan/fixed-price

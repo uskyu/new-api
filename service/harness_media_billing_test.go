@@ -74,7 +74,8 @@ func TestMergeTaskCompletionMediaFacts(t *testing.T) {
 		reference := mediaFactIn(t, facts, relaycommon.MediaDimensionVideo, relaycommon.MediaFactNameReferenceSeconds)
 		require.NotNil(t, reference.Quantity)
 		assert.Equal(t, "2", *reference.Quantity)
-		assert.Equal(t, relaycommon.MediaFactSourceRequest, reference.Source)
+		assert.Equal(t, relaycommon.MediaFactSourceUpstream, reference.Source,
+			"a completion reference duration is reported by the upstream")
 
 		// The submission request value stays the request fact; a completion
 		// output_seconds wins over any legacy seconds key.
@@ -417,7 +418,7 @@ func TestHarnessTaskMediaBilling(t *testing.T) {
 			relaycommon.MediaFactNameReferenceSeconds,
 			relaycommon.MediaDimensionVideo,
 			relaycommon.MediaUnitVideoSecond,
-			relaycommon.MediaFactSourceRequest,
+			relaycommon.MediaFactSourceEstimated,
 			"2",
 		))
 		got := harnessTaskMediaBilling(&model.TaskBillingContext{
@@ -429,12 +430,67 @@ func TestHarnessTaskMediaBilling(t *testing.T) {
 		require.NotNil(t, got)
 		assert.Equal(t, "video_second", got.Basis)
 		assert.Equal(t, "12", got.Quantity)
-		assert.Equal(t, relaycommon.MediaFactSourceRequest, got.QuantitySource)
+		assert.Equal(t, relaycommon.MediaFactSourceEstimated, got.QuantitySource)
 		require.Len(t, got.Components, 2)
 		assert.Equal(t, "video_second", got.Components[0].Basis)
 		assert.Equal(t, "10", got.Components[0].Quantity)
 		assert.Equal(t, "reference_video_second", got.Components[1].Basis)
 		assert.Equal(t, "2", got.Components[1].Quantity)
+		assert.Equal(t, relaycommon.MediaFactSourceEstimated, got.Components[1].Source)
+	})
+
+	t.Run("B group without a reference fact bills requested seconds", func(t *testing.T) {
+		var facts relaycommon.MediaFacts
+		require.NoError(t, facts.SetQuantity(
+			relaycommon.MediaFactNameRequestedSeconds,
+			relaycommon.MediaDimensionVideo,
+			relaycommon.MediaUnitVideoSecond,
+			relaycommon.MediaFactSourceRequest,
+			"10",
+		))
+		got := harnessTaskMediaBilling(&model.TaskBillingContext{
+			MediaLedger:    true,
+			MediaFacts:     facts.CanonicalJSON(),
+			TieredSnapshot: &billingexpr.BillingSnapshot{ExprString: "reference_seconds > 0 ? ceil(seconds + reference_seconds) : seconds", ExprHash: "b-no-reference", ExprVersion: 1},
+		})
+
+		require.NotNil(t, got)
+		assert.Equal(t, "video_second", got.Basis)
+		assert.Equal(t, "10", got.Quantity)
+		assert.Equal(t, relaycommon.MediaFactSourceRequest, got.QuantitySource)
+		require.Len(t, got.Components, 1, "an unknown reference must not become a zero component")
+		assert.Equal(t, "video_second", got.Components[0].Basis)
+		assert.Equal(t, "10", got.Components[0].Quantity)
+	})
+
+	t.Run("B group with an explicit zero reference", func(t *testing.T) {
+		var facts relaycommon.MediaFacts
+		require.NoError(t, facts.SetQuantity(
+			relaycommon.MediaFactNameRequestedSeconds,
+			relaycommon.MediaDimensionVideo,
+			relaycommon.MediaUnitVideoSecond,
+			relaycommon.MediaFactSourceRequest,
+			"10",
+		))
+		require.NoError(t, facts.SetQuantity(
+			relaycommon.MediaFactNameReferenceSeconds,
+			relaycommon.MediaDimensionVideo,
+			relaycommon.MediaUnitVideoSecond,
+			relaycommon.MediaFactSourceRequest,
+			"0",
+		))
+		got := harnessTaskMediaBilling(&model.TaskBillingContext{
+			MediaLedger:    true,
+			MediaFacts:     facts.CanonicalJSON(),
+			TieredSnapshot: &billingexpr.BillingSnapshot{ExprString: "reference_seconds > 0 ? ceil(seconds + reference_seconds) : seconds", ExprHash: "b-zero-reference", ExprVersion: 1},
+		})
+
+		require.NotNil(t, got)
+		assert.Equal(t, "video_second", got.Basis)
+		assert.Equal(t, "10", got.Quantity)
+		assert.Equal(t, relaycommon.MediaFactSourceRequest, got.QuantitySource)
+		require.Len(t, got.Components, 2)
+		assert.Equal(t, "0", got.Components[1].Quantity)
 		assert.Equal(t, relaycommon.MediaFactSourceRequest, got.Components[1].Source)
 	})
 
@@ -711,14 +767,14 @@ func TestMediaModelCoverageManifest(t *testing.T) {
 					switch {
 					case strings.Contains(record.Expr, "reference_seconds"):
 						require.NoError(t, facts.SetQuantity(relaycommon.MediaFactNameRequestedSeconds, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceRequest, "10"))
-						require.NoError(t, facts.SetQuantity(relaycommon.MediaFactNameReferenceSeconds, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceRequest, "2"))
+						require.NoError(t, facts.SetQuantity(relaycommon.MediaFactNameReferenceSeconds, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceEstimated, "2"))
 					case strings.Contains(record.Expr, "output_seconds") || strings.Contains(record.Expr, "input_seconds"):
 						require.NoError(t, facts.SetQuantity(relaycommon.MediaFactNameOutputSeconds, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceUpstream, "8.5"))
 						if strings.Contains(record.Expr, "input_seconds") {
 							require.NoError(t, facts.SetQuantity(relaycommon.MediaFactNameInputSeconds, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceUpstream, "3"))
 						}
 					case strings.Contains(record.Expr, "seconds"):
-						require.NoError(t, facts.SetQuantity(relaycommon.MediaFactNameRequestedSeconds, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceEstimated, "5"))
+						require.NoError(t, facts.SetQuantity(relaycommon.MediaFactNameRequestedSeconds, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceRequest, "5"))
 					default:
 						t.Fatalf("unrecognized video pricing expression: %s", record.Expr)
 					}
@@ -740,9 +796,10 @@ func TestMediaModelCoverageManifest(t *testing.T) {
 				switch {
 				case strings.Contains(record.Expr, "reference_seconds"):
 					assert.Equal(t, "12", got.Quantity)
-					assert.Equal(t, relaycommon.MediaFactSourceRequest, got.QuantitySource)
+					assert.Equal(t, relaycommon.MediaFactSourceEstimated, got.QuantitySource)
 					require.Len(t, got.Components, 2)
 					assert.Equal(t, "reference_video_second", got.Components[1].Basis)
+					assert.Equal(t, relaycommon.MediaFactSourceEstimated, got.Components[1].Source)
 				case strings.Contains(record.Expr, "output_seconds") || strings.Contains(record.Expr, "input_seconds"):
 					assert.Equal(t, "8.5", got.Quantity)
 					assert.Equal(t, relaycommon.MediaFactSourceUpstream, got.QuantitySource)
@@ -753,7 +810,7 @@ func TestMediaModelCoverageManifest(t *testing.T) {
 					}
 				default:
 					assert.Equal(t, "5", got.Quantity)
-					assert.Equal(t, relaycommon.MediaFactSourceEstimated, got.QuantitySource)
+					assert.Equal(t, relaycommon.MediaFactSourceRequest, got.QuantitySource)
 				}
 			case "plan":
 				require.Equal(t, "tiered_expr", record.Mode)
@@ -789,6 +846,83 @@ func TestMediaModelCoverageManifest(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestReferenceAwareMediaModelsCoverAllReferenceScenarios drives every model
+// whose production expression contains reference_seconds through the three
+// shapes the expression can see: no reference fact, an explicit zero, and a
+// positive estimate. The B3 quantity must follow the expression while keeping
+// unknown references distinct from a measured zero.
+func TestReferenceAwareMediaModelsCoverAllReferenceScenarios(t *testing.T) {
+	encoded, err := os.ReadFile("testdata/media_model_matrix.json")
+	require.NoError(t, err)
+	var matrix struct {
+		Models []struct {
+			Pool  string `json:"pool"`
+			Group string `json:"group"`
+			Model string `json:"model"`
+			Mode  string `json:"mode"`
+			Expr  string `json:"expr"`
+		} `json:"models"`
+	}
+	require.NoError(t, common.Unmarshal(encoded, &matrix))
+
+	referenceModels := 0
+	for _, record := range matrix.Models {
+		if !strings.Contains(record.Expr, "reference_seconds") {
+			continue
+		}
+		referenceModels++
+		record := record
+		t.Run(record.Model, func(t *testing.T) {
+			snapshot := &billingexpr.BillingSnapshot{
+				ExprString:  record.Expr,
+				ExprHash:    billingexpr.ExprHashString(record.Expr),
+				ExprVersion: billingexpr.ExprVersion(record.Expr),
+			}
+			for _, scenario := range []struct {
+				name               string
+				reference          *string
+				referenceSource    string
+				wantQuantity       string
+				wantSource         string
+				wantComponents     int
+				wantReferenceValue string
+			}{
+				{name: "without reference fact", wantQuantity: "10", wantSource: relaycommon.MediaFactSourceRequest, wantComponents: 1},
+				{name: "explicit zero", reference: common.GetPointer("0"), referenceSource: relaycommon.MediaFactSourceRequest, wantQuantity: "10", wantSource: relaycommon.MediaFactSourceRequest, wantComponents: 2, wantReferenceValue: "0"},
+				{name: "positive estimate", reference: common.GetPointer("2"), referenceSource: relaycommon.MediaFactSourceEstimated, wantQuantity: "12", wantSource: relaycommon.MediaFactSourceEstimated, wantComponents: 2, wantReferenceValue: "2"},
+			} {
+				scenario := scenario
+				t.Run(scenario.name, func(t *testing.T) {
+					var facts relaycommon.MediaFacts
+					require.NoError(t, facts.SetQuantity(relaycommon.MediaFactNameRequestedSeconds, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceRequest, "10"))
+					if scenario.reference != nil {
+						require.NoError(t, facts.SetQuantity(relaycommon.MediaFactNameReferenceSeconds, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, scenario.referenceSource, *scenario.reference))
+					}
+					got := harnessTaskMediaBilling(&model.TaskBillingContext{
+						MediaLedger:    true,
+						MediaFacts:     facts.CanonicalJSON(),
+						TieredSnapshot: snapshot,
+					})
+					require.NotNil(t, got)
+					assert.Equal(t, "video_second", got.Basis)
+					assert.Equal(t, scenario.wantQuantity, got.Quantity)
+					assert.Equal(t, scenario.wantSource, got.QuantitySource)
+					assert.Equal(t, record.Expr, got.Expr)
+					assert.Equal(t, snapshot.ExprHash, got.ExprHash)
+					assert.Equal(t, snapshot.ExprVersion, got.ExprVersion)
+					require.Len(t, got.Components, scenario.wantComponents)
+					if scenario.wantComponents == 2 {
+						assert.Equal(t, "reference_video_second", got.Components[1].Basis)
+						assert.Equal(t, scenario.wantReferenceValue, got.Components[1].Quantity)
+						assert.Equal(t, scenario.referenceSource, got.Components[1].Source)
+					}
+				})
+			}
+		})
+	}
+	require.Equal(t, 21, referenceModels, "B group 19 plus two reference-aware Flash D models")
 }
 
 // TestRecordTaskHarnessSettlementMediaEndToEnd links the frozen task context,
@@ -1026,6 +1160,9 @@ func TestMediaLedgerAllowlistControlsSyncImageB1B3(t *testing.T) {
 			ctx.Set(common.RequestIdKey, info.RequestId)
 			common.SetContextKey(ctx, constant.ContextKeyHarnessRequestId, "hrq-sync-"+test.id)
 			common.SetContextKey(ctx, constant.ContextKeyHarnessRunId, "run-sync-"+test.id)
+			// A verified Harness subject is what authorises the correlation ids;
+			// the media allowlist decision is separate and varies per case.
+			common.SetContextKey(ctx, constant.ContextKeyHarnessSubject, test.subject)
 			recordRelayHarnessSettlement(ctx, info, harnessSettlementUsage{
 				PromptTokens: 10, CompletionTokens: 10, TotalTokens: 20, TotalKnown: true, SplitKnown: true,
 			}, 0)

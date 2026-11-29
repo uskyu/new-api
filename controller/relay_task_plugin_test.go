@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -652,6 +653,20 @@ export function buildQueryRequest(){throw new Error("completed submissions must 
 	}
 }
 
+func TestRespondTaskSubmissionErrorFillsEmptyBadRequestCode(t *testing.T) {
+	previousErrorLog := constant.ErrorLogEnabled
+	constant.ErrorLogEnabled = false
+	t.Cleanup(func() { constant.ErrorLogEnabled = previousErrorLog })
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/plugin/submit", strings.NewReader(`{}`))
+	respondTaskSubmissionError(c, &dto.TaskError{Message: "bad request", StatusCode: http.StatusBadRequest})
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+	var body dto.TaskError
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &body))
+	assert.Equal(t, "invalid_request", body.Code)
+}
+
 func TestAcceptedSubmitStreamNeverRetries(t *testing.T) {
 	c := taskSubmissionTestContext()
 	assert.Equal(t, service.PolicyDecision{Action: "stop", Reason: "task_accepted", Source: "system"}, decideTaskRetry(c, &dto.TaskError{StatusCode: 502, LocalError: true, NoRetry: true}, 3))
@@ -714,4 +729,64 @@ func TestTaskMediaFactsCapturesRequestFacts(t *testing.T) {
 	assert.Empty(t, taskMediaFacts(disabled, []byte(`{"seconds":5}`)), "the switch-off path must not record facts")
 	imageTask := &relaycommon.RelayInfo{MediaLedgerEnabled: true, RequestURLPath: "/v1/images/generations"}
 	assert.Empty(t, taskMediaFacts(imageTask, []byte(`{"seconds":5}`)), "A1 must not label an image task as video")
+}
+
+func TestTaskMediaFactsPreservesReferenceZeroAndSource(t *testing.T) {
+	findFact := func(t *testing.T, raw, name string) relaycommon.MediaFact {
+		t.Helper()
+		facts, err := relaycommon.ParseMediaFacts(raw)
+		require.NoError(t, err)
+		require.NotNil(t, facts)
+		for _, fact := range facts.Facts {
+			if fact.Name == name {
+				return fact
+			}
+		}
+		t.Fatalf("missing media fact %s", name)
+		return relaycommon.MediaFact{}
+	}
+
+	positive := &relaycommon.RelayInfo{
+		MediaLedgerEnabled: true,
+		RequestURLPath:     "/v1/videos",
+		TieredBillingSnapshot: &billingexpr.BillingSnapshot{UsageFacts: map[string]any{
+			"seconds":           10,
+			"reference_seconds": 2,
+		}},
+	}
+	raw := taskMediaFacts(positive, []byte(`{"seconds":10}`))
+	reference := findFact(t, raw, relaycommon.MediaFactNameReferenceSeconds)
+	require.NotNil(t, reference.Quantity)
+	assert.Equal(t, "2", *reference.Quantity)
+	assert.Equal(t, relaycommon.MediaFactSourceEstimated, reference.Source,
+		"a submit-side reference duration is a plugin estimate, not a measured request value")
+
+	explicitZero := &relaycommon.RelayInfo{
+		MediaLedgerEnabled: true,
+		RequestURLPath:     "/v1/videos",
+		TieredBillingSnapshot: &billingexpr.BillingSnapshot{UsageFacts: map[string]any{
+			"seconds":           10,
+			"reference_seconds": 0,
+		}},
+	}
+	raw = taskMediaFacts(explicitZero, []byte(`{"seconds":10}`))
+	reference = findFact(t, raw, relaycommon.MediaFactNameReferenceSeconds)
+	require.NotNil(t, reference.Quantity)
+	assert.Equal(t, "0", *reference.Quantity)
+	assert.Equal(t, relaycommon.MediaFactSourceRequest, reference.Source,
+		"an explicit zero means no reference video, not an unknown/estimated duration")
+
+	absent := &relaycommon.RelayInfo{
+		MediaLedgerEnabled:    true,
+		RequestURLPath:        "/v1/videos",
+		TieredBillingSnapshot: &billingexpr.BillingSnapshot{UsageFacts: map[string]any{"seconds": 10}},
+	}
+	raw = taskMediaFacts(absent, []byte(`{"seconds":10}`))
+	facts, err := relaycommon.ParseMediaFacts(raw)
+	require.NoError(t, err)
+	require.NotNil(t, facts)
+	for _, fact := range facts.Facts {
+		assert.NotEqual(t, relaycommon.MediaFactNameReferenceSeconds, fact.Name,
+			"a missing reference fact must stay unknown")
+	}
 }

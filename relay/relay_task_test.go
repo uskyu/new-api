@@ -649,6 +649,7 @@ export function parseTaskResult() { return {status:"SUCCESS"}; }
 			defer server.Close()
 
 			c, info := newTaskSubmitContext(t, "declared-model", "")
+			common.SetContextKey(c, constant.ContextKeyHarnessSubject, "harness-gateway")
 			common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, server.URL)
 			c.Set("group", "default")
 			info.UserGroup, info.UsingGroup = "default", "default"
@@ -755,6 +756,7 @@ export function parseTaskResult() { return {status:"SUCCESS"}; }
 			defer server.Close()
 
 			c, info := newTaskSubmitContext(t, "declared-model", "")
+			common.SetContextKey(c, constant.ContextKeyHarnessSubject, "harness-gateway")
 			common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, server.URL)
 			c.Set("group", "default")
 			info.UserGroup, info.UsingGroup = "default", "default"
@@ -789,6 +791,46 @@ export function parseTaskResult() { return {status:"SUCCESS"}; }
 			assert.Zero(t, redirectTargetRequests.Load(), "redirect must not be followed")
 		})
 	}
+}
+
+// TestRelayTaskSubmitKeepsLegacyUpstreamFailureCodeForSK pins the compatibility
+// side of the P0.2 split: without a verified Harness subject, an upstream
+// failure keeps the pre-existing fail_to_fetch_task code.
+func TestRelayTaskSubmitKeepsLegacyUpstreamFailureCodeForSK(t *testing.T) {
+	service.InitHttpClient()
+	saveBillingConfig(t)
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"billing_setting.billing_mode": `{"declared-model":"tiered_expr"}`,
+		"billing_setting.billing_expr": `{"declared-model":"tier(\"flat\", 3)"}`,
+	}))
+	const source = `
+export const meta = {apiVersion:1,key:"legacy-failure-contract",name:"Legacy Failure",version:"1.0.0",author:{name:"Test"},models:["declared-model"],fetchMode:"per_task"};
+export function buildSubmitRequest(ctx) { return {url: ctx.baseUrl+"/submit", method:"POST", body:{model: ctx.model}, action:"text_to_video"}; }
+export function parseSubmitResponse(ctx, response) { return {taskId: response.body.id, taskData: {status: response.statusCode}}; }
+export function buildQueryRequest(ctx) { return {url: ctx.baseUrl+"/query"}; }
+export function parseTaskResult() { return {status:"SUCCESS"}; }
+`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"message":"bad request"}`))
+	}))
+	defer server.Close()
+
+	c, info := newTaskSubmitContext(t, "declared-model", "")
+	common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, server.URL)
+	c.Set("group", "default")
+	info.UserGroup, info.UsingGroup = "default", "default"
+	info.OriginModelName = "declared-model"
+	info.Billing = &imageReservation{limit: 1 << 30}
+	pinMappingOrderPlugin(t, c, source)
+
+	result, taskErr := RelayTaskSubmit(c, info)
+	require.Nil(t, result)
+	require.NotNil(t, taskErr)
+	assert.Equal(t, "fail_to_fetch_task", taskErr.Code)
+	assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
+	assert.Contains(t, taskErr.Message, "bad request")
 }
 
 // TestRelayTaskSubmitTieredImmediateSuccessRecordsSettledBasis drives the real
