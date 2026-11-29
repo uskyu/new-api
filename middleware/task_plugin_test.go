@@ -1559,7 +1559,7 @@ export function parseTaskResult() { return {status: "SUCCESS"}; }
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
 	var body dto.TaskError
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &body))
-	assert.Equal(t, "invalid_request", body.Code)
+	assert.Equal(t, "request_invalid", body.Code)
 	assert.Equal(t, "model is required", body.Message)
 }
 
@@ -1596,7 +1596,7 @@ export function parseTaskResult() { return {status: "SUCCESS"}; }
 	router.ServeHTTP(recorder, request)
 
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
-	assert.JSONEq(t, `{"code":"invalid_request","message":"model is required","requestId":"native-error-req"}`, recorder.Body.String())
+	assert.JSONEq(t, `{"code":"request_invalid","message":"model is required","requestId":"native-error-req"}`, recorder.Body.String())
 }
 
 func TestPrepareTaskPluginRouteRejectsNonObjectResultWithFixedMessage(t *testing.T) {
