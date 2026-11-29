@@ -4,7 +4,7 @@
 **生产基线**：`harness-api-20261127-7868b83`，A3 `catalog_version=v12`。\
 **审计范围**：media 池 76 个条目（video 49 + plan 17 + image 10）；按唯一模型 ID 去重后同为 76 个。\
 **数据来源**：生产只读 `billing_setting.billing_expr` / `ModelPrice` / `ModelRatio` / `abilities` / `channels` / `harness_settlements` / `harness_ledger_events`，本地代码与生产日志；未对 76 个模型逐个付费调用。\
-**P1-A 状态**：2026-11-28 冻结；A1 已合并 `c6ae2a125`（MySQL 生产口径验证通过）；A2 第一切片已合并 `c5544b5c7`，2026-11-29 已部署生产 `harness-api-20261128-c5544b5`（媒体开关关闭）；A2 整体未验收；PostgreSQL 待补。冻结基线、wire 契约与验收矩阵见 §10。
+**P1-A 状态**：2026-11-28 冻结；A1 已合并 `c6ae2a125`；A2 第一切片已合并并部署，2026-11-29 生产当前镜像 `harness-api-20261129-4a90023`（媒体开关关闭）；A2 整体未验收；PostgreSQL 待补。冻结基线、wire 契约与验收矩阵见 §10。
 
 ## 1. 结论
 
@@ -427,7 +427,7 @@ P1-B 仍独立冻结：未知受理、重复提交/幂等、异常退款、人�
 
 ### 10.8 A1 实现与合并状态（2026-11-28）
 
-> **状态更新（2026-11-29）**：A1 已合并到 `harness-api`（`c6ae2a125`），A2 第一切片已合并（`c5544b5c7`）；2026-11-29 生产已部署 `harness-api-20261128-c5544b5`，媒体开关保持关闭。MySQL 8.0.43 账本迁移/升级/读写通过；PostgreSQL 未验证。以下开发过程记录保留，不覆盖历史。
+> **状态更新（2026-11-29）**：A1 已合并到 `harness-api`（`c6ae2a125`），A2 第一切片已合并（`c5544b5c7`）；后续 P0.2 收尾镜像 `harness-api-20261129-4a90023` 已部署（见 §10.13），媒体开关保持关闭。MySQL 8.0.43 账本迁移/升级/读写通过；PostgreSQL 未验证。以下开发过程记录保留，不覆盖历史。
 
 已实现（分支 `feat/harness-p1a-media-ledger`）：
 
@@ -501,7 +501,7 @@ TA 零结算修复、PAI C 组实际秒改价、完整表达式对 Harness 开�
 
 ### 10.10 A2 第一切片进度（2026-11-28）
 
-> 合并状态（2026-11-29）：A2 第一切片已提交 `c5544b5c7` 并推送 `harness-api`；`Package harness-api` 与 GHCR 镜像发布成功；2026-11-29 已部署生产 `harness-api-20261128-c5544b5`，媒体开关关闭。以下为代码与测试状态，A2 整体仍未验收。
+> 合并状态（2026-11-29）：A2 第一切片已提交 `c5544b5c7` 并推送 `harness-api`；后续 P0.2 收尾镜像 `harness-api-20261129-4a90023` 已部署（见 §10.13），媒体开关关闭。以下为代码与测试状态，A2 整体仍未验收。
 
 已落地（待整体验收）：
 
@@ -522,6 +522,8 @@ TA 零结算修复、PAI C 组实际秒改价、完整表达式对 Harness 开�
 
 ### 10.11 生产部署与冒烟（2026-11-29）
 
+> 本节为 A2 首切部署记录；后续 P0.2 收尾镜像 `harness-api-20261129-4a90023` 已部署，最终状态见 §10.13。
+
 - 镜像：`ghcr.io/uskyu/new-api:harness-api-20261128-c5544b5`，pull digest `sha256:c677003c1cb24d25be56812ed1170c8e0f0bf344fd52dba4ed7eab90f9b8cd05`
 - 旧版本：`harness-api-20261128-ae5b00b`
 - 部署前备份：`/opt/new-api/backups/newapi_db_before_p1a2-20261128-170131.sql.gz`（6.17MB）、`/opt/new-api/backups/docker-compose.yml.before-p1a2-20261128-170131`
@@ -533,3 +535,45 @@ TA 零结算修复、PAI C 组实际秒改价、完整表达式对 Harness 开�
 - 开关：`HarnessMediaLedgerEnabled` 不存在，媒体账本保持关闭
 - 未执行：Harness JWT/B1/B3 媒体真实联调、付费上游调用；A2 整体未验收
 - 回滚：恢复上述 compose 备份并重建旧镜像即可；数据库新增列是 additive，旧镜像可继续运行
+
+### 10.12 Harness V2.3 修订 4 复测责任排查（2026-11-29）
+
+以下为生产只读核查结果，时间为 UTC；未做付费生成调用，未修改生产数据。
+
+| 事项 | 证据 | 责任归属 | 处理建议 |
+|---|---|---|---|
+| Seedance 400 | 供应商 `/api/pricing` 200（84,224B）仍列 `seedance2-fast-720p-once-1`（`tier("per_video",0.52)`，group `pai-seedance-按次`）；`/v1/models` 200 仍列 once-1/3/4。渠道 69 是唯一声明且唯一启用 Ability；日志 100797/8/9 与 09:51-09:53 五笔均为 400 `MODEL_DISABLED`，上游型号 `seedance2-4-5-720p`，quota=0。供应商定价中无 4-5；once-3→4-4、once-4→4-6。 | 直接供应商（其上游模型被禁用；`/v1/models` 可能未同步） | 先向供应商要恢复 ETA/替代路由；若无法短期恢复，按精确 ignored_models 临时下架，Plan 17→16，A3/ETag 以实际响应为准 |
+| Nano Banana 301 | 日志 100817/818（11-28 17:29:49/17:32:02），渠道 71，1K/2K，301，quota=0，无 settlement/ledger；UUID `bdbe6e6b...`/`b50afd95...`。Gemini adaptor 直接插入模型名，Go 会对空格编码；供应商 HEAD 编码 URL→405、空 POST→400 `contents is required`；`api_request.go` 的 `ErrUseLastResponse` 使 301 不被跟随。 | 未知（上游瞬时 301）；我方 URL 显式编码是潜在缺口，但尚无证据是本因 | 向供应商要 Location/请求日志；我方补 sanitized Location/status 记录和 URL 编码测试；不自动跟随、不转发 key |
+| Wan3 参考图 99% pending | UUID `5487119e...` → settlement 16152 / request `202611281008...` / task `task_B6a16...`，pending，$0；ledger 3925/3926 pending，tokens 0，`usage_source=unavailable`；task 214 IN_PROGRESS 99%，submit 10:08:23，start 10:10:24，无 finish；供应商同任务 GET 200 `in_progress 99%`。 | 直接供应商为主；我方缺少终态超时/pending 结算策略 | 升级供应商任务；继续轮询；明确 task timeout/refund 策略（P1-B 边界） |
+| Wan3 旧任务 410 | task 158 SUCCESS 100%，finish 11-25 01:03:34，channel 81，`wan3-480p-second-1`，quota 80,000；settlement 15676 settled $0.16（UUID `54159f04...`）；结果 URL 仍存。CDN HEAD→404，供应商 metadata GET→200，供应商 `/content`→502，旧 task token 的网关 content→401。无 purge 记录。 | 直接供应商存储/留存策略 | 要供应商 TTL/删除事件；我方补本地留存/归档策略，不能依赖供应商 URL |
+| Nano 历史 | 所有 Nano settlement 均为 settled：1K 21/$0.189、2K 5/$0.045、2.1 4K 4/$0.044、Pro 1K/2K/4K $0.064/$0.064/$0.048；无 pending/failed。11-27/28 两次 1K 成功 $0.009（15990 有 `hrq_banana_mime_20261127`；16060 无 Harness ID），两次 301 见上，无 4K。历史 4K：11-25 05:35 settled $0.011（109.5s）；11-20 16:46 500、11-24 16:41 Pro2K 524，quota 0。 | 历史超时为我方代理/供应商延迟（已修）；301 为供应商 | 补 Harness UUID；确认 11-28 成功单无 ID 的原因；保留 600s 超时 |
+| 40,594 tokens | settlement/ledger/logs/tasks 中无精确 40594。最近为 settlement 16015，request `202611280714...`，UUID `dea1f3cc...`，40,105+485=40,590，`usage_source=upstream`；ledger usage 3655/cost 3656 均 40,590；B1/B3 一致，$0.0004198147。另 40,602（UUID `e9a5da1d...`）也为 upstream。 | 未知 | 要 Harness 给精确 request/UUID；若为 40,590，说明 4 token 差异 |
+| TVC 4 UUID/8 请求 | 4 个 UUID 在 settlements/ledger/logs/tasks 均 0 行；8 个网关 request_id 各自 3 条 type=5 日志（共 24，quota 0）；无 type=2 扣费、无 settlement/ledger/task。原 15 号文档记录的“¥0.52×8 预扣/退款”数据库未持久化。 | 我方（UUID/退款未落库；80/82 abilities 过宽）+ 直接供应商 69 503 | 绝不能编造 UUID 映射；补数据库退款流水/财务证据；收窄 abilities；要 Harness 给 UUID 时间戳 |
+| 11-28 8 笔 400 | 3 笔 12:47 + 5 笔 09:51-09:53，全部 channel 69 `once-1`，同 400 `MODEL_DISABLED`（4-5），quota 0；tasks/settlements/ledger 0。 | 直接供应商；我方目录继续广告 | 供应商修复/替代路由；无法恢复则精确下架 |
+| A3 | `HarnessCatalog` v12：chat30/video49/image10/plan17/audio0；106 candidates，全部有价（`/api/pricing` 106）；21 启用渠道、145 启用 abilities，无禁用。路由顺序 chat 64/79/65/84/73/72/75/74/76/77，video 68/67/78/81/83，image 70/71，plan 66/69/80/82。Entitlement：`GET /v1/models` + JWT `gateway.catalog.read` + ETag/304。Failover trace log 99628：ch69 503→ch80 503→ch82 503，无扣费。 | 不适用（目录/运营证据） | 下架后重拉 A3；补 real JWT/304；补同步日志留存 |
+
+**结论**：Seedance/Nano 301/Wan3 99%/410 的主要责任在直接供应商或其上游；视频错误契约、TVC 持久化、A3 目录隔离是我方需要修的部分。A2 账本代码已部署但开关关闭，Harness 看到的仍是旧版账本。
+
+### 10.13 P0.2 / A2 收尾增量与生产部署（2026-11-29）
+
+**代码增量**
+
+- P0.2 稳定错误码：`request_invalid`、`model_spec_unsupported`、`upstream_model_disabled`、`upstream_rejected`、`upstream_redirect`、`upstream_unavailable`、`upstream_rate_limited`；保留 V2.3 原有 503 `model_not_found`、429/`Retry-After` 和鉴权外形。
+- 301：不自动跟随；记录 sanitized `Location`/status；任务/同步路径映射为 502 `upstream_redirect`，不向客户端转发上游 Location。
+- 任务插件本地校验：缺失字段返回 `request_invalid`（`/v1/videos` 缺 prompt 已实测），不再出现空 code。
+- A2 隔离：`HarnessMediaLedgerSubjectAllowlist` / `HarnessMediaLedgerModelAllowlist`，精确匹配、逗号/换行分隔；全局开关仍默认关闭；任务按提交时决策冻结。
+- Kling input/output：输入组件使用 `input_video_second` basis，输出仍 `video_second`；`input_video_second` 属待 Harness allowlist 确认的新增枚举，未开启账本前不生效。
+- PAI C 差异测试：B1 输出 8s upstream、B3 请求 10s request、金额不变。
+- 76 模型矩阵：Video 49（A14/B19/C8/D8）+ Plan 17 + Image 10，逐模型走对应派生路径。
+- ignored_models 回归：手动移除 + 精确忽略后，下一轮同步不会重新加回。
+- CI：backend job 增加 MySQL 8.2 与 PostgreSQL 15 service 和 `TEST_*_DSN`。
+
+**生产部署**
+
+- 镜像：`ghcr.io/uskyu/new-api:harness-api-20261129-4a90023`，pull digest `sha256:a8a30428381f761f59bffd76cbd6dc5b0f2e2e3c576813d841d577769629f948`
+- 部署前备份：`/opt/new-api/backups/newapi_db_before_p02final-20261129-093705.sql.gz`、`docker-compose.yml.before-p02final-20261129-093705`
+- 健康：容器 healthy，`/api/status` 200，版本头 `harness-api-20261129-4a90023`
+- 生产冒烟：不存在模型 503 `model_not_found`（原契约保持）；`/v1/videos` 缺 prompt 返回 400 `request_invalid`（不再空 code）；内部 health 无凭证 401 contract
+- 数据库：ledger 4002 行；`HarnessMediaLedgerEnabled` 不存在，账本关闭
+- 未执行：Nano 301 真实复测、Seedance MODEL_DISABLED 真实复测、Harness JWT B1/B3、付费上游调用
+- 回滚：恢复上述 compose 备份并重建旧镜像 `harness-api-20261129-55ac744`（再前为 `harness-api-20261128-c5544b5`）
