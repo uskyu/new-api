@@ -583,7 +583,7 @@ TA 零结算修复、PAI C 组实际秒改价、完整表达式对 Harness 开�
 **完整 CI 首次全绿**
 
 - 手动 `workflow_dispatch` run `46250994065`，提交 `5b870d7b8`；前端 typecheck/test、后端 vet/build/test 全部通过。
-- 后端实际运行 MySQL `8.2.0` 与 PostgreSQL `15.20`；`TEST_MYSQL_DSN` / `TEST_POSTGRES_DSN` 生效，不是跳过。
+- 包含本节的 76 行 fixture、JWT 正负向和 B1/B3 allowlist 回归的 run `46254492477`，提交 `4f64d4868`，再次全绿；后端实际运行 MySQL `8.2.0` 与 PostgreSQL `15.20`。
 - 首次失败的 `TestDeleteRedemptionBatch/mysql|postgres` 是测试库隔离问题：CI 的多个 Go 测试包共享 `newapi_test`，该用例却断言库为空。已改为外部数据库每条用例独立建库，并补充 `Option` 迁移与 legacy token 截止时间初始化；业务代码未改。
 - 该用例 SQLite 定向通过；完整 CI 在 Linux/MySQL/PostgreSQL 通过。
 
