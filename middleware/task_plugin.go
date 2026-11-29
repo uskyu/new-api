@@ -1653,8 +1653,13 @@ func abortTaskPluginRouteError(c *gin.Context, status int) {
 
 func abortTaskPluginRouteErrorDetail(c *gin.Context, status int, detail string) {
 	taskErr := sanitizedTaskPluginError(status, detail)
+	normalized := &dto.TaskError{Code: taskErr.Code, Message: detail, StatusCode: taskErr.HTTPStatus}
+	service.NormalizeTaskErrorContract(normalized)
+	if service.IsStableTaskErrorCode(normalized.Code) {
+		taskErr.Code = normalized.Code
+	}
 	c.Abort()
-	if RespondTaskPluginError(c, &dto.TaskError{Code: taskErr.Code, Message: detail, StatusCode: taskErr.HTTPStatus}) {
+	if RespondTaskPluginError(c, &dto.TaskError{Code: taskErr.Code, Message: detail, StatusCode: taskErr.HTTPStatus, Data: normalized.Data}) {
 		return
 	}
 	message := taskErr.Message
@@ -1665,6 +1670,7 @@ func abortTaskPluginRouteErrorDetail(c *gin.Context, status int, detail string) 
 		Code:       taskErr.Code,
 		Message:    message,
 		StatusCode: taskErr.HTTPStatus,
+		Data:       normalized.Data,
 	})
 }
 

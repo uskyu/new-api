@@ -1689,7 +1689,10 @@ func TestTaskPluginErrorFallbackMessageIncludesRequestID(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
 	var body dto.TaskError
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &body))
-	assert.Equal(t, "invalid_request", body.Code)
+	assert.Equal(t, "request_invalid", body.Code)
+	data, ok := body.Data.(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "model", data["missing_field"])
 	assert.Equal(t, "model is required (request id: req-fallback-1)", body.Message)
 	assert.True(t, strings.HasSuffix(body.Message, "(request id: req-fallback-1)"))
 }
