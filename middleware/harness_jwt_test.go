@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/gin-gonic/gin"
@@ -196,6 +197,7 @@ func TestHarnessJWTMapsVerifiedTokenOntoServiceToken(t *testing.T) {
 	assert.Equal(t, []string{"chat.write", "models.read"}, principal.Scopes)
 	assert.Equal(t, "jti-test-1", principal.JTI)
 	assert.Equal(t, serviceToken.Id, principal.TokenID)
+	assert.Equal(t, "harness-gateway", common.GetContextKeyString(c, constant.ContextKeyHarnessSubject))
 	assert.Equal(t, 1, jwks.fetchCount())
 }
 

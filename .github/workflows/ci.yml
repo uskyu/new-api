@@ -18,9 +18,36 @@ jobs:
     name: Backend vet, build, and test
     if: github.event.action != 'closed' || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.2
+        env:
+          MYSQL_ROOT_PASSWORD: testroot
+          MYSQL_DATABASE: newapi_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -ptestroot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: testroot
+          POSTGRES_DB: newapi_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d newapi_test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
     env:
       GOWORK: 'off'
+      TEST_MYSQL_DSN: 'root:testroot@tcp(127.0.0.1:3306)/newapi_test?charset=utf8mb4&parseTime=True&loc=Local'
+      TEST_POSTGRES_DSN: 'postgresql://postgres:testroot@127.0.0.1:5432/newapi_test?sslmode=disable'
 
     steps:
       - name: Checkout

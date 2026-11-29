@@ -525,6 +525,15 @@ func captureUpstreamResponseHeaders(c *gin.Context, resp *http.Response) {
 		len(retryAfter) <= 256 && !strings.ContainsAny(retryAfter, "\r\n") {
 		c.Set(string(appconstant.ContextKeyUpstreamRetryAfter), retryAfter)
 	}
+	// A redirect must never be followed by the relay: the response is kept
+	// unmodified (http.ErrUseLastResponse) and its sanitized target is only
+	// recorded for diagnosis. Headers that carry credentials are never logged.
+	if resp.StatusCode >= http.StatusMultipleChoices && resp.StatusCode < http.StatusBadRequest {
+		location := service.SanitizeUpstreamLocation(resp.Header.Get("Location"))
+		c.Set(service.UpstreamRedirectStatusContextKey, resp.StatusCode)
+		c.Set(service.UpstreamRedirectLocationContextKey, location)
+		logger.LogWarn(c, common2.LogText("upstream redirect status=%d location=%s", resp.StatusCode, location))
+	}
 }
 
 func DoTaskApiRequest(a TaskAdaptor, c *gin.Context, info *common.RelayInfo, requestBody io.Reader) (*http.Response, error) {

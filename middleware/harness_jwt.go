@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting"
@@ -115,6 +116,10 @@ func HarnessJWT() gin.HandlerFunc {
 		// token key is forwarded.
 		c.Request.Header.Set("Authorization", "Bearer sk-"+token.Key)
 		c.Set(HarnessPrincipalContextKey, principal)
+		// The verified subject is also published on the shared context key so
+		// relay/common can scope request behavior to this caller without importing
+		// middleware. Only the subject is stored; the JWT and token stay unexposed.
+		common.SetContextKey(c, constant.ContextKeyHarnessSubject, subject)
 		c.Next()
 	}
 }

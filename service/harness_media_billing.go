@@ -14,6 +14,8 @@ import (
 // harnessMediaBilling is the P1-A2 commercial explanation of one cost event.
 // Amounts stay authoritative in BillingMoney; this structure only states which
 // basis, how much and where the quantity came from.
+const harnessBillingBasisInputVideoSecond = "input_video_second"
+
 type harnessMediaBilling struct {
 	Basis          string
 	Quantity       string
@@ -157,12 +159,11 @@ func harnessTaskMediaBilling(bc *model.TaskBillingContext) *harnessMediaBilling 
 			billing.QuantitySource = source
 			billing.Components = []HarnessBillingComponent{{Basis: "video_second", Quantity: quantity, Source: source}}
 		}
-		// Kling input/output tier models also bill an input duration. The
-		// component stays on the same video_second basis because the frozen
-		// allowlist has no separate input basis; the quantity and source are
-		// still auditable.
+		// Kling input/output tier models also bill an input duration. The input
+		// component uses its own basis so the platform can distinguish input from
+		// output instead of summing two indistinguishable video_second entries.
 		if quantity, source, ok := harnessMediaFactValue(facts, relaycommon.MediaFactNameInputSeconds); ok {
-			billing.Components = append(billing.Components, HarnessBillingComponent{Basis: "video_second", Quantity: quantity, Source: source})
+			billing.Components = append(billing.Components, HarnessBillingComponent{Basis: harnessBillingBasisInputVideoSecond, Quantity: quantity, Source: source})
 		}
 		return billing
 

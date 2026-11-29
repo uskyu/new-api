@@ -287,6 +287,41 @@ func TestUpstreamSyncDoesNotRemoveIgnoredModels(t *testing.T) {
 	assert.Empty(t, channel.GetOtherSettings().UpstreamModelUpdateLastRemovedModels)
 }
 
+// TestUpstreamSyncDoesNotReAddManuallyRemovedIgnoredModel pins the temporary
+// isolation flow: the public model is removed from the channel models and put
+// in the exact-name ignore list, while the supplier still advertises it. The
+// next sync must leave it removed rather than plan.Add it back.
+func TestUpstreamSyncDoesNotReAddManuallyRemovedIgnoredModel(t *testing.T) {
+	prepareUpstreamSyncTest(t)
+	server := upstreamSyncMockServer(t, http.StatusOK, pricingPayload([]map[string]any{
+		{
+			"model_name":       "kept-model",
+			"quota_type":       0,
+			"model_ratio":      1.25,
+			"completion_ratio": 2,
+			"enable_groups":    []string{"group-a"},
+		},
+		{
+			"model_name":       "removed-model",
+			"quota_type":       0,
+			"model_ratio":      1.25,
+			"completion_ratio": 2,
+			"enable_groups":    []string{"group-a"},
+		},
+	}, "group-a"))
+
+	createUpstreamSyncChannel(t, 1, "sync-removed-ignored", "group-a", "kept-model", server.URL, []string{"removed-model"})
+
+	summary, err := RunUpstreamSync(context.Background(), "manual", nil)
+	require.NoError(t, err)
+	require.NotNil(t, summary)
+	assert.Empty(t, summary.AddedModels, "the ignored model must not be planned as an addition")
+
+	channel := loadUpstreamSyncChannel(t, 1)
+	assert.Equal(t, "kept-model", channel.Models)
+	assert.Empty(t, channel.GetOtherSettings().UpstreamModelUpdateLastDetectedModels)
+}
+
 func TestUpstreamSyncWritesPricesAndNeverGroupRatio(t *testing.T) {
 	prepareUpstreamSyncTest(t)
 	server := upstreamSyncMockServer(t, http.StatusOK, pricingPayload([]map[string]any{

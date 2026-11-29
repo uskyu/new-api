@@ -97,6 +97,11 @@ const (
 	ContextKeyHarnessRequestId ContextKey = "harness_request_id"
 	ContextKeyHarnessRunId     ContextKey = "harness_run_id"
 
+	// ContextKeyHarnessSubject carries the verified JWT subject for a Harness
+	// request. It lives here so relay/common can read the identity without
+	// importing middleware, which already imports relay/common.
+	ContextKeyHarnessSubject ContextKey = "harness_subject"
+
 	// ContextKeyHarnessTier carries the platform-facing tier id a Harness request
 	// asked for, after it has been resolved onto a real upstream model. The
 	// platform is only ever told the tier, so this is the identity that may be

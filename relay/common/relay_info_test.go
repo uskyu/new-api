@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/relayconvert"
 	"github.com/QuantumNous/new-api/relaykit/relayconvert/convmeta"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -208,6 +209,76 @@ func TestGenRelayInfoKeepsOriginAndLeavesBillingUnset(t *testing.T) {
 	assert.Equal(t, model, info.OriginModelName)
 	assert.Empty(t, info.BillingModelName)
 	assert.Equal(t, model, info.GetBillingModelName())
+}
+
+func setRelayMediaLedgerOptions(t *testing.T, options map[string]string) {
+	t.Helper()
+	common.OptionMapRWMutex.Lock()
+	previous := common.OptionMap
+	common.OptionMap = options
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = previous
+		common.OptionMapRWMutex.Unlock()
+	})
+}
+
+func TestGenRelayInfoScopesMediaLedgerToVerifiedHarnessSubject(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	setRelayMediaLedgerOptions(t, map[string]string{
+		setting.HarnessMediaLedgerOptionKey:                 "true",
+		setting.HarnessMediaLedgerSubjectAllowlistOptionKey: "harness-gateway",
+	})
+
+	tests := []struct {
+		name    string
+		subject string
+		want    bool
+	}{
+		{name: "non-harness caller has no verified subject", subject: "", want: false},
+		{name: "matching verified subject is enabled", subject: "harness-gateway", want: true},
+		{name: "different verified subject stays disabled", subject: "harness-secondary", want: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)
+			common.SetContextKey(ctx, constant.ContextKeyOriginalModel, "any-model")
+			if test.subject != "" {
+				common.SetContextKey(ctx, constant.ContextKeyHarnessSubject, test.subject)
+			}
+
+			info, err := GenRelayInfo(ctx, types.RelayFormatOpenAI, &dto.GeneralOpenAIRequest{Model: "any-model"}, nil)
+			require.NoError(t, err)
+			assert.Equal(t, test.want, info.MediaLedgerEnabled)
+		})
+	}
+}
+
+func TestGenRelayInfoFreezesMediaLedgerScopePerRequest(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	setRelayMediaLedgerOptions(t, map[string]string{
+		setting.HarnessMediaLedgerOptionKey:                 "true",
+		setting.HarnessMediaLedgerSubjectAllowlistOptionKey: "harness-gateway",
+		setting.HarnessMediaLedgerModelAllowlistOptionKey:   "video-model",
+	})
+
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest("POST", "/v1/videos", nil)
+	common.SetContextKey(ctx, constant.ContextKeyOriginalModel, "video-model")
+	common.SetContextKey(ctx, constant.ContextKeyHarnessSubject, "harness-gateway")
+
+	info, err := GenRelayInfo(ctx, types.RelayFormatTask, nil, nil)
+	require.NoError(t, err)
+	require.True(t, info.MediaLedgerEnabled)
+
+	common.OptionMapRWMutex.Lock()
+	common.OptionMap[setting.HarnessMediaLedgerOptionKey] = "false"
+	common.OptionMapRWMutex.Unlock()
+
+	assert.True(t, info.MediaLedgerEnabled, "an in-flight relay keeps the decision it sampled")
+	assert.False(t, setting.HarnessMediaLedgerEnabledFor("harness-gateway", "video-model"), "new relays see the changed option")
 }
 
 func TestInitChannelMetaRestoresRequestReasoningEffortForRetry(t *testing.T) {

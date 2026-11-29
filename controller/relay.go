@@ -1081,6 +1081,7 @@ func presentTaskSubmission(c *gin.Context, outcome *taskSubmissionOutcome) {
 }
 
 func respondTaskSubmissionError(c *gin.Context, taskErr *taskdto.TaskError) {
+	service.NormalizeTaskErrorContract(taskErr)
 	service.RecordRequestPolicyTermination(c, taskSubmissionAPIError(taskErr))
 	newTaskPluginSubmitDiagnostics(c).presentError(taskErr)
 	// The client of a relayed event stream already has the vendor's events,
@@ -1110,7 +1111,11 @@ func taskSubmissionAPIError(taskErr *taskdto.TaskError) *types.NewAPIError {
 	if err == nil {
 		err = errors.New(taskErr.Message)
 	}
-	return types.NewOpenAIError(err, types.ErrorCodeBadResponseStatusCode, taskErr.StatusCode)
+	code := types.ErrorCode(strings.TrimSpace(taskErr.Code))
+	if code == "" {
+		code = types.ErrorCodeBadResponseStatusCode
+	}
+	return types.NewOpenAIError(err, code, taskErr.StatusCode)
 }
 
 // decideTaskRetry is the single retry decision for task submissions. The

@@ -92,6 +92,25 @@ func RelayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFai
 		return
 	}
 	CloseResponseBodyGracefully(resp)
+	if resp.StatusCode >= http.StatusMultipleChoices && resp.StatusCode < http.StatusBadRequest {
+		// The relay client keeps http.ErrUseLastResponse, so this response is
+		// what the caller would have received. Convert it to a gateway failure
+		// with the sanitized target for diagnosis instead of passing a redirect
+		// (or an empty 3xx) through to the client.
+		location := SanitizeUpstreamLocation(resp.Header.Get("Location"))
+		message := fmt.Sprintf("upstream returned HTTP %d redirect", resp.StatusCode)
+		var redirectResponse dto.GeneralErrorResponse
+		if common.Unmarshal(responseBody, &redirectResponse) == nil {
+			if upstreamMessage := strings.TrimSpace(redirectResponse.ToMessage()); upstreamMessage != "" {
+				message += ": " + upstreamMessage
+			}
+		}
+		if location != "" {
+			message += " to " + location
+		}
+		newApiErr = types.NewErrorWithStatusCode(errors.New(message), types.ErrorCodeUpstreamRedirect, http.StatusBadGateway)
+		return
+	}
 	var errResponse dto.GeneralErrorResponse
 	responseBodyText := string(responseBody)
 	responseBodyPreview := common.LocalLogPreview(responseBodyText)

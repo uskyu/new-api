@@ -390,6 +390,7 @@ func TestHarnessTaskMediaBilling(t *testing.T) {
 			require.Len(t, got.Components, 2)
 			assert.Equal(t, "8.5", got.Components[0].Quantity)
 			assert.Equal(t, "3", got.Components[1].Quantity)
+			assert.Equal(t, harnessBillingBasisInputVideoSecond, got.Components[1].Basis)
 		})
 	})
 
@@ -590,6 +591,214 @@ func TestRecordTaskHarnessSettlementTANoUsageZeroSettlement(t *testing.T) {
 	assert.Equal(t, 1, wireCost.BillingExprVersion)
 	// The anomaly is identified, not fixed: the function must not re-price the
 	// task or fabricate a request-second charge for the zero-settled case.
+}
+
+// TestRecordTaskHarnessSettlementCGroupExplainsRequestQuantity pins the PAI C
+// difference: B1 records the measured output (8s), while B3 explains the
+// existing request-based charge (10s). The amount must stay unchanged.
+func TestRecordTaskHarnessSettlementCGroupExplainsRequestQuantity(t *testing.T) {
+	ledgerTestDB(t)
+
+	originalQuotaPerUnit := common.QuotaPerUnit
+	t.Cleanup(func() { common.QuotaPerUnit = originalQuotaPerUnit })
+	common.QuotaPerUnit = 500_000
+
+	const gatewayRequestID = "gw-c-group-output"
+	task := ledgerUsageTestTask("task-c-group-output", gatewayRequestID,
+		"hrq_c_group_output", "run_c_group_output", "seedance2-480p-second-2", 4500)
+	requested := "10"
+	task.PrivateData.BillingContext.MediaLedger = true
+	task.PrivateData.BillingContext.PerCallBilling = true
+	task.PrivateData.BillingContext.MediaFacts = ledgerMediaFactsJSON(t, &requested, nil, "")
+
+	recordTaskHarnessSettlement(task, model.HarnessSettlementStatusPending, task.Quota)
+	MergeTaskCompletionMediaFacts(task, &relaycommon.TaskInfo{UsageFacts: map[string]any{
+		"output_seconds": 8,
+	}})
+	recordTaskHarnessSettlement(task, model.HarnessSettlementStatusSettled, task.Quota)
+
+	usages := harnessLedgerStreamCount(t, gatewayRequestID, model.HarnessLedgerStreamUsage)
+	require.Len(t, usages, 2, "the measured output is a B1 correction")
+	wireUsage := usageEventFromLedgerEvent(usages[1])
+	output := harnessMediaFactByName(t, wireUsage.MediaUsage, relaycommon.MediaFactNameOutputSeconds)
+	require.NotNil(t, output.Quantity)
+	outputQuantity, ok := output.Quantity.(string)
+	require.True(t, ok)
+	assert.Equal(t, "8", outputQuantity)
+	assert.Equal(t, relaycommon.MediaFactSourceUpstream, output.Source)
+
+	costs := harnessLedgerStreamCount(t, gatewayRequestID, model.HarnessLedgerStreamCost)
+	require.Len(t, costs, 2)
+	wireCost := costRecordFromLedgerEvent(costs[1])
+	require.NotNil(t, wireCost.BillingQuantity)
+	assert.Equal(t, "10", *wireCost.BillingQuantity)
+	assert.Equal(t, relaycommon.MediaFactSourceRequest, wireCost.BillingQuantitySource)
+	assert.Equal(t, "video_second", wireCost.BillingBasis)
+	require.Len(t, wireCost.BillingComponents, 1)
+	assert.Equal(t, HarnessBillingComponent{Basis: "video_second", Quantity: "10", Source: relaycommon.MediaFactSourceRequest}, wireCost.BillingComponents[0])
+	assert.Equal(t, costs[0].BaseAmount, costs[1].BaseAmount, "C-group output observation must not reprice the task")
+}
+
+// TestMediaModelCoverageManifest is the P1-A2 76-model coverage matrix:
+// Video 49 (A/B/C/D), Plan 17, Image 10. Each model name is driven through the
+// same production derivation with its category's representative expression and
+// facts, so the manifest cannot silently drift from the code paths.
+func TestMediaModelCoverageManifest(t *testing.T) {
+	videoGroups := map[string][]string{
+		"A": {
+			"grok-video1.5-720p-second",
+			"happyhorse1.1-720p-second",
+			"happyhorse1.1-1080p-second",
+			"happyhorse1.1-720p-edit-second",
+			"wan3.0-video-480p",
+			"wan3.0-video-720p",
+			"wan3.0-video-1080p",
+			"wan3.0-video-prime-480p",
+			"wan3.0-video-prime-720p",
+			"wan3.0-video-prime-1080p",
+			"kling4-720p-second-no-video",
+			"kling4-1080p-second-no-video",
+			"kling4-720p-second-with-video",
+			"kling4-1080p-second-with-video",
+		},
+		"B": {
+			"seedance2-1080p-second-1",
+			"seedance2-1080p-second-2",
+			"seedance2-480p-second-1",
+			"seedance2-480p-second-3",
+			"seedance2-4k-second",
+			"seedance2-720p-second-1",
+			"seedance2-fast-480p-second-1",
+			"seedance2-fast-720p-second-1",
+			"seedance2-mini-480p-second",
+			"seedance2-mini-720p-second",
+			"seedance2.5-1080p-second-1",
+			"seedance2.5-480p-second-1",
+			"seedance2.5-480p-second-3",
+			"seedance2.5-720p-second-1",
+			"wan3-1080p-second",
+			"wan3-480p-second-1",
+			"wan3-480p-second-2",
+			"wan3-720p-second-1",
+			"wan3-720p-second-2",
+		},
+		"C": {
+			"seedance2-480p-second-2",
+			"seedance2-720p-second-2",
+			"seedance2-fast-480p-second-2",
+			"seedance2-fast-720p-second-2",
+			"seedance2.5-480p-second-2",
+			"seedance2.5-480p-second-4",
+			"seedance2.5-720p-second-2",
+			"seedance2.5-720p-second-3",
+		},
+		"D": {
+			"MiniMax-H3-Max-480p",
+			"MiniMax-H3-Max-480p-first-last-frame",
+			"MiniMax-H3-Max-768p",
+			"MiniMax-H3-Max-768p-first-last-frame",
+			"muse-video-720p",
+			"seedance2.5-flash-480p-second-1",
+			"seedance2.5-flash-720p-second-1",
+			"seedance2.5-flash-720p-second-2",
+		},
+	}
+	planModels := []string{
+		"seedance2-720p-once-1", "seedance2-720p-once-2", "seedance2-720p-once-3",
+		"seedance2-fast-720p-once-1", "seedance2-fast-720p-once-3", "seedance2-fast-720p-once-4",
+		"seedance2.5-720p-once", "seedance2.5-flash-480p-once-2", "seedance2.5-flash-720p-once-2",
+		"wan3-1080p-once", "wan3-720p-once",
+		"gemini-omni-1.1-flash-1080p-10s", "gemini-omni-1.1-flash-1080p-10s-first-last-frame",
+		"gemini-omni-1.1-flash-720p-10s", "gemini-omni-1.1-flash-720p-10s-first-last-frame",
+		"gemini-omni-1.2-flash-720p-10s", "gemini-omni-1.2-flash-720p-15s",
+	}
+	imageModels := []string{
+		"gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst",
+		"Nano Banana 2.1 1K", "Nano Banana 2.1 2K", "Nano Banana 2.1 4K",
+		"Nano Banana Pro 1K", "Nano Banana Pro 2K", "Nano Banana Pro 4K",
+	}
+
+	require.Equal(t, 14, len(videoGroups["A"]))
+	require.Equal(t, 19, len(videoGroups["B"]))
+	require.Equal(t, 8, len(videoGroups["C"]))
+	require.Equal(t, 8, len(videoGroups["D"]))
+	require.Equal(t, 17, len(planModels))
+	require.Equal(t, 10, len(imageModels))
+
+	videoCount := 0
+	for category, models := range videoGroups {
+		videoCount += len(models)
+		for _, modelName := range models {
+			modelName := modelName
+			t.Run("video/"+category+"/"+modelName, func(t *testing.T) {
+				var facts relaycommon.MediaFacts
+				bc := &model.TaskBillingContext{MediaLedger: true, OriginModelName: modelName}
+				switch category {
+				case "A":
+					bc.TieredSnapshot = &billingexpr.BillingSnapshot{ExprString: "output_seconds * 0.04", ExprHash: "a", ExprVersion: 1}
+					require.NoError(t, facts.SetQuantity(relaycommon.MediaFactNameOutputSeconds, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceUpstream, "8.5"))
+				case "B":
+					bc.TieredSnapshot = &billingexpr.BillingSnapshot{ExprString: "(reference_seconds > 0 ? ceil(seconds + reference_seconds) : seconds) * 0.04", ExprHash: "b", ExprVersion: 1}
+					require.NoError(t, facts.SetQuantity(relaycommon.MediaFactNameRequestedSeconds, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceRequest, "10"))
+					require.NoError(t, facts.SetQuantity(relaycommon.MediaFactNameReferenceSeconds, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceRequest, "2"))
+				case "C":
+					bc.PerCallBilling = true
+					require.NoError(t, facts.SetQuantity(relaycommon.MediaFactNameRequestedSeconds, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceRequest, "10"))
+				case "D":
+					bc.TieredSnapshot = &billingexpr.BillingSnapshot{ExprString: `u("seconds")`, ExprHash: "d", ExprVersion: 1}
+					require.NoError(t, facts.SetQuantity(relaycommon.MediaFactNameRequestedSeconds, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceEstimated, "5"))
+				}
+				bc.MediaFacts = facts.CanonicalJSON()
+				got := harnessTaskMediaBilling(bc)
+				require.NotNil(t, got)
+				switch category {
+				case "A":
+					assert.Equal(t, "video_second", got.Basis)
+					assert.Equal(t, "8.5", got.Quantity)
+				case "B":
+					assert.Equal(t, "video_second", got.Basis)
+					assert.Equal(t, "12", got.Quantity)
+				case "C":
+					assert.Equal(t, "video_second", got.Basis)
+					assert.Equal(t, "10", got.Quantity)
+				case "D":
+					assert.Equal(t, "video_second", got.Basis)
+					assert.Equal(t, "5", got.Quantity)
+					assert.Equal(t, relaycommon.MediaFactSourceEstimated, got.QuantitySource)
+				}
+			})
+		}
+	}
+	require.Equal(t, 49, videoCount)
+
+	for _, modelName := range planModels {
+		modelName := modelName
+		t.Run("plan/"+modelName, func(t *testing.T) {
+			got := harnessTaskMediaBilling(&model.TaskBillingContext{
+				MediaLedger:     true,
+				PerCallBilling:  true,
+				OriginModelName: modelName,
+				TieredSnapshot:  &billingexpr.BillingSnapshot{ExprString: `tier("per_video", 0.52)`, ExprHash: "plan", ExprVersion: 1},
+			})
+			require.NotNil(t, got)
+			assert.Equal(t, "per_call", got.Basis)
+			assert.Equal(t, "1", got.Quantity)
+			assert.Equal(t, relaycommon.MediaFactSourceRequest, got.QuantitySource)
+		})
+	}
+
+	for _, modelName := range imageModels {
+		modelName := modelName
+		t.Run("image/"+modelName, func(t *testing.T) {
+			info := &relaycommon.RelayInfo{MediaLedgerEnabled: true, RelayMode: relayconstant.RelayModeImagesGenerations, OriginModelName: modelName}
+			require.NoError(t, info.MediaFacts.SetQuantity(relaycommon.MediaFactNameImageCount, relaycommon.MediaDimensionImage, relaycommon.MediaUnitImage, relaycommon.MediaFactSourceObserved, "1"))
+			got := harnessSyncMediaBilling(info)
+			require.NotNil(t, got)
+			assert.Equal(t, "image", got.Basis)
+			assert.Equal(t, "1", got.Quantity)
+			assert.Equal(t, relaycommon.MediaFactSourceObserved, got.QuantitySource)
+		})
+	}
 }
 
 // TestRecordTaskHarnessSettlementMediaEndToEnd links the frozen task context,

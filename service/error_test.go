@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -147,6 +148,51 @@ func TestRelayErrorHandlerKeepsInvalidJSONBodyInDebugLog(t *testing.T) {
 	require.NotNil(t, newAPIError)
 	require.NotContains(t, logBuffer.String(), "[truncated")
 	require.Contains(t, logBuffer.String(), body)
+}
+
+func TestNormalizeTaskErrorContractMapsMissingFieldAndSpec(t *testing.T) {
+	tests := []struct {
+		name      string
+		taskErr   *taskdto.TaskError
+		wantCode  string
+		wantField string
+	}{
+		{
+			name:      "plugin missing field",
+			taskErr:   &taskdto.TaskError{Code: "plugin_request_invalid", Message: "field prompt is required", StatusCode: http.StatusBadRequest},
+			wantCode:  "request_invalid",
+			wantField: "prompt",
+		},
+		{
+			name:      "legacy validation missing model",
+			taskErr:   &taskdto.TaskError{Code: "missing_model", Message: "model field is required", StatusCode: http.StatusBadRequest},
+			wantCode:  "request_invalid",
+			wantField: "model",
+		},
+		{
+			name:     "unsupported spec",
+			taskErr:  &taskdto.TaskError{Code: "invalid_size", Message: "sora-2 size is invalid", StatusCode: http.StatusBadRequest},
+			wantCode: "model_spec_unsupported",
+		},
+		{
+			name:     "already stable is not reclassified",
+			taskErr:  &taskdto.TaskError{Code: "upstream_rejected", Message: "field prompt is required", StatusCode: http.StatusBadRequest},
+			wantCode: "upstream_rejected",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			NormalizeTaskErrorContract(tc.taskErr)
+			require.Equal(t, tc.wantCode, tc.taskErr.Code)
+			if tc.wantField == "" {
+				require.Nil(t, tc.taskErr.Data)
+				return
+			}
+			details, ok := tc.taskErr.Data.(map[string]any)
+			require.True(t, ok)
+			require.Equal(t, tc.wantField, details["missing_field"])
+		})
+	}
 }
 
 func withDebugEnabled(t *testing.T, enabled bool) {

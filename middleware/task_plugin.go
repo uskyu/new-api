@@ -1583,7 +1583,7 @@ func RespondTaskPluginError(c *gin.Context, taskErr *dto.TaskError) bool {
 	if !exists || !ok || pinned.Plugin == nil {
 		return false
 	}
-	sanitized := sanitizedTaskPluginError(taskErr.StatusCode, taskErr.Message)
+	sanitized := sanitizedTaskPluginErrorForTask(taskErr)
 	requestID := c.GetString(common.RequestIdKey)
 	hasRenderer, err := pinned.Plugin.Engine.HasCallablePath(c.Request.Context(), "native", "error")
 	requestValue, exists := c.Get(pluginruntime.ContextKeyRouteRequest)
@@ -1631,9 +1631,20 @@ func RespondTaskPluginError(c *gin.Context, taskErr *dto.TaskError) bool {
 	c.JSON(sanitized.HTTPStatus, &dto.TaskError{
 		Code:       sanitized.Code,
 		Message:    message,
+		Data:       taskErr.Data,
 		StatusCode: sanitized.HTTPStatus,
 	})
 	return true
+}
+
+// sanitizedTaskPluginErrorForTask keeps the status-derived sanitized shape but
+// lets a stable task/video contract code reach the client unchanged.
+func sanitizedTaskPluginErrorForTask(taskErr *dto.TaskError) dto.TaskPluginError {
+	sanitized := sanitizedTaskPluginError(taskErr.StatusCode, taskErr.Message)
+	if service.IsStableTaskErrorCode(taskErr.Code) {
+		sanitized.Code = taskErr.Code
+	}
+	return sanitized
 }
 
 func abortTaskPluginRouteError(c *gin.Context, status int) {

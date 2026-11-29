@@ -78,6 +78,16 @@ const (
 	ErrorCodeModelNotFound          ErrorCode = "model_not_found"
 	ErrorCodePromptBlocked          ErrorCode = "prompt_blocked"
 
+	// Stable task/video request and upstream failure codes. These keep the
+	// existing OpenAI/Claude response envelope; only the code value changes.
+	ErrorCodeRequestInvalid        ErrorCode = "request_invalid"
+	ErrorCodeModelSpecUnsupported  ErrorCode = "model_spec_unsupported"
+	ErrorCodeUpstreamModelDisabled ErrorCode = "upstream_model_disabled"
+	ErrorCodeUpstreamRejected      ErrorCode = "upstream_rejected"
+	ErrorCodeUpstreamRedirect      ErrorCode = "upstream_redirect"
+	ErrorCodeUpstreamUnavailable   ErrorCode = "upstream_unavailable"
+	ErrorCodeUpstreamRateLimited   ErrorCode = "upstream_rate_limited"
+
 	// sql error
 	ErrorCodeQueryDataError  ErrorCode = "query_data_error"
 	ErrorCodeUpdateDataError ErrorCode = "update_data_error"

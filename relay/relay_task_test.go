@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -631,8 +632,8 @@ export function parseTaskResult() { return {status:"SUCCESS"}; }
 		{status: http.StatusOK},
 		{status: http.StatusCreated},
 		{status: http.StatusAccepted},
-		{status: http.StatusBadRequest, wantCode: "fail_to_fetch_task"},
-		{status: http.StatusBadGateway, wantCode: "fail_to_fetch_task"},
+		{status: http.StatusBadRequest, wantCode: "upstream_rejected"},
+		{status: http.StatusBadGateway, wantCode: "upstream_unavailable"},
 	} {
 		t.Run(strconv.Itoa(tc.status), func(t *testing.T) {
 			saveBillingConfig(t)
@@ -669,6 +670,123 @@ export function parseTaskResult() { return {status:"SUCCESS"}; }
 			require.NotNil(t, result)
 			assert.Equal(t, "job-42", result.UpstreamTaskID)
 			assert.JSONEq(t, `{"status":`+strconv.Itoa(tc.status)+`}`, string(result.TaskData))
+		})
+	}
+}
+
+// TestRelayTaskSubmitMapsUpstreamFailureContract pins the stable task/video
+// error codes: a disabled upstream model, an unsupported spec, an upstream
+// rejection, 5xx/429, and a redirect that must never be followed.
+func TestRelayTaskSubmitMapsUpstreamFailureContract(t *testing.T) {
+	service.InitHttpClient()
+	const source = `
+export const meta = {apiVersion:1,key:"failure-contract",name:"Failure Contract",version:"1.0.0",author:{name:"Test"},models:["declared-model"],fetchMode:"per_task"};
+export function buildSubmitRequest(ctx) { return {url: ctx.baseUrl+"/submit", method:"POST", body:{model: ctx.model}, action:"text_to_video"}; }
+export function parseSubmitResponse(ctx, response) { return {taskId: response.body.id, taskData: {status: response.statusCode}}; }
+export function buildQueryRequest(ctx) { return {url: ctx.baseUrl+"/query"}; }
+export function parseTaskResult() { return {status:"SUCCESS"}; }
+`
+	var redirectTargetRequests atomic.Int32
+	redirectTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		redirectTargetRequests.Add(1)
+		w.WriteHeader(http.StatusTeapot)
+	}))
+	defer redirectTarget.Close()
+
+	for _, tc := range []struct {
+		name       string
+		status     int
+		body       string
+		location   string
+		wantCode   string
+		wantStatus int
+		wantUpCode string
+		wantModel  string
+		wantLoc    bool
+	}{
+		{
+			name: "upstream model disabled", status: http.StatusBadRequest,
+			body:     `{"error":{"code":"MODEL_DISABLED","message":"model is disabled","model":"seedance-2.5-480p"}}`,
+			wantCode: "upstream_model_disabled", wantStatus: http.StatusBadRequest,
+			wantUpCode: "MODEL_DISABLED", wantModel: "seedance-2.5-480p",
+		},
+		{
+			name: "unsupported spec", status: http.StatusBadRequest,
+			body:     `{"error":{"code":"InvalidParameter","message":"resolution 4k is not supported"}}`,
+			wantCode: "model_spec_unsupported", wantStatus: http.StatusBadRequest,
+			wantUpCode: "InvalidParameter",
+		},
+		{
+			name: "upstream rejection", status: http.StatusBadRequest,
+			body:     `{"message":"bad request"}`,
+			wantCode: "upstream_rejected", wantStatus: http.StatusBadRequest,
+		},
+		{
+			name: "upstream 502", status: http.StatusBadGateway,
+			body:     `{"message":"bad gateway"}`,
+			wantCode: "upstream_unavailable", wantStatus: http.StatusBadGateway,
+		},
+		{
+			name: "upstream 429", status: http.StatusTooManyRequests,
+			body:     `{"message":"slow down"}`,
+			wantCode: "upstream_rate_limited", wantStatus: http.StatusTooManyRequests,
+		},
+		{
+			name: "upstream redirect", status: http.StatusMovedPermanently,
+			body: `{"message":"moved"}`, location: redirectTarget.URL + "/next?api_key=secret&token=abc",
+			wantCode: "upstream_redirect", wantStatus: http.StatusBadGateway, wantLoc: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			redirectTargetRequests.Store(0)
+			saveBillingConfig(t)
+			require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+				"billing_setting.billing_mode": `{"declared-model":"tiered_expr"}`,
+				"billing_setting.billing_expr": `{"declared-model":"tier(\"flat\", 3)"}`,
+			}))
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if tc.location != "" {
+					w.Header().Set("Location", tc.location)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+
+			c, info := newTaskSubmitContext(t, "declared-model", "")
+			common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, server.URL)
+			c.Set("group", "default")
+			info.UserGroup, info.UsingGroup = "default", "default"
+			info.OriginModelName = "declared-model"
+			// An existing reservation stands in for the wallet so the fixture
+			// reaches the upstream call.
+			info.Billing = &imageReservation{limit: 1 << 30}
+			pinMappingOrderPlugin(t, c, source)
+
+			result, taskErr := RelayTaskSubmit(c, info)
+			require.Nil(t, result)
+			require.NotNil(t, taskErr)
+			assert.Equal(t, tc.wantCode, taskErr.Code)
+			assert.Equal(t, tc.wantStatus, taskErr.StatusCode)
+			details, ok := taskErr.Data.(map[string]any)
+			require.True(t, ok, "failure details are required")
+			assert.EqualValues(t, tc.status, details["upstream_status"])
+			if tc.wantUpCode != "" {
+				assert.Equal(t, tc.wantUpCode, details["upstream_code"])
+			}
+			if tc.wantModel != "" {
+				assert.Equal(t, tc.wantModel, details["model"])
+			}
+			if tc.wantLoc {
+				location, _ := details["location"].(string)
+				require.NotEmpty(t, location)
+				assert.NotContains(t, location, "secret")
+				assert.NotContains(t, location, "token=abc")
+				assert.Contains(t, location, "api_key=")
+				assert.Contains(t, location, redirectTarget.URL)
+			}
+			assert.Zero(t, redirectTargetRequests.Load(), "redirect must not be followed")
 		})
 	}
 }

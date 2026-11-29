@@ -22,6 +22,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
+	kittypes "github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/types"
@@ -231,6 +232,7 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		}
 	}
 	if taskErr := adaptor.ValidateRequestAndSetAction(c, info); taskErr != nil {
+		service.NormalizeTaskErrorContract(taskErr)
 		return nil, taskErr
 	}
 
@@ -364,14 +366,21 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		return nil, service.TaskErrorWrapper(err, "do_request_failed", http.StatusInternalServerError, common.UpstreamAddresses(c)...)
 	}
 	if resp == nil {
-		return nil, service.TaskErrorWrapperLocal(errors.New("upstream returned an empty response"), "fail_to_fetch_task", http.StatusBadGateway)
+		return nil, service.TaskErrorWrapperLocal(errors.New("upstream returned an empty response"), string(kittypes.ErrorCodeUpstreamUnavailable), http.StatusBadGateway)
 	}
 	defer resp.Body.Close()
 	// Any 2xx is a successful submission: task APIs commonly answer 201 Created
 	// or 202 Accepted, and parseSubmitResponse receives the exact status code.
 	if resp.StatusCode/100 != 2 {
-		responseBody, _ := io.ReadAll(resp.Body)
-		return nil, service.TaskErrorWrapper(fmt.Errorf("%s", string(responseBody)), "fail_to_fetch_task", resp.StatusCode, common.UpstreamAddresses(c)...)
+		responseBody, _ := io.ReadAll(io.LimitReader(resp.Body, service.MaxUpstreamErrorBodyBytes))
+		model := info.UpstreamModelName
+		if model == "" {
+			model = info.OriginModelName
+		}
+		failure := service.ClassifyTaskUpstreamFailure(resp.StatusCode, resp.Header, responseBody, model)
+		taskErr := service.TaskErrorWrapper(errors.New(failure.Message), failure.Code, failure.StatusCode, common.UpstreamAddresses(c)...)
+		taskErr.Data = failure.Details
+		return nil, taskErr
 	}
 
 	// 10. Parse only. The controller presents the response after the durable

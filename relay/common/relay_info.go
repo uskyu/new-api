@@ -178,9 +178,10 @@ type RelayInfo struct {
 	TieredBillingSnapshot *billingexpr.BillingSnapshot
 	BillingRequestInput   *billingexpr.RequestInput
 	BillingImageCount     *int
-	// MediaLedgerEnabled is the P1-A switch sampled once when this relay info
-	// is created. Task submission persists it on the task billing context so a
-	// task that completes after an option change keeps the mode it started in.
+	// MediaLedgerEnabled is the P1-A decision sampled once when this relay info
+	// is created: the global switch plus the subject/model allowlists in effect
+	// at that moment. Task submission persists it on the task billing context so
+	// a task that completes after an option change keeps the mode it started in.
 	MediaLedgerEnabled bool
 	// MediaFacts is the internal fact list the B1 media_usage block is rendered
 	// from. It stays empty while the switch is off, which leaves the ledger
@@ -648,14 +649,17 @@ func genBaseRelayInfo(c *gin.Context, request dto.Request) *RelayInfo {
 	}
 	reasoningEffort := reasoningEffortFromRequest(request)
 	originModelName := common.GetContextKeyString(c, constant.ContextKeyOriginalModel)
+	harnessSubject := common.GetContextKeyString(c, constant.ContextKeyHarnessSubject)
 	info := &RelayInfo{
 		Request:         request,
 		ReasoningEffort: reasoningEffort,
 
-		// Sampling the option here freezes it for the whole relay, including
-		// retries and streams. Task submission copies the value onto the task
-		// billing context for the completion path.
-		MediaLedgerEnabled: setting.HarnessMediaLedgerEnabled(),
+		// Sampling the scoped decision here freezes it for the whole relay, including
+		// retries and streams, and pins both the allowlisted subject and origin model
+		// this request was admitted under. A non-Harness caller has an empty subject,
+		// so a configured subject allowlist excludes it. Task submission copies the
+		// value onto the task billing context for the completion path.
+		MediaLedgerEnabled: setting.HarnessMediaLedgerEnabledFor(harnessSubject, originModelName),
 
 		RequestId:  reqId,
 		UserId:     common.GetContextKeyInt(c, constant.ContextKeyUserId),
