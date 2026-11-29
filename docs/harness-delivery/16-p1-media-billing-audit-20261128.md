@@ -638,7 +638,7 @@ TA 零结算修复、PAI C 组实际秒改价、完整表达式对 Harness 开�
 **兼容性规则**
 
 - Harness 已验证 subject 使用 `request_invalid` 等稳定任务错误码；普通 sk 保留原有非空 `invalid_request`，空错误码补为 `invalid_request`。
-- 上游任务失败：Harness 使用稳定 `upstream_*` 码；普通 sk 保留旧 `fail_to_fetch_task`。
+- 上游任务失败：Harness 使用稳定 `upstream_*` 码；普通 sk 保留旧 `fail_to_fetch_task`（无插件渲染路径）或原有的状态派生 legacy 码（插件路由）。
 - 媒体 allowlist：全局开关开启时 subject allowlist 必须非空，否则 fail-closed；subject 命中后 model allowlist 为空表示不限制模型，非空才精确匹配。
 - 固定 ID、固定时间戳新增 `TestHarnessLegacyWireGolden`，覆盖完整 pre-A2 B1/B3 JSON；switch-off 下新字段必须完全省略。
 
@@ -648,10 +648,12 @@ TA 零结算修复、PAI C 组实际秒改价、完整表达式对 Harness 开�
 - `TestTaskMediaFactsPreservesReferenceZeroAndSource`、`TestMergeTaskCompletionMediaFacts`、B 组单测覆盖来源与零值。
 - `TestMediaLedgerAllowlistControlsB1B3`、`...SyncImageB1B3` 覆盖同步图片/异步任务/退款路径的 B1/B3 门禁。
 - `TestHarnessJWTMediaAllowlistRejectsMismatchedIdentity`、`TestHarnessJWTClearsUnverifiedHarnessCorrelation`、`TestRecordRelayHarnessSettlementRejectsUnverifiedCorrelation` 覆盖 JWT/allowlist/伪造 header。
-- 已运行定向：`go test ./service`、`./middleware` 相关、`./relay` 任务、`./controller` 任务、`./setting` 均通过；最终完整 CI 与三库结果以本轮 CI 记录为准。
+- 已运行定向：`go test ./service`、`./middleware` 相关、`./relay` 任务、`./controller` 任务、`./setting` 均通过。
+- 完整 CI run `46281559345`，提交 `82ca8c448`：前端 typecheck/test、后端 vet/build/test 全部通过；MySQL `8.2`、PostgreSQL `15` 实际执行，SQLite 包测试通过。
 
 **交付状态**
 
+- 代码提交：`82ca8c448`（`fix(harness): close media reference, error, and ledger isolation gaps`）。
+- GHCR 镜像：`ghcr.io/uskyu/new-api:harness-api-20261129-82ca8c4`，digest `sha256:28272445731e913fca7081c611e42229ffaba2b0efa2b89ce8d006cacf7649da`。
 - 生产媒体账本开关保持关闭；本轮不部署、不执行付费上游调用。
-- GHCR 镜像构建在提交后执行；镜像版本以实际构建结果为准。
 - P1-B（pending/幂等/未知受理/异常退款状态机）和 TA ZeroSettlement 仍冻结，不在本轮修复。
