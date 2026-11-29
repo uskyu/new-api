@@ -1,0 +1,537 @@
+{
+  "source": "production billing_setting.billing_mode / billing_setting.billing_expr, read-only snapshot 2026-11-29",
+  "models": [
+    {
+      "pool": "video",
+      "group": "A",
+      "model": "grok-video1.5-720p-second",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", u(\"output_seconds\") * 0.03)"
+    },
+    {
+      "pool": "video",
+      "group": "A",
+      "model": "happyhorse1.1-720p-second",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", u(\"output_seconds\") * 0.08)"
+    },
+    {
+      "pool": "video",
+      "group": "A",
+      "model": "happyhorse1.1-1080p-second",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", u(\"output_seconds\") * 0.11)"
+    },
+    {
+      "pool": "video",
+      "group": "A",
+      "model": "happyhorse1.1-720p-edit-second",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_edit_seconds\", u(\"output_seconds\") * 0.08)"
+    },
+    {
+      "pool": "video",
+      "group": "A",
+      "model": "wan3.0-video-480p",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", u(\"output_seconds\") * 0.04)"
+    },
+    {
+      "pool": "video",
+      "group": "A",
+      "model": "wan3.0-video-720p",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", u(\"output_seconds\") * 0.08)"
+    },
+    {
+      "pool": "video",
+      "group": "A",
+      "model": "wan3.0-video-1080p",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", u(\"output_seconds\") * 0.16)"
+    },
+    {
+      "pool": "video",
+      "group": "A",
+      "model": "wan3.0-video-prime-480p",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", u(\"output_seconds\") * 0.07)"
+    },
+    {
+      "pool": "video",
+      "group": "A",
+      "model": "wan3.0-video-prime-720p",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", u(\"output_seconds\") * 0.13)"
+    },
+    {
+      "pool": "video",
+      "group": "A",
+      "model": "wan3.0-video-prime-1080p",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", u(\"output_seconds\") * 0.25)"
+    },
+    {
+      "pool": "video",
+      "group": "A",
+      "model": "kling4-720p-second-no-video",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", u(\"output_seconds\") * 0.19)"
+    },
+    {
+      "pool": "video",
+      "group": "A",
+      "model": "kling4-1080p-second-no-video",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", u(\"output_seconds\") * 0.29)"
+    },
+    {
+      "pool": "video",
+      "group": "A",
+      "model": "kling4-720p-second-with-video",
+      "mode": "tiered_expr",
+      "expr": "u(\"input_seconds\") > u(\"output_seconds\") ? tier(\"input_longer\", u(\"output_seconds\") * 0.12 + u(\"input_seconds\") * 0.12) : tier(\"output_covers_input\", u(\"output_seconds\") * 0.23)"
+    },
+    {
+      "pool": "video",
+      "group": "A",
+      "model": "kling4-1080p-second-with-video",
+      "mode": "tiered_expr",
+      "expr": "u(\"input_seconds\") > u(\"output_seconds\") ? tier(\"input_longer\", u(\"output_seconds\") * 0.18 + u(\"input_seconds\") * 0.18) : tier(\"output_covers_input\", u(\"output_seconds\") * 0.35)"
+    },
+    {
+      "pool": "video",
+      "group": "B",
+      "model": "seedance2-1080p-second-1",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", (u(\"reference_seconds\") > 0 ? ceil(u(\"seconds\") + u(\"reference_seconds\")) : u(\"seconds\")) * 0.26)"
+    },
+    {
+      "pool": "video",
+      "group": "B",
+      "model": "seedance2-1080p-second-2",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", (u(\"reference_seconds\") > 0 ? ceil(u(\"seconds\") + u(\"reference_seconds\")) : u(\"seconds\")) * 0.26)"
+    },
+    {
+      "pool": "video",
+      "group": "B",
+      "model": "seedance2-480p-second-1",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", (u(\"reference_seconds\") > 0 ? ceil(u(\"seconds\") + u(\"reference_seconds\")) : u(\"seconds\")) * 0.07)"
+    },
+    {
+      "pool": "video",
+      "group": "B",
+      "model": "seedance2-480p-second-3",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", (u(\"reference_seconds\") > 0 ? ceil(u(\"seconds\") + u(\"reference_seconds\")) : u(\"seconds\")) * 0.07)"
+    },
+    {
+      "pool": "video",
+      "group": "B",
+      "model": "seedance2-4k-second",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", (u(\"reference_seconds\") > 0 ? ceil(u(\"seconds\") + u(\"reference_seconds\")) : u(\"seconds\")) * 0.52)"
+    },
+    {
+      "pool": "video",
+      "group": "B",
+      "model": "seedance2-720p-second-1",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", (u(\"reference_seconds\") > 0 ? ceil(u(\"seconds\") + u(\"reference_seconds\")) : u(\"seconds\")) * 0.07)"
+    },
+    {
+      "pool": "video",
+      "group": "B",
+      "model": "seedance2-fast-480p-second-1",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", (u(\"reference_seconds\") > 0 ? ceil(u(\"seconds\") + u(\"reference_seconds\")) : u(\"seconds\")) * 0.05)"
+    },
+    {
+      "pool": "video",
+      "group": "B",
+      "model": "seedance2-fast-720p-second-1",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", (u(\"reference_seconds\") > 0 ? ceil(u(\"seconds\") + u(\"reference_seconds\")) : u(\"seconds\")) * 0.07)"
+    },
+    {
+      "pool": "video",
+      "group": "B",
+      "model": "seedance2-mini-480p-second",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", (u(\"reference_seconds\") > 0 ? ceil(u(\"seconds\") + u(\"reference_seconds\")) : u(\"seconds\")) * 0.04)"
+    },
+    {
+      "pool": "video",
+      "group": "B",
+      "model": "seedance2-mini-720p-second",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", (u(\"reference_seconds\") > 0 ? ceil(u(\"seconds\") + u(\"reference_seconds\")) : u(\"seconds\")) * 0.05)"
+    },
+    {
+      "pool": "video",
+      "group": "B",
+      "model": "seedance2.5-1080p-second-1",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", (u(\"reference_seconds\") > 0 ? ceil(u(\"seconds\") + u(\"reference_seconds\")) : u(\"seconds\")) * 0.47)"
+    },
+    {
+      "pool": "video",
+      "group": "B",
+      "model": "seedance2.5-480p-second-1",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", (u(\"reference_seconds\") > 0 ? ceil(u(\"seconds\") + u(\"reference_seconds\")) : u(\"seconds\")) * 0.08)"
+    },
+    {
+      "pool": "video",
+      "group": "B",
+      "model": "seedance2.5-480p-second-3",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", (u(\"reference_seconds\") > 0 ? ceil(u(\"seconds\") + u(\"reference_seconds\")) : u(\"seconds\")) * 0.08)"
+    },
+    {
+      "pool": "video",
+      "group": "B",
+      "model": "seedance2.5-720p-second-1",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", (u(\"reference_seconds\") > 0 ? ceil(u(\"seconds\") + u(\"reference_seconds\")) : u(\"seconds\")) * 0.12)"
+    },
+    {
+      "pool": "video",
+      "group": "B",
+      "model": "wan3-1080p-second",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", (u(\"reference_seconds\") > 0 ? ceil(u(\"seconds\") + u(\"reference_seconds\")) : u(\"seconds\")) * 0.12)"
+    },
+    {
+      "pool": "video",
+      "group": "B",
+      "model": "wan3-480p-second-1",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", (u(\"reference_seconds\") > 0 ? ceil(u(\"seconds\") + u(\"reference_seconds\")) : u(\"seconds\")) * 0.04)"
+    },
+    {
+      "pool": "video",
+      "group": "B",
+      "model": "wan3-480p-second-2",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", (u(\"reference_seconds\") > 0 ? ceil(u(\"seconds\") + u(\"reference_seconds\")) : u(\"seconds\")) * 0.04)"
+    },
+    {
+      "pool": "video",
+      "group": "B",
+      "model": "wan3-720p-second-1",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", (u(\"reference_seconds\") > 0 ? ceil(u(\"seconds\") + u(\"reference_seconds\")) : u(\"seconds\")) * 0.07)"
+    },
+    {
+      "pool": "video",
+      "group": "B",
+      "model": "wan3-720p-second-2",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", (u(\"reference_seconds\") > 0 ? ceil(u(\"seconds\") + u(\"reference_seconds\")) : u(\"seconds\")) * 0.07)"
+    },
+    {
+      "pool": "video",
+      "group": "C",
+      "model": "seedance2-480p-second-2",
+      "mode": "ratio",
+      "expr": ""
+    },
+    {
+      "pool": "video",
+      "group": "C",
+      "model": "seedance2-720p-second-2",
+      "mode": "ratio",
+      "expr": ""
+    },
+    {
+      "pool": "video",
+      "group": "C",
+      "model": "seedance2-fast-480p-second-2",
+      "mode": "ratio",
+      "expr": ""
+    },
+    {
+      "pool": "video",
+      "group": "C",
+      "model": "seedance2-fast-720p-second-2",
+      "mode": "ratio",
+      "expr": ""
+    },
+    {
+      "pool": "video",
+      "group": "C",
+      "model": "seedance2.5-480p-second-2",
+      "mode": "ratio",
+      "expr": ""
+    },
+    {
+      "pool": "video",
+      "group": "C",
+      "model": "seedance2.5-480p-second-4",
+      "mode": "ratio",
+      "expr": ""
+    },
+    {
+      "pool": "video",
+      "group": "C",
+      "model": "seedance2.5-720p-second-2",
+      "mode": "ratio",
+      "expr": ""
+    },
+    {
+      "pool": "video",
+      "group": "C",
+      "model": "seedance2.5-720p-second-3",
+      "mode": "ratio",
+      "expr": ""
+    },
+    {
+      "pool": "video",
+      "group": "D",
+      "model": "MiniMax-H3-Max-480p",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", u(\"seconds\") * 0.012)"
+    },
+    {
+      "pool": "video",
+      "group": "D",
+      "model": "MiniMax-H3-Max-480p-first-last-frame",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", u(\"seconds\") * 0.012)"
+    },
+    {
+      "pool": "video",
+      "group": "D",
+      "model": "MiniMax-H3-Max-768p",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", u(\"seconds\") * 0.024)"
+    },
+    {
+      "pool": "video",
+      "group": "D",
+      "model": "MiniMax-H3-Max-768p-first-last-frame",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", u(\"seconds\") * 0.024)"
+    },
+    {
+      "pool": "video",
+      "group": "D",
+      "model": "muse-video-720p",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", u(\"seconds\") * 0.012)"
+    },
+    {
+      "pool": "video",
+      "group": "D",
+      "model": "seedance2.5-flash-480p-second-1",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", (u(\"reference_seconds\") > 0 ? u(\"seconds\") * 0.09 + ceil(u(\"reference_seconds\")) * 0.05 : u(\"seconds\") * 0.05))"
+    },
+    {
+      "pool": "video",
+      "group": "D",
+      "model": "seedance2.5-flash-720p-second-1",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", (u(\"reference_seconds\") > 0 ? u(\"seconds\") * 0.13 + ceil(u(\"reference_seconds\")) * 0.065 : u(\"seconds\") * 0.06))"
+    },
+    {
+      "pool": "video",
+      "group": "D",
+      "model": "seedance2.5-flash-720p-second-2",
+      "mode": "tiered_expr",
+      "expr": "tier(\"video_seconds\", u(\"seconds\") * 0.06)"
+    },
+    {
+      "pool": "plan",
+      "group": "plan",
+      "model": "seedance2-720p-once-1",
+      "mode": "tiered_expr",
+      "expr": "tier(\"per_video\", 0.83)"
+    },
+    {
+      "pool": "plan",
+      "group": "plan",
+      "model": "seedance2-720p-once-2",
+      "mode": "tiered_expr",
+      "expr": "tier(\"per_video\", 0.68)"
+    },
+    {
+      "pool": "plan",
+      "group": "plan",
+      "model": "seedance2-720p-once-3",
+      "mode": "tiered_expr",
+      "expr": "tier(\"per_video\", 0.75)"
+    },
+    {
+      "pool": "plan",
+      "group": "plan",
+      "model": "seedance2-fast-720p-once-1",
+      "mode": "tiered_expr",
+      "expr": "tier(\"per_video\", 0.52)"
+    },
+    {
+      "pool": "plan",
+      "group": "plan",
+      "model": "seedance2-fast-720p-once-3",
+      "mode": "tiered_expr",
+      "expr": "tier(\"per_video\", 0.40)"
+    },
+    {
+      "pool": "plan",
+      "group": "plan",
+      "model": "seedance2-fast-720p-once-4",
+      "mode": "tiered_expr",
+      "expr": "tier(\"per_video\", 0.49)"
+    },
+    {
+      "pool": "plan",
+      "group": "plan",
+      "model": "seedance2.5-720p-once",
+      "mode": "tiered_expr",
+      "expr": "tier(\"per_video\", 1.13)"
+    },
+    {
+      "pool": "plan",
+      "group": "plan",
+      "model": "seedance2.5-flash-480p-once-2",
+      "mode": "tiered_expr",
+      "expr": "tier(\"per_video\", 0.85)"
+    },
+    {
+      "pool": "plan",
+      "group": "plan",
+      "model": "seedance2.5-flash-720p-once-2",
+      "mode": "tiered_expr",
+      "expr": "tier(\"per_video\", 1.20)"
+    },
+    {
+      "pool": "plan",
+      "group": "plan",
+      "model": "wan3-1080p-once",
+      "mode": "tiered_expr",
+      "expr": "tier(\"per_video\", 0.89)"
+    },
+    {
+      "pool": "plan",
+      "group": "plan",
+      "model": "wan3-720p-once",
+      "mode": "tiered_expr",
+      "expr": "tier(\"per_video\", 0.89)"
+    },
+    {
+      "pool": "plan",
+      "group": "plan",
+      "model": "gemini-omni-1.1-flash-1080p-10s",
+      "mode": "tiered_expr",
+      "expr": "tier(\"per_video\", 0.114)"
+    },
+    {
+      "pool": "plan",
+      "group": "plan",
+      "model": "gemini-omni-1.1-flash-1080p-10s-first-last-frame",
+      "mode": "tiered_expr",
+      "expr": "tier(\"per_video\", 0.114)"
+    },
+    {
+      "pool": "plan",
+      "group": "plan",
+      "model": "gemini-omni-1.1-flash-720p-10s",
+      "mode": "tiered_expr",
+      "expr": "tier(\"per_video\", 0.102)"
+    },
+    {
+      "pool": "plan",
+      "group": "plan",
+      "model": "gemini-omni-1.1-flash-720p-10s-first-last-frame",
+      "mode": "tiered_expr",
+      "expr": "tier(\"per_video\", 0.102)"
+    },
+    {
+      "pool": "plan",
+      "group": "plan",
+      "model": "gemini-omni-1.2-flash-720p-10s",
+      "mode": "tiered_expr",
+      "expr": "tier(\"per_video\", 0.12)"
+    },
+    {
+      "pool": "plan",
+      "group": "plan",
+      "model": "gemini-omni-1.2-flash-720p-15s",
+      "mode": "tiered_expr",
+      "expr": "tier(\"per_video\", 0.24)"
+    },
+    {
+      "pool": "image",
+      "group": "image",
+      "model": "gpt-image-2.5-flare",
+      "mode": "ratio",
+      "expr": ""
+    },
+    {
+      "pool": "image",
+      "group": "image",
+      "model": "gpt-image-2.5-sunburst",
+      "mode": "ratio",
+      "expr": ""
+    },
+    {
+      "pool": "image",
+      "group": "image",
+      "model": "gpt-image-2.6-flare",
+      "mode": "ratio",
+      "expr": ""
+    },
+    {
+      "pool": "image",
+      "group": "image",
+      "model": "gpt-image-2.6-sunburst",
+      "mode": "ratio",
+      "expr": ""
+    },
+    {
+      "pool": "image",
+      "group": "image",
+      "model": "Nano Banana 2.1 1K",
+      "mode": "ratio",
+      "expr": ""
+    },
+    {
+      "pool": "image",
+      "group": "image",
+      "model": "Nano Banana 2.1 2K",
+      "mode": "ratio",
+      "expr": ""
+    },
+    {
+      "pool": "image",
+      "group": "image",
+      "model": "Nano Banana 2.1 4K",
+      "mode": "ratio",
+      "expr": ""
+    },
+    {
+      "pool": "image",
+      "group": "image",
+      "model": "Nano Banana Pro 1K",
+      "mode": "ratio",
+      "expr": ""
+    },
+    {
+      "pool": "image",
+      "group": "image",
+      "model": "Nano Banana Pro 2K",
+      "mode": "ratio",
+      "expr": ""
+    },
+    {
+      "pool": "image",
+      "group": "image",
+      "model": "Nano Banana Pro 4K",
+      "mode": "ratio",
+      "expr": ""
+    }
+  ]
+}

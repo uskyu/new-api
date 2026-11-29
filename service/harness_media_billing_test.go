@@ -1,13 +1,23 @@
 package service
 
 import (
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/setting"
+	hosttypes "github.com/QuantumNous/new-api/types"
+	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -639,164 +649,144 @@ func TestRecordTaskHarnessSettlementCGroupExplainsRequestQuantity(t *testing.T) 
 	assert.Equal(t, costs[0].BaseAmount, costs[1].BaseAmount, "C-group output observation must not reprice the task")
 }
 
-// TestMediaModelCoverageManifest is the P1-A2 76-model coverage matrix:
-// Video 49 (A/B/C/D), Plan 17, Image 10. Each model name is driven through the
-// same production derivation with its category's representative expression and
-// facts, so the manifest cannot silently drift from the code paths.
+// TestMediaModelCoverageManifest is the P1-A2 76-model coverage matrix.
+// Its testdata snapshot records the production billing mode and expression for
+// every model; each model is then driven through the real derivation branch so
+// a missing model, a changed pricing mode, or a wrong expression topology fails
+// here instead of silently reaching the ledger.
 func TestMediaModelCoverageManifest(t *testing.T) {
-	videoGroups := map[string][]string{
-		"A": {
-			"grok-video1.5-720p-second",
-			"happyhorse1.1-720p-second",
-			"happyhorse1.1-1080p-second",
-			"happyhorse1.1-720p-edit-second",
-			"wan3.0-video-480p",
-			"wan3.0-video-720p",
-			"wan3.0-video-1080p",
-			"wan3.0-video-prime-480p",
-			"wan3.0-video-prime-720p",
-			"wan3.0-video-prime-1080p",
-			"kling4-720p-second-no-video",
-			"kling4-1080p-second-no-video",
-			"kling4-720p-second-with-video",
-			"kling4-1080p-second-with-video",
-		},
-		"B": {
-			"seedance2-1080p-second-1",
-			"seedance2-1080p-second-2",
-			"seedance2-480p-second-1",
-			"seedance2-480p-second-3",
-			"seedance2-4k-second",
-			"seedance2-720p-second-1",
-			"seedance2-fast-480p-second-1",
-			"seedance2-fast-720p-second-1",
-			"seedance2-mini-480p-second",
-			"seedance2-mini-720p-second",
-			"seedance2.5-1080p-second-1",
-			"seedance2.5-480p-second-1",
-			"seedance2.5-480p-second-3",
-			"seedance2.5-720p-second-1",
-			"wan3-1080p-second",
-			"wan3-480p-second-1",
-			"wan3-480p-second-2",
-			"wan3-720p-second-1",
-			"wan3-720p-second-2",
-		},
-		"C": {
-			"seedance2-480p-second-2",
-			"seedance2-720p-second-2",
-			"seedance2-fast-480p-second-2",
-			"seedance2-fast-720p-second-2",
-			"seedance2.5-480p-second-2",
-			"seedance2.5-480p-second-4",
-			"seedance2.5-720p-second-2",
-			"seedance2.5-720p-second-3",
-		},
-		"D": {
-			"MiniMax-H3-Max-480p",
-			"MiniMax-H3-Max-480p-first-last-frame",
-			"MiniMax-H3-Max-768p",
-			"MiniMax-H3-Max-768p-first-last-frame",
-			"muse-video-720p",
-			"seedance2.5-flash-480p-second-1",
-			"seedance2.5-flash-720p-second-1",
-			"seedance2.5-flash-720p-second-2",
-		},
+	encoded, err := os.ReadFile("testdata/media_model_matrix.json")
+	require.NoError(t, err)
+	var matrix struct {
+		Source string `json:"source"`
+		Models []struct {
+			Pool  string `json:"pool"`
+			Group string `json:"group"`
+			Model string `json:"model"`
+			Mode  string `json:"mode"`
+			Expr  string `json:"expr"`
+		} `json:"models"`
 	}
-	planModels := []string{
-		"seedance2-720p-once-1", "seedance2-720p-once-2", "seedance2-720p-once-3",
-		"seedance2-fast-720p-once-1", "seedance2-fast-720p-once-3", "seedance2-fast-720p-once-4",
-		"seedance2.5-720p-once", "seedance2.5-flash-480p-once-2", "seedance2.5-flash-720p-once-2",
-		"wan3-1080p-once", "wan3-720p-once",
-		"gemini-omni-1.1-flash-1080p-10s", "gemini-omni-1.1-flash-1080p-10s-first-last-frame",
-		"gemini-omni-1.1-flash-720p-10s", "gemini-omni-1.1-flash-720p-10s-first-last-frame",
-		"gemini-omni-1.2-flash-720p-10s", "gemini-omni-1.2-flash-720p-15s",
-	}
-	imageModels := []string{
-		"gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst",
-		"Nano Banana 2.1 1K", "Nano Banana 2.1 2K", "Nano Banana 2.1 4K",
-		"Nano Banana Pro 1K", "Nano Banana Pro 2K", "Nano Banana Pro 4K",
-	}
+	require.NoError(t, common.Unmarshal(encoded, &matrix))
+	require.NotEmpty(t, matrix.Source)
+	require.Len(t, matrix.Models, 76)
 
-	require.Equal(t, 14, len(videoGroups["A"]))
-	require.Equal(t, 19, len(videoGroups["B"]))
-	require.Equal(t, 8, len(videoGroups["C"]))
-	require.Equal(t, 8, len(videoGroups["D"]))
-	require.Equal(t, 17, len(planModels))
-	require.Equal(t, 10, len(imageModels))
+	seen := make(map[string]bool, len(matrix.Models))
+	counts := make(map[string]int)
+	for _, record := range matrix.Models {
+		require.NotEmpty(t, record.Pool)
+		require.NotEmpty(t, record.Group)
+		require.NotEmpty(t, record.Model)
+		require.NotEmpty(t, record.Mode)
+		require.False(t, seen[record.Model], "duplicate model in the media matrix: %s", record.Model)
+		seen[record.Model] = true
+		counts[record.Pool+"/"+record.Group]++
+	}
+	require.Equal(t, 14, counts["video/A"])
+	require.Equal(t, 19, counts["video/B"])
+	require.Equal(t, 8, counts["video/C"])
+	require.Equal(t, 8, counts["video/D"])
+	require.Equal(t, 49, counts["video/A"]+counts["video/B"]+counts["video/C"]+counts["video/D"])
+	require.Equal(t, 17, counts["plan/plan"])
+	require.Equal(t, 10, counts["image/image"])
 
-	videoCount := 0
-	for category, models := range videoGroups {
-		videoCount += len(models)
-		for _, modelName := range models {
-			modelName := modelName
-			t.Run("video/"+category+"/"+modelName, func(t *testing.T) {
+	for _, record := range matrix.Models {
+		record := record
+		t.Run(record.Pool+"/"+record.Group+"/"+record.Model, func(t *testing.T) {
+			switch record.Pool {
+			case "video":
 				var facts relaycommon.MediaFacts
-				bc := &model.TaskBillingContext{MediaLedger: true, OriginModelName: modelName}
-				switch category {
-				case "A":
-					bc.TieredSnapshot = &billingexpr.BillingSnapshot{ExprString: "output_seconds * 0.04", ExprHash: "a", ExprVersion: 1}
-					require.NoError(t, facts.SetQuantity(relaycommon.MediaFactNameOutputSeconds, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceUpstream, "8.5"))
-				case "B":
-					bc.TieredSnapshot = &billingexpr.BillingSnapshot{ExprString: "(reference_seconds > 0 ? ceil(seconds + reference_seconds) : seconds) * 0.04", ExprHash: "b", ExprVersion: 1}
-					require.NoError(t, facts.SetQuantity(relaycommon.MediaFactNameRequestedSeconds, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceRequest, "10"))
-					require.NoError(t, facts.SetQuantity(relaycommon.MediaFactNameReferenceSeconds, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceRequest, "2"))
-				case "C":
+				bc := &model.TaskBillingContext{MediaLedger: true, OriginModelName: record.Model}
+				if record.Group == "C" {
+					require.Equal(t, "ratio", record.Mode)
+					require.Empty(t, record.Expr, "a ratio model must not carry a billing expression")
 					bc.PerCallBilling = true
 					require.NoError(t, facts.SetQuantity(relaycommon.MediaFactNameRequestedSeconds, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceRequest, "10"))
-				case "D":
-					bc.TieredSnapshot = &billingexpr.BillingSnapshot{ExprString: `u("seconds")`, ExprHash: "d", ExprVersion: 1}
-					require.NoError(t, facts.SetQuantity(relaycommon.MediaFactNameRequestedSeconds, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceEstimated, "5"))
+				} else {
+					require.Equal(t, "tiered_expr", record.Mode)
+					require.NotEmpty(t, record.Expr)
+					_, err := billingexpr.CompileFromCache(record.Expr)
+					require.NoError(t, err)
+					bc.TieredSnapshot = &billingexpr.BillingSnapshot{ExprString: record.Expr, ExprHash: billingexpr.ExprHashString(record.Expr), ExprVersion: billingexpr.ExprVersion(record.Expr)}
+					switch {
+					case strings.Contains(record.Expr, "reference_seconds"):
+						require.NoError(t, facts.SetQuantity(relaycommon.MediaFactNameRequestedSeconds, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceRequest, "10"))
+						require.NoError(t, facts.SetQuantity(relaycommon.MediaFactNameReferenceSeconds, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceRequest, "2"))
+					case strings.Contains(record.Expr, "output_seconds") || strings.Contains(record.Expr, "input_seconds"):
+						require.NoError(t, facts.SetQuantity(relaycommon.MediaFactNameOutputSeconds, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceUpstream, "8.5"))
+						if strings.Contains(record.Expr, "input_seconds") {
+							require.NoError(t, facts.SetQuantity(relaycommon.MediaFactNameInputSeconds, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceUpstream, "3"))
+						}
+					case strings.Contains(record.Expr, "seconds"):
+						require.NoError(t, facts.SetQuantity(relaycommon.MediaFactNameRequestedSeconds, relaycommon.MediaDimensionVideo, relaycommon.MediaUnitVideoSecond, relaycommon.MediaFactSourceEstimated, "5"))
+					default:
+						t.Fatalf("unrecognized video pricing expression: %s", record.Expr)
+					}
 				}
 				bc.MediaFacts = facts.CanonicalJSON()
 				got := harnessTaskMediaBilling(bc)
 				require.NotNil(t, got)
-				switch category {
-				case "A":
-					assert.Equal(t, "video_second", got.Basis)
-					assert.Equal(t, "8.5", got.Quantity)
-				case "B":
-					assert.Equal(t, "video_second", got.Basis)
-					assert.Equal(t, "12", got.Quantity)
-				case "C":
+				if record.Group == "C" {
 					assert.Equal(t, "video_second", got.Basis)
 					assert.Equal(t, "10", got.Quantity)
-				case "D":
-					assert.Equal(t, "video_second", got.Basis)
+					assert.Equal(t, relaycommon.MediaFactSourceRequest, got.QuantitySource)
+					assert.Empty(t, got.Expr)
+					return
+				}
+				assert.Equal(t, record.Expr, got.Expr)
+				assert.Equal(t, billingexpr.ExprHashString(record.Expr), got.ExprHash)
+				assert.Equal(t, billingexpr.ExprVersion(record.Expr), got.ExprVersion)
+				assert.Equal(t, "video_second", got.Basis)
+				switch {
+				case strings.Contains(record.Expr, "reference_seconds"):
+					assert.Equal(t, "12", got.Quantity)
+					assert.Equal(t, relaycommon.MediaFactSourceRequest, got.QuantitySource)
+					require.Len(t, got.Components, 2)
+					assert.Equal(t, "reference_video_second", got.Components[1].Basis)
+				case strings.Contains(record.Expr, "output_seconds") || strings.Contains(record.Expr, "input_seconds"):
+					assert.Equal(t, "8.5", got.Quantity)
+					assert.Equal(t, relaycommon.MediaFactSourceUpstream, got.QuantitySource)
+					if strings.Contains(record.Expr, "input_seconds") {
+						require.Len(t, got.Components, 2)
+						assert.Equal(t, harnessBillingBasisInputVideoSecond, got.Components[1].Basis)
+						assert.Equal(t, "3", got.Components[1].Quantity)
+					}
+				default:
 					assert.Equal(t, "5", got.Quantity)
 					assert.Equal(t, relaycommon.MediaFactSourceEstimated, got.QuantitySource)
 				}
-			})
-		}
-	}
-	require.Equal(t, 49, videoCount)
-
-	for _, modelName := range planModels {
-		modelName := modelName
-		t.Run("plan/"+modelName, func(t *testing.T) {
-			got := harnessTaskMediaBilling(&model.TaskBillingContext{
-				MediaLedger:     true,
-				PerCallBilling:  true,
-				OriginModelName: modelName,
-				TieredSnapshot:  &billingexpr.BillingSnapshot{ExprString: `tier("per_video", 0.52)`, ExprHash: "plan", ExprVersion: 1},
-			})
-			require.NotNil(t, got)
-			assert.Equal(t, "per_call", got.Basis)
-			assert.Equal(t, "1", got.Quantity)
-			assert.Equal(t, relaycommon.MediaFactSourceRequest, got.QuantitySource)
-		})
-	}
-
-	for _, modelName := range imageModels {
-		modelName := modelName
-		t.Run("image/"+modelName, func(t *testing.T) {
-			info := &relaycommon.RelayInfo{MediaLedgerEnabled: true, RelayMode: relayconstant.RelayModeImagesGenerations, OriginModelName: modelName}
-			require.NoError(t, info.MediaFacts.SetQuantity(relaycommon.MediaFactNameImageCount, relaycommon.MediaDimensionImage, relaycommon.MediaUnitImage, relaycommon.MediaFactSourceObserved, "1"))
-			got := harnessSyncMediaBilling(info)
-			require.NotNil(t, got)
-			assert.Equal(t, "image", got.Basis)
-			assert.Equal(t, "1", got.Quantity)
-			assert.Equal(t, relaycommon.MediaFactSourceObserved, got.QuantitySource)
+			case "plan":
+				require.Equal(t, "tiered_expr", record.Mode)
+				require.NotEmpty(t, record.Expr)
+				require.Contains(t, record.Expr, "per_video")
+				_, err := billingexpr.CompileFromCache(record.Expr)
+				require.NoError(t, err)
+				got := harnessTaskMediaBilling(&model.TaskBillingContext{
+					MediaLedger:     true,
+					PerCallBilling:  true,
+					OriginModelName: record.Model,
+					TieredSnapshot:  &billingexpr.BillingSnapshot{ExprString: record.Expr, ExprHash: billingexpr.ExprHashString(record.Expr), ExprVersion: billingexpr.ExprVersion(record.Expr)},
+				})
+				require.NotNil(t, got)
+				assert.Equal(t, "per_call", got.Basis)
+				assert.Equal(t, "1", got.Quantity)
+				assert.Equal(t, relaycommon.MediaFactSourceRequest, got.QuantitySource)
+				assert.Equal(t, record.Expr, got.Expr)
+				assert.Equal(t, billingexpr.ExprHashString(record.Expr), got.ExprHash)
+				assert.Equal(t, billingexpr.ExprVersion(record.Expr), got.ExprVersion)
+			case "image":
+				require.Equal(t, "ratio", record.Mode)
+				require.Empty(t, record.Expr, "an image ratio model must not carry a billing expression")
+				info := &relaycommon.RelayInfo{MediaLedgerEnabled: true, RelayMode: relayconstant.RelayModeImagesGenerations, OriginModelName: record.Model}
+				require.NoError(t, info.MediaFacts.SetQuantity(relaycommon.MediaFactNameImageCount, relaycommon.MediaDimensionImage, relaycommon.MediaUnitImage, relaycommon.MediaFactSourceObserved, "1"))
+				got := harnessSyncMediaBilling(info)
+				require.NotNil(t, got)
+				assert.Equal(t, "image", got.Basis)
+				assert.Equal(t, "1", got.Quantity)
+				assert.Equal(t, relaycommon.MediaFactSourceObserved, got.QuantitySource)
+			default:
+				t.Fatalf("unrecognized media pool: %s", record.Pool)
+			}
 		})
 	}
 }
@@ -882,4 +872,187 @@ func TestRecordTaskHarnessSettlementMediaEndToEnd(t *testing.T) {
 		"learning the output must not reprice the task")
 	assert.Equal(t, pendingCost.Billing.TotalAmount, settledCost.Billing.TotalAmount,
 		"learning the output must not reprice the task")
+}
+
+// TestMediaLedgerAllowlistControlsB1B3 freezes the allowlist decision the same
+// way the submit path does and proves it reaches both ledger streams: an
+// allowed task publishes media facts and a video quantity, while a task denied
+// by either list keeps the legacy token-only B1/B3 shape even when facts exist.
+func TestMediaLedgerAllowlistControlsB1B3(t *testing.T) {
+	ledgerTestDB(t)
+
+	common.OptionMapRWMutex.Lock()
+	previousOptions := common.OptionMap
+	nextOptions := maps.Clone(previousOptions)
+	if nextOptions == nil {
+		nextOptions = map[string]string{}
+	}
+	nextOptions[setting.HarnessMediaLedgerOptionKey] = "true"
+	nextOptions[setting.HarnessMediaLedgerSubjectAllowlistOptionKey] = "harness-gateway"
+	nextOptions[setting.HarnessMediaLedgerModelAllowlistOptionKey] = "media-allow"
+	common.OptionMap = nextOptions
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = previousOptions
+		common.OptionMapRWMutex.Unlock()
+	})
+
+	tests := []struct {
+		id      string
+		subject string
+		model   string
+		allowed bool
+	}{
+		{id: "allowed", subject: "harness-gateway", model: "media-allow", allowed: true},
+		{id: "wrong-subject", subject: "harness-secondary", model: "media-allow", allowed: false},
+		{id: "wrong-model", subject: "harness-gateway", model: "media-other", allowed: false},
+	}
+	for _, test := range tests {
+		t.Run(test.id, func(t *testing.T) {
+			enabled := setting.HarnessMediaLedgerEnabledFor(test.subject, test.model)
+			assert.Equal(t, test.allowed, enabled)
+
+			task := ledgerUsageTestTask("task-allow-"+test.id, "gw-allow-"+test.id,
+				"hrq_allow_"+test.id, "run_allow_"+test.id, "media-allow", 4500)
+			bc := task.PrivateData.BillingContext
+			bc.MediaLedger = enabled
+			requested := "5"
+			output := "8.5"
+			bc.MediaFacts = ledgerMediaFactsJSON(t, &requested, &output, relaycommon.MediaFactSourceUpstream)
+			bc.TieredSnapshot = &billingexpr.BillingSnapshot{
+				ExprString:  "output_seconds * 0.04",
+				ExprHash:    "allowlist-media-expr",
+				ExprVersion: 1,
+			}
+
+			recordTaskHarnessSettlement(task, model.HarnessSettlementStatusSettled, task.Quota)
+
+			usages := harnessLedgerStreamCount(t, "gw-allow-"+test.id, model.HarnessLedgerStreamUsage)
+			require.Len(t, usages, 1)
+			usageWire := usageEventFromLedgerEvent(usages[0])
+			costs := harnessLedgerStreamCount(t, "gw-allow-"+test.id, model.HarnessLedgerStreamCost)
+			require.Len(t, costs, 1)
+			costWire := costRecordFromLedgerEvent(costs[0])
+
+			if test.allowed {
+				require.NotNil(t, usageWire.MediaUsage)
+				outputFact := harnessMediaFactByName(t, usageWire.MediaUsage, relaycommon.MediaFactNameOutputSeconds)
+				require.NotNil(t, outputFact.Quantity)
+				assert.Equal(t, "8.5", outputFact.Quantity)
+				assert.Equal(t, "video_second", costWire.BillingBasis)
+				require.NotNil(t, costWire.BillingQuantity)
+				assert.Equal(t, "8.5", *costWire.BillingQuantity)
+				require.Len(t, costWire.BillingComponents, 1)
+				return
+			}
+
+			assert.Nil(t, usageWire.MediaUsage, "a denied subject or model must not publish media usage")
+			assert.Equal(t, "token", costWire.BillingBasis)
+			assert.Nil(t, costWire.BillingQuantity)
+			assert.Empty(t, costWire.BillingComponents)
+		})
+	}
+}
+
+// TestMediaLedgerAllowlistControlsSyncImageB1B3 covers the synchronous image
+// path, which previously bypassed the allowlist at the settlement boundary. It
+// proves that the same frozen decision gates the fact payload and the image
+// quantity for a normal image response.
+func TestMediaLedgerAllowlistControlsSyncImageB1B3(t *testing.T) {
+	ledgerTestDB(t)
+
+	common.OptionMapRWMutex.Lock()
+	previousOptions := common.OptionMap
+	nextOptions := maps.Clone(previousOptions)
+	if nextOptions == nil {
+		nextOptions = map[string]string{}
+	}
+	nextOptions[setting.HarnessMediaLedgerOptionKey] = "true"
+	nextOptions[setting.HarnessMediaLedgerSubjectAllowlistOptionKey] = "harness-gateway"
+	nextOptions[setting.HarnessMediaLedgerModelAllowlistOptionKey] = "image-allow"
+	common.OptionMap = nextOptions
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = previousOptions
+		common.OptionMapRWMutex.Unlock()
+	})
+
+	tests := []struct {
+		id      string
+		subject string
+		model   string
+		allowed bool
+	}{
+		{id: "allowed", subject: "harness-gateway", model: "image-allow", allowed: true},
+		{id: "wrong-subject", subject: "harness-secondary", model: "image-allow", allowed: false},
+		{id: "wrong-model", subject: "harness-gateway", model: "image-other", allowed: false},
+	}
+	channel := &model.Channel{
+		Type: 1, Key: "sync-media-test", Name: "sync-media-test", Models: "image-allow",
+		Group: "default", Status: common.ChannelStatusEnabled,
+	}
+	require.NoError(t, model.DB.Create(channel).Error)
+	require.NoError(t, model.DB.Create(&model.Ability{
+		Group: "default", Model: "image-allow", ChannelId: channel.Id, Enabled: true,
+	}).Error)
+
+	for _, test := range tests {
+		t.Run(test.id, func(t *testing.T) {
+			enabled := setting.HarnessMediaLedgerEnabledFor(test.subject, test.model)
+			assert.Equal(t, test.allowed, enabled)
+
+			info := &relaycommon.RelayInfo{
+				RequestId:          "gw-sync-" + test.id,
+				TokenId:            7,
+				UserId:             9,
+				ChannelMeta:        &relaycommon.ChannelMeta{ChannelId: channel.Id},
+				OriginModelName:    "image-allow",
+				RelayMode:          relayconstant.RelayModeImagesGenerations,
+				MediaLedgerEnabled: enabled,
+				ProcurementBasis:   hosttypes.NewProcurementBasis(decimal.NewFromInt(1), 1),
+			}
+			require.NoError(t, info.MediaFacts.SetQuantity(
+				relaycommon.MediaFactNameImageCount,
+				relaycommon.MediaDimensionImage,
+				relaycommon.MediaUnitImage,
+				relaycommon.MediaFactSourceObserved,
+				"1",
+			))
+
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
+			ctx.Set(common.RequestIdKey, info.RequestId)
+			common.SetContextKey(ctx, constant.ContextKeyHarnessRequestId, "hrq-sync-"+test.id)
+			common.SetContextKey(ctx, constant.ContextKeyHarnessRunId, "run-sync-"+test.id)
+			recordRelayHarnessSettlement(ctx, info, harnessSettlementUsage{
+				PromptTokens: 10, CompletionTokens: 10, TotalTokens: 20, TotalKnown: true, SplitKnown: true,
+			}, 0)
+
+			usages := harnessLedgerStreamCount(t, "gw-sync-"+test.id, model.HarnessLedgerStreamUsage)
+			require.Len(t, usages, 1)
+			usageWire := usageEventFromLedgerEvent(usages[0])
+			costs := harnessLedgerStreamCount(t, "gw-sync-"+test.id, model.HarnessLedgerStreamCost)
+			require.Len(t, costs, 1)
+			costWire := costRecordFromLedgerEvent(costs[0])
+
+			if test.allowed {
+				require.NotNil(t, usageWire.MediaUsage)
+				imageFact := harnessMediaFactByName(t, usageWire.MediaUsage, relaycommon.MediaFactNameImageCount)
+				require.NotNil(t, imageFact.Quantity)
+				assert.Equal(t, int64(1), imageFact.Quantity)
+				assert.Equal(t, "image", costWire.BillingBasis)
+				require.NotNil(t, costWire.BillingQuantity)
+				assert.Equal(t, "1", *costWire.BillingQuantity)
+				require.Len(t, costWire.BillingComponents, 1)
+				return
+			}
+
+			assert.Nil(t, usageWire.MediaUsage, "a denied subject or model must not publish media usage")
+			assert.Equal(t, "token", costWire.BillingBasis)
+			assert.Nil(t, costWire.BillingQuantity)
+			assert.Empty(t, costWire.BillingComponents)
+		})
+	}
 }

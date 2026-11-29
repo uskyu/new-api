@@ -5,6 +5,7 @@ import (
 	"crypto/rsa"
 	"encoding/base64"
 	"fmt"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,9 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -199,6 +203,104 @@ func TestHarnessJWTMapsVerifiedTokenOntoServiceToken(t *testing.T) {
 	assert.Equal(t, serviceToken.Id, principal.TokenID)
 	assert.Equal(t, "harness-gateway", common.GetContextKeyString(c, constant.ContextKeyHarnessSubject))
 	assert.Equal(t, 1, jwks.fetchCount())
+}
+
+func TestHarnessJWTSetsVerifiedSubjectForMediaLedger(t *testing.T) {
+	db := setupHarnessJWTTestDB(t)
+	serviceToken := createHarnessServiceToken(t, db, "harness-gateway", common.TokenStatusEnabled)
+	signer := newHarnessTestSigner(t, "kid-media-scope")
+	jwks := newHarnessTestJWKS(t, signer.jwks())
+	setupHarnessJWTOptions(t, jwks.server.URL, fmt.Sprintf(`{"harness-gateway": %d}`, serviceToken.Id))
+
+	common.OptionMapRWMutex.Lock()
+	previousOptions := common.OptionMap
+	nextOptions := maps.Clone(previousOptions)
+	if nextOptions == nil {
+		nextOptions = map[string]string{}
+	}
+	nextOptions[setting.HarnessMediaLedgerOptionKey] = "true"
+	nextOptions[setting.HarnessMediaLedgerSubjectAllowlistOptionKey] = "harness-gateway"
+	nextOptions[setting.HarnessMediaLedgerModelAllowlistOptionKey] = "media-model"
+	common.OptionMap = nextOptions
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = previousOptions
+		common.OptionMapRWMutex.Unlock()
+	})
+
+	c, recorder := runHarnessJWT(t, "Bearer "+signer.token(t, harnessTestClaims()))
+	require.False(t, c.IsAborted())
+	require.Equal(t, http.StatusOK, recorder.Code)
+	common.SetContextKey(c, constant.ContextKeyOriginalModel, "media-model")
+
+	info, err := relaycommon.GenRelayInfo(c, types.RelayFormatOpenAI, &dto.GeneralOpenAIRequest{Model: "media-model"}, nil)
+	require.NoError(t, err)
+	assert.True(t, info.MediaLedgerEnabled, "the verified JWT subject must satisfy the media allowlist")
+	assert.Equal(t, "media-model", info.OriginModelName)
+}
+
+func TestHarnessJWTMediaAllowlistRejectsMismatchedIdentity(t *testing.T) {
+	db := setupHarnessJWTTestDB(t)
+	serviceToken := createHarnessServiceToken(t, db, "harness-gateway", common.TokenStatusEnabled)
+	signer := newHarnessTestSigner(t, "kid-media-negative")
+	jwks := newHarnessTestJWKS(t, signer.jwks())
+	setupHarnessJWTOptions(t, jwks.server.URL, fmt.Sprintf(`{"harness-gateway": %d}`, serviceToken.Id))
+
+	tests := []struct {
+		name          string
+		subjectAllow  string
+		modelAllow    string
+		requestModel  string
+		authorization string
+		wantEnabled   bool
+	}{
+		{
+			name: "matching subject and model", subjectAllow: "harness-gateway", modelAllow: "media-model",
+			requestModel: "media-model", authorization: "Bearer " + signer.token(t, harnessTestClaims()), wantEnabled: true,
+		},
+		{
+			name: "subject mismatch", subjectAllow: "harness-secondary", modelAllow: "media-model",
+			requestModel: "media-model", authorization: "Bearer " + signer.token(t, harnessTestClaims()), wantEnabled: false,
+		},
+		{
+			name: "model mismatch", subjectAllow: "harness-gateway", modelAllow: "other-model",
+			requestModel: "media-model", authorization: "Bearer " + signer.token(t, harnessTestClaims()), wantEnabled: false,
+		},
+		{
+			name: "non-JWT caller has no verified subject", subjectAllow: "harness-gateway", modelAllow: "media-model",
+			requestModel: "media-model", authorization: "Bearer sk-" + serviceToken.Key, wantEnabled: false,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			common.OptionMapRWMutex.Lock()
+			previousOptions := common.OptionMap
+			nextOptions := maps.Clone(previousOptions)
+			if nextOptions == nil {
+				nextOptions = map[string]string{}
+			}
+			nextOptions[setting.HarnessMediaLedgerOptionKey] = "true"
+			nextOptions[setting.HarnessMediaLedgerSubjectAllowlistOptionKey] = test.subjectAllow
+			nextOptions[setting.HarnessMediaLedgerModelAllowlistOptionKey] = test.modelAllow
+			common.OptionMap = nextOptions
+			common.OptionMapRWMutex.Unlock()
+			t.Cleanup(func() {
+				common.OptionMapRWMutex.Lock()
+				common.OptionMap = previousOptions
+				common.OptionMapRWMutex.Unlock()
+			})
+
+			c, recorder := runHarnessJWT(t, test.authorization)
+			require.False(t, c.IsAborted())
+			require.Equal(t, http.StatusOK, recorder.Code)
+			common.SetContextKey(c, constant.ContextKeyOriginalModel, test.requestModel)
+
+			info, err := relaycommon.GenRelayInfo(c, types.RelayFormatOpenAI, &dto.GeneralOpenAIRequest{Model: test.requestModel}, nil)
+			require.NoError(t, err)
+			assert.Equal(t, test.wantEnabled, info.MediaLedgerEnabled)
+		})
+	}
 }
 
 func TestHarnessJWTResolvesSubjectByTokenName(t *testing.T) {
