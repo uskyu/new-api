@@ -921,7 +921,7 @@ func PrepareTaskPluginEndpoint() gin.HandlerFunc {
 					failures[index] = strings.Join(rejectedPlugins[detail], ", ") + ": " + detail
 				}
 			}
-			abortWithOpenAiMessage(c, http.StatusBadRequest, strings.Join(failures, "; "))
+			abortWithOpenAiMessage(c, http.StatusBadRequest, strings.Join(failures, "; "), taskValidationErrorCode(strings.Join(failures, "; ")))
 			return
 		}
 		pinned.Candidates = accepted
@@ -1645,6 +1645,15 @@ func sanitizedTaskPluginErrorForTask(taskErr *dto.TaskError) dto.TaskPluginError
 		sanitized.Code = taskErr.Code
 	}
 	return sanitized
+}
+
+func taskValidationErrorCode(message string) types.ErrorCode {
+	taskErr := &dto.TaskError{Message: message, StatusCode: http.StatusBadRequest}
+	service.NormalizeTaskErrorContract(taskErr)
+	if service.IsStableTaskErrorCode(taskErr.Code) {
+		return types.ErrorCode(taskErr.Code)
+	}
+	return ""
 }
 
 func abortTaskPluginRouteError(c *gin.Context, status int) {
