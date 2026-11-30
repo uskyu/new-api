@@ -712,6 +712,7 @@ TA 零结算修复、PAI C 组实际秒改价、完整表达式对 Harness 开�
 - 镜像 `ghcr.io/uskyu/new-api:harness-api-20261130-975c7f5`，digest `sha256:628a1d8908b7912525676a115b331916f0648c6f31757fe72845bf6a10a0b843`。
 - 完整 CI run `46348494749`，提交 `975c7f5`：前端、后端通过；MySQL 8.2/PostgreSQL 15/SQLite 通过。
 - 生产容器 healthy；版本头 `harness-api-20261130-975c7f5`；`/api/pricing` 200 且包含两个逻辑 ID；镜像二进制中可检出两个逻辑 ID。
+- 2026-11-30 复核：1001/1002/1003 的 models 与 abilities 保持配置不变；video 池（1001/1002/1003/68/67/78/81/83）enabled ability 并集为 51；`/api/pricing` 返回 108 个模型，两个逻辑 ID 均在列。
 - 生产 A3 需要真实 Harness JWT，未在本地伪造；由 Harness 复测确认 `catalog_version` 与 51 个 video 模型。
 - 媒体账本开关仍关闭。
 

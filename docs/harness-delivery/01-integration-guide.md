@@ -1,10 +1,10 @@
 # Harness 网关接口接入指南
 
-**版本**：V1.3（2026-11-27 修订）\
+**版本**：V1.5（2026-11-30 修订）\
 **测试 Base URL**：`https://testapi.soloai.chat`\
-**对应网关版本**：`harness-api-20261130-975c7f5`（2026-11-30 生产；480P 逻辑 ID 金丝雀，媒体账本开关关闭，外部契约仍按 V1.3）\
-**A3 目录版本**：截至 2026-11-27 实测 `catalog_version=v12`；以实际接口响应为准\
-**B4 接口版本**：`interface_version=v2`（与本文档 V1.3 不是同一版本号）\
+**对应网关版本**：`harness-api-20261130-975c7f5`（2026-11-30 生产；480P 逻辑 ID 金丝雀，媒体账本开关关闭，外部契约仍按 V1.5）\
+**A3 目录版本**：截至 2026-11-27 实测 `catalog_version=v12`；2026-11-30 金丝雀后 video 口径 51，以 Harness JWT 实际响应为准\
+**B4 接口版本**：`interface_version=v2`（与本文档 V1.5 不是同一版本号）\
 **面向**：Harness 后端开发与联调
 
 本文档给出网关侧对外接口的当前调用方法。当前反馈结论见
@@ -123,8 +123,10 @@ HTTP/1.1 400 Bad Request
 | 传不存在的池 id | `403 access_denied`，消息 `requested resource pool is not configured` |
 
 2026-11-27 生产 A3 实测 `catalog_version=v12`，返回
-`chat=30`、`video=49`、`plan=17`、`image=10`、`audio=0`。A3 已与可调清单一致；
-2026-11-25 的 `chat=26` 是 11-26 上游同步前快照，当前以 30 为准。精确模型 ID、复测备注与已下架清单仍以第 12 号文档为准。
+`chat=30`、`video=49`、`plan=17`、`image=10`、`audio=0`。2026-11-30 480P 金丝雀新增
+`seedance2-480p-second` / `seedance2-480p-second-noref` 两个逻辑 ID，原 49 个精确 ID
+全部保留，生产 video 口径变为 **51**；A3 的 HTTP 响应、`catalog_version` 与 ETag/304
+由 Harness 用真实 JWT 复测确认。精确模型 ID、复测备注与已下架清单仍以第 12 号文档为准。
 
 跨池重复本身合法，同一模型可以出现在多个池；池只限制可选渠道集合，不会重写模型
 ID。A3 的 `capabilities` 是池级端点类型汇总，可能包含 `chat` / `stream` / `tools`
@@ -216,7 +218,9 @@ ETag: W/"example-catalog-etag"
 
 > `etag` 与 `models` 均为示例值；JSON 仅说明响应结构，不是完整目录快照。
 > 截至 2026-11-27，生产 A3 实测 `catalog_version=v12`，各池为 `chat=30`、`video=49`、`plan=17`、`image=10`、
-> `audio=0`；11-23 的 `video=83`、`plan=80` 为历史目录声明。模型选择以
+> `audio=0`；11-23 的 `video=83`、`plan=80` 为历史目录声明。2026-11-30 金丝雀新增两个 480P 逻辑 ID，
+> 生产 video 口径为 **51**（49 个精确 ID + 2 个逻辑 ID），实际 A3 数量与 `catalog_version` 由 Harness
+> 真实 JWT 复测确认。模型选择以
 > [12-retest-model-list-20261123.md](./12-retest-model-list-20261123.md) 为准，
 > 不要按样例数量做校验。`models` 按模型 id 字典序返回，模型集合会随渠道与价格变化；`catalog_version` 以实际响应为准，不把某次快照写死。
 
@@ -243,7 +247,9 @@ A3 的 `data[]` 仍以资源池为单位返回，但平台侧模型列表现按�
 | plan 计划 | `plan` | `kind: video` + `billing: per_call` | 畅用计划；按次视频模型（PAI 按次、Wan 按次、video-line 按次等）；单独展示为 plan 分区，不并入视频分区 |
 
 > 2026-11-25 对齐后 A3 为 `chat` 26 / `video` 49 / `plan` 17 / `image` 10 /
-> `audio` 0；11-23 的 `video` 83 / `plan` 80 为历史目录声明。模型选择以第 12 号文档为准。
+> `audio` 0；11-23 的 `video` 83 / `plan` 80 为历史目录声明。2026-11-30 金丝雀后
+> video 当前口径为 **51**（49 个精确 ID + 2 个 480P 逻辑 ID），实际 A3 响应以
+> Harness 真实 JWT 复测为准。模型选择以第 12 号文档为准。
 
 `audio` 仍是预留资源池（`kind: audio`），本期不进入这四个对外分区；有音频渠道后再定义它的展示位置。
 
@@ -311,15 +317,15 @@ GPT Image 使用 `model` / `prompt` / `n: 1` / `size`（1K 为 `1024x1024`），
 
 2026-11-25 对齐后 A3 直接返回可调集合：
 
-| 池 | 2026-11-23 A3（历史） | 2026-11-25 A3（当前） | 说明 |
+| 池 | 2026-11-23 A3（历史） | 2026-11-25 A3（历史） | 说明 |
 | --- | ---: | ---: | --- |
-| `chat` | 26 | 26 | 11-21 实测 26/26；11-23 有 3 条上游失败记录，见第 12 号文档 |
+| `chat` | 26 | 26 | 11-21 实测 26/26；11-23 有 3 条上游失败记录，见第 12 号文档；11-26 同步后当前为 30 |
 | `image` | 10 | 10 | GPT Image 4/4；Nano Banana 4/6，MIME 仍待整改 |
-| `video` | 83 | **49** | 渠道声明已与上游对齐 |
+| `video` | 83 | **49** | 渠道声明已与上游对齐；2026-11-30 新增 2 个 480P 逻辑 ID，当前口径 51 |
 | `plan` | 80 | **17** | TA token 22 档已移除 |
 | `audio` | 0 | 0 | 预留池，本期不可调用 |
 
-- A3 目录声明不等于实测可调集合；`video=49`、`plan=17` 也不等于所有模型已在同一
+- A3 目录声明不等于实测可调集合；`video=51`、`plan=17` 也不等于所有模型已在同一
   窗口完成生成验收。完整模型 ID、Chat 复测备注和已下架清单见
   [12-retest-model-list-20261123.md](./12-retest-model-list-20261123.md)。
 - `plan` 的池级语义为按次视频；具体价格、时长和素材限制以每个精确模型的目录价格
@@ -816,3 +822,4 @@ curl -sS -N -X POST "https://testapi.soloai.chat/v1/chat/completions" \
 | 2026-11-23 | V1.2 | Base URL 更新为 `https://testapi.soloai.chat`；Run ID 校准为必填 1–64 字符；明确 `X-Route-Group` 必填规则；区分 A3 v10 目录声明与初步核实可调 `chat=26` / `image=10` / `video=49` / `plan=17`；补充 Nano Banana 同步协议、超时与 MIME、异步视频 B1 `unavailable/null`、B1/B3 `token` 单位字段限制、实际错误体、分页 clamp 200、BatchGet 100 ID / 500 事件、A5 404 与 `/api/pricing` 非合同口径。事实源见第 11、12 号文档 |
 | 2026-11-25 | V1.3 | 渠道 `models` 与上游 `/v1/models` 对齐，A3 变为 `chat=26` / `video=49` / `image=10` / `plan=17`；7 个上游分组代表视频模型实测最终全部 SUCCESS；OpenResty 代理超时放宽到 600 秒；Nano Banana 1K/4K 公网通过，MIME 仍待修正 |
 | 2026-11-27 | V1.4 | `X-Harness-Run-Id` 上限由 64 放宽到 **80 字符**（1–80）；`X-Harness-Request-Id` 保持 1–64 字符。账本列 `run_id` / `harness_run_id` 扩到 `varchar(96)`；升级顺序为先扩列再部署应用 |
+| 2026-11-30 | V1.5 | 480P 两个逻辑 ID 金丝雀上线，原 49 个精确 ID 保留，video 当前口径 **51**；`seedance2-480p-second` 具备参考视频能力，`seedance2-480p-second-noref` 拒绝 `reference_video`；正常 ID 与 `-noref` 各完成一笔真实付费任务并 SUCCESS，B3 结算分别 USD 0.32 / 0.28；异步任务 5xx/2xx 解析失败停止自动换渠道。A3 新目录、`catalog_version` 与 ETag/304 由 Harness 真实 JWT 复测 |

@@ -391,6 +391,33 @@ Muse：
 - `wan3-1080p-once`：上游任务停在 95%；`wan3-720p-once` 通过。
 - `seedance2-720p-second-1`：上游生成失败；同组其他 Seedance 模型通过。
 
+### 9.8 480P 逻辑 ID（2026-11-30 新增）
+
+视频池新增两个公开逻辑 ID，原精确 ID 保持不变：
+
+```text
+seedance2-480p-second
+seedance2-480p-second-noref
+```
+
+正常 ID 可用参考视频：
+
+```json
+{
+  "model": "seedance2-480p-second",
+  "prompt": "...",
+  "seconds": 4,
+  "aspect_ratio": "16:9",
+  "video_with_roles": [
+    {"role": "reference_video", "url": "https://.../reference.mp4"}
+  ]
+}
+```
+
+`-noref` 入口不能带 `reference_video`；带了会直接返回 400
+`invalid_request`（`model does not accept reference_video`），不会建任务、不会调用上游。
+参考图片 `image_with_roles` 不受该守卫影响。两个 ID 均支持 4–15 秒。
+
 ---
 
 ## 10. Seedance 2.5 Flash（2026-11-17 新增）
