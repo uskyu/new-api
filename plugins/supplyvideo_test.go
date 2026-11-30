@@ -90,6 +90,8 @@ var supplyVideoPaiSecondModels = []string{
 	"seedance2-480p-second-1",
 	"seedance2-480p-second-2",
 	"seedance2-480p-second-3",
+	"seedance2-480p-second",
+	"seedance2-480p-second-noref",
 	"seedance2-720p-second-1",
 	"seedance2-720p-second-2",
 	"seedance2-1080p-second-1",
@@ -905,6 +907,85 @@ func TestSupplyVideoDecodeRequest(t *testing.T) {
 				"seconds": float64(5), "reference_seconds": float64(5),
 				"output_seconds": float64(5), "input_seconds": float64(5),
 			}, facts)
+		})
+
+		t.Run("PAI 480p canary logical IDs separate reference permissions", func(t *testing.T) {
+			const (
+				referenceModel   = "seedance2-480p-second"
+				noReferenceModel = "seedance2-480p-second-noref"
+				upstreamModel    = "seedance2-480p-second-1"
+			)
+			referenceVideos := supplyVideoRoles("reference_video", 1)
+
+			for _, model := range []string{referenceModel, noReferenceModel} {
+				decoded, err := supplyVideoDecode(t, plugin, model, map[string]any{
+					"prompt": "a boat", "seconds": 4,
+				})
+				require.NoError(t, err, model)
+				assert.Equal(t, "text_to_video", decoded["action"], model)
+				body := decoded["requestBody"].(map[string]any)
+				assert.Equal(t, model, body["model"], model)
+				submit := supplyVideoCall(t, plugin, "buildSubmitRequest", map[string]any{
+					"baseUrl": "https://supplier.example", "apiKey": "key", "model": model, "requestBody": body,
+				})
+				assert.Equal(t, map[string]any{
+					"model": model, "prompt": "a boat", "seconds": "4", "duration": float64(4),
+				}, submit["body"], model)
+			}
+
+			decoded, err := supplyVideoDecode(t, plugin, referenceModel, map[string]any{
+				"prompt": "a boat", "seconds": 4, "video_with_roles": referenceVideos,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, "image_to_video", decoded["action"])
+			assert.Equal(t, map[string]any{
+				"seconds": float64(4), "reference_seconds": float64(4),
+				"output_seconds": float64(4), "input_seconds": float64(4),
+			}, supplyVideoCall(t, plugin, "extractUsage", map[string]any{
+				"model": referenceModel, "requestBody": decoded["requestBody"],
+			}))
+
+			_, err = supplyVideoDecode(t, plugin, noReferenceModel, map[string]any{
+				"prompt": "a boat", "seconds": 4, "video_with_roles": referenceVideos,
+			})
+			require.ErrorContains(t, err, "model does not accept reference_video")
+			_, err = plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{
+				"baseUrl": "https://supplier.example", "apiKey": "key",
+				"model": noReferenceModel, "upstreamModel": upstreamModel,
+				"requestBody": map[string]any{"prompt": "a boat", "seconds": 4, "video_with_roles": referenceVideos},
+			})
+			require.ErrorContains(t, err, "model does not accept reference_video")
+
+			imageRoles := supplyVideoRoles("reference_image", 1)
+			decoded, err = supplyVideoDecode(t, plugin, noReferenceModel, map[string]any{
+				"prompt": "a boat", "seconds": 4, "image_with_roles": imageRoles,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, "image_to_video", decoded["action"])
+			assert.Equal(t, imageRoles, decoded["requestBody"].(map[string]any)["image_with_roles"])
+
+			decoded, err = supplyVideoDecode(t, plugin, referenceModel, map[string]any{
+				"prompt": "a boat", "seconds": 4, "video_with_roles": referenceVideos,
+			})
+			require.NoError(t, err)
+			submit := supplyVideoCall(t, plugin, "buildSubmitRequest", map[string]any{
+				"baseUrl": "https://supplier.example", "apiKey": "key",
+				"model": referenceModel, "upstreamModel": upstreamModel, "requestBody": decoded["requestBody"],
+			})
+			assert.Equal(t, map[string]any{
+				"model": upstreamModel, "prompt": "a boat", "seconds": "4", "duration": float64(4),
+				"video_with_roles": referenceVideos,
+			}, submit["body"])
+
+			decoded, err = supplyVideoDecode(t, plugin, noReferenceModel, map[string]any{
+				"prompt": "a boat", "seconds": 4,
+			})
+			require.NoError(t, err)
+			submit = supplyVideoCall(t, plugin, "buildSubmitRequest", map[string]any{
+				"baseUrl": "https://supplier.example", "apiKey": "key",
+				"model": noReferenceModel, "upstreamModel": upstreamModel, "requestBody": decoded["requestBody"],
+			})
+			assert.Equal(t, upstreamModel, submit["body"].(map[string]any)["model"])
 		})
 
 		t.Run("happyhorse edit uses the video-edit contract", func(t *testing.T) {

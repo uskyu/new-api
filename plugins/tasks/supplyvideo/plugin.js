@@ -252,6 +252,8 @@ const PAI_MODELS = {
   "seedance2-480p-second-1": { kind: "second", minSeconds: 4, maxSeconds: 15 },
   "seedance2-480p-second-2": { kind: "second", minSeconds: 1, maxSeconds: 60, rangeUnconfirmed: true },
   "seedance2-480p-second-3": { kind: "second", minSeconds: 4, maxSeconds: 15 },
+  "seedance2-480p-second": { kind: "second", minSeconds: 4, maxSeconds: 15 },
+  "seedance2-480p-second-noref": { kind: "second", minSeconds: 4, maxSeconds: 15 },
   "seedance2-720p-second-1": { kind: "second", minSeconds: 5, maxSeconds: 15 },
   "seedance2-720p-second-2": { kind: "second", minSeconds: 1, maxSeconds: 60, rangeUnconfirmed: true },
   "seedance2-1080p-second-1": { kind: "second", minSeconds: 4, maxSeconds: 15 },
@@ -817,6 +819,15 @@ function normalizePaiRequest(request, declaredModel, profile) {
     throw new Error("seconds must be an integer between " + profile.minSeconds + " and " + profile.maxSeconds);
   if (request.aspect_ratio !== undefined && (typeof request.aspect_ratio !== "string" || !request.aspect_ratio.trim()))
     throw new Error("aspect_ratio must be a non-empty string");
+  // The -noref canary alias forbids only reference video; reference images
+  // stay available because the upstream candidates accept them.
+  if (
+    typeof declaredModel === "string" &&
+    declaredModel.endsWith("-noref") &&
+    Array.isArray(request.video_with_roles) &&
+    request.video_with_roles.some((item) => objectValue(item) && item.role === "reference_video")
+  )
+    throw new Error("model does not accept reference_video");
 
   const images = roleItems(request.image_with_roles, "image_with_roles", profile.imageRoles || ["first_frame", "last_frame", "reference_image"], profile.maxImages || 0);
   const videos = roleItems(request.video_with_roles, "video_with_roles", ["reference_video"], profile.maxVideos || 0);

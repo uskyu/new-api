@@ -629,7 +629,6 @@ func (a *TaskAdaptor) ParseResponse(c *gin.Context, resp *http.Response, info *r
 	streaming := a.submit != nil && a.submit.ResponseType == "sse"
 	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	eventStream := mediaType == "text/event-stream"
-	acceptedStream := streaming || eventStream
 	relayed := false
 	defer func() {
 		switch {
@@ -642,7 +641,10 @@ func (a *TaskAdaptor) ParseResponse(c *gin.Context, resp *http.Response, info *r
 			a.keepReservation = true
 			submitted = &channel.TaskSubmitResponse{UpstreamTaskID: info.PublicTaskID, Immediate: &relaycommon.TaskInfo{Status: model.TaskStatusSuccess, Progress: taskcommon.ProgressComplete}}
 			taskErr = nil
-		case acceptedStream:
+		default:
+			// ParseResponse only runs after a 2xx upstream response. Any failure
+			// from here on (body read, SSE parse, taskId validation, taskData
+			// serialization) may follow accepted work, so it is never replayed.
 			taskErr.NoRetry = true
 		}
 	}()

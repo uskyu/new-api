@@ -1152,12 +1152,26 @@ func decideTaskRetry(c *gin.Context, taskErr *taskdto.TaskError, retryTimes int)
 	case taskErr.StatusCode == http.StatusTooManyRequests, taskErr.StatusCode == 307:
 		return retry
 	case taskErr.StatusCode/100 == 5:
+		if taskErr.LocalError {
+			stop.Reason = "local_rejection"
+			break
+		}
+		// A 307 is an explicit rejection before acceptance; the Harness error
+		// contract maps redirects to 502 upstream_redirect so clients never
+		// follow the upstream Location.
+		if taskErr.Code == string(types.ErrorCodeUpstreamRedirect) {
+			return retry
+		}
 		// 超时不重试
 		if operation_setting.IsAlwaysSkipRetryStatusCode(taskErr.StatusCode) {
 			stop.Reason = "system_retry_exclusion"
 			break
 		}
-		return retry
+		// Task submissions carry no idempotency key. An upstream 5xx or a
+		// transport error may already have started billable work, so replaying
+		// it on another channel could create a duplicate task and charge.
+		// Stopping here trades some availability for idempotency.
+		stop.Reason = "ambiguous_upstream_outcome"
 	case taskErr.StatusCode == http.StatusBadRequest, taskErr.StatusCode == 408:
 		// azure处理超时不重试
 		stop.Reason = "status_not_retryable"

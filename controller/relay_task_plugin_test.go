@@ -672,6 +672,134 @@ func TestAcceptedSubmitStreamNeverRetries(t *testing.T) {
 	assert.Equal(t, service.PolicyDecision{Action: "stop", Reason: "task_accepted", Source: "system"}, decideTaskRetry(c, &dto.TaskError{StatusCode: 502, LocalError: true, NoRetry: true}, 3))
 }
 
+// A JSON submission that the upstream accepted (2xx) but that failed to parse
+// must stop the controller retry loop after the first attempt instead of
+// resubmitting the same work on another channel.
+func TestExecuteTaskSubmissionStopsAfterAcceptedParseFailure(t *testing.T) {
+	events := make([]string, 0, 1)
+	setupTaskSubmissionDatabase(t, false, &events)
+	billing := &taskSubmissionTestBilling{events: &events}
+	c := taskSubmissionTestContext()
+	info := taskSubmissionRelayInfo(billing)
+	previousRetryTimes := common.RetryTimes
+	common.RetryTimes = 2
+	t.Cleanup(func() { common.RetryTimes = previousRetryTimes })
+
+	attempts := 0
+	outcome, taskErr := executeTaskSubmissionWith(c, info, func(*gin.Context, *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
+		attempts++
+		return nil, &dto.TaskError{
+			Code:       "plugin_submit_response_invalid",
+			Message:    "upstream accepted the task but its response could not be parsed",
+			StatusCode: http.StatusBadGateway,
+			NoRetry:    true,
+		}
+	})
+
+	assert.Nil(t, outcome)
+	require.NotNil(t, taskErr)
+	assert.Equal(t, 1, attempts, "an accepted response must never be replayed")
+	assert.Equal(t, []string{"refund"}, events)
+	policyEvents := service.RequestPolicy(c).Events()
+	require.NotEmpty(t, policyEvents)
+	assert.Equal(t, service.PolicyDecision{Action: "stop", Reason: "task_accepted", Source: "system"}, policyEvents[len(policyEvents)-1].Decision)
+}
+
+// The submission retry boundary must never replay work that the upstream may
+// already have accepted. Accepted-response parse failures and ambiguous 5xx or
+// transport failures stop; explicit rejections keep the existing retry policy.
+func TestDecideTaskRetryTaskSubmissionSafetyBoundary(t *testing.T) {
+	stop := func(reason string) service.PolicyDecision {
+		return service.PolicyDecision{Action: "stop", Reason: reason, Source: "system"}
+	}
+	retry := service.PolicyDecision{Action: "retry", Reason: "retry_status_matched", Source: "system"}
+	for _, tc := range []struct {
+		name    string
+		taskErr *dto.TaskError
+		retries int
+		want    service.PolicyDecision
+	}{
+		{
+			name:    "accepted 2xx parse failure never replays",
+			taskErr: &dto.TaskError{StatusCode: http.StatusBadGateway, Code: "plugin_submit_response_invalid", NoRetry: true},
+			retries: 3,
+			want:    stop("task_accepted"),
+		},
+		{
+			name:    "upstream 5xx is ambiguous and stops",
+			taskErr: &dto.TaskError{StatusCode: http.StatusBadGateway},
+			retries: 3,
+			want:    stop("ambiguous_upstream_outcome"),
+		},
+		{
+			name:    "do request transport error is ambiguous and stops",
+			taskErr: &dto.TaskError{StatusCode: http.StatusInternalServerError, Code: "do_request_failed"},
+			retries: 3,
+			want:    stop("ambiguous_upstream_outcome"),
+		},
+		{
+			name:    "local 5xx is a rejection, not an ambiguous upstream outcome",
+			taskErr: &dto.TaskError{StatusCode: http.StatusBadGateway, LocalError: true},
+			retries: 3,
+			want:    stop("local_rejection"),
+		},
+		{
+			name:    "harness-mapped redirect keeps the existing retry policy",
+			taskErr: &dto.TaskError{StatusCode: http.StatusBadGateway, Code: "upstream_redirect"},
+			retries: 3,
+			want:    retry,
+		},
+		{
+			name:    "rate limit is explicitly not accepted",
+			taskErr: &dto.TaskError{StatusCode: http.StatusTooManyRequests},
+			retries: 3,
+			want:    retry,
+		},
+		{
+			name:    "ordinary 4xx keeps the existing retry policy",
+			taskErr: &dto.TaskError{StatusCode: http.StatusForbidden},
+			retries: 3,
+			want:    retry,
+		},
+		{
+			name:    "307 keeps the existing retry policy",
+			taskErr: &dto.TaskError{StatusCode: http.StatusTemporaryRedirect},
+			retries: 3,
+			want:    retry,
+		},
+		{
+			name:    "bad request stops",
+			taskErr: &dto.TaskError{StatusCode: http.StatusBadRequest},
+			retries: 3,
+			want:    stop("status_not_retryable"),
+		},
+		{
+			name:    "request timeout stops",
+			taskErr: &dto.TaskError{StatusCode: http.StatusRequestTimeout},
+			retries: 3,
+			want:    stop("status_not_retryable"),
+		},
+		{
+			name:    "attempt budget exhaustion is still reported",
+			taskErr: &dto.TaskError{StatusCode: http.StatusTooManyRequests},
+			retries: 0,
+			want:    service.PolicyDecision{Action: "stop", Reason: "attempt_budget_exhausted", Source: "global"},
+		},
+		{
+			name:    "system retry exclusion is still reported",
+			taskErr: &dto.TaskError{StatusCode: http.StatusGatewayTimeout},
+			retries: 3,
+			want:    stop("system_retry_exclusion"),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// A fresh context keeps pin and affinity state from leaking between cases.
+			c := taskSubmissionTestContext()
+			assert.Equal(t, tc.want, decideTaskRetry(c, tc.taskErr, tc.retries))
+		})
+	}
+}
+
 // Local task rejections carry a message but no cause; the response and the
 // decision record must still be produced.
 func TestRespondTaskSubmissionErrorWithoutCause(t *testing.T) {

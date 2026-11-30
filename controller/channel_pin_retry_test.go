@@ -52,7 +52,9 @@ func TestShouldRetryHonorsPinRetryMode(t *testing.T) {
 }
 
 func TestShouldRetryTaskRelayHonorsPinRetryMode(t *testing.T) {
-	taskErr := &dto.TaskError{StatusCode: http.StatusInternalServerError}
+	// 429 is an explicit "not accepted" outcome, so it still exercises the pin
+	// retry modes after ambiguous 5xx/transport failures stopped retrying.
+	taskErr := &dto.TaskError{StatusCode: http.StatusTooManyRequests}
 
 	c := newPinRetryContext()
 	assert.Equal(t, "retry", decideTaskRetry(c, taskErr, 1).Action)

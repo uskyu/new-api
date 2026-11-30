@@ -87,6 +87,55 @@ func TestTaskAdaptorRejectsDeprecatedClientResponse(t *testing.T) {
 	require.NotNil(t, taskErr)
 	require.Error(t, taskErr.Error)
 	assert.Contains(t, taskErr.Error.Error(), "must not return clientResponse")
+	assert.True(t, taskErr.NoRetry, "a JSON response received after 2xx must never be replayed")
+}
+
+// ParseResponse only runs after a 2xx upstream response. Once that response has
+// been received, every read, parse, taskId validation, or taskData
+// serialization failure must be non-retryable: the upstream may already have
+// performed billable work.
+func TestTaskSubmitJSONParseFailureNeverRetries(t *testing.T) {
+	const source = `
+export const meta = {apiVersion:1,key:"json-parse-safety",name:"JSON parse safety",version:"1.0.0",author:{name:"Test"},models:["m"],fetchMode:"per_task"};
+export function buildSubmitRequest(){return {url:"https://provider.example/submit"}}
+export function parseSubmitResponse(ctx,resp){
+  if(resp.body.mode==="throw") throw new Error("parse failed");
+  if(resp.body.mode==="empty") return {taskId:""};
+  if(resp.body.mode==="task_data_limit") return {taskId:"upstream",taskData:{blob:"x".repeat(1200000)}};
+  return {taskId:"upstream"};
+}
+export function buildQueryRequest(){return {url:"https://provider.example/query"}}
+export function parseTaskResult(){return {status:"SUCCESS"}}
+`
+	plugin, err := pluginruntime.NewRegistry().Register(source, pluginruntime.Options{})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name string
+		body io.Reader
+		code string
+	}{
+		{"body read failure", iotest.ErrReader(errors.New("read failed")), "read_response_body_failed"},
+		{"parse hook failure", strings.NewReader(`{"mode":"throw"}`), "plugin_submit_response_failed"},
+		{"empty taskId", strings.NewReader(`{"mode":"empty"}`), "plugin_submit_response_invalid"},
+		{"oversized taskData", strings.NewReader(`{"mode":"task_data_limit"}`), "plugin_submit_response_invalid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			adaptor := New(plugin)
+			info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{}, TaskRelayInfo: &relaycommon.TaskRelayInfo{PublicTaskID: "task_public"}}
+			adaptor.Init(info)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+			response := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(tc.body)}
+
+			parsed, taskErr := adaptor.ParseResponse(c, response, info)
+
+			assert.Nil(t, parsed)
+			require.NotNil(t, taskErr)
+			assert.Equal(t, tc.code, taskErr.Code)
+			assert.Equal(t, http.StatusBadGateway, taskErr.StatusCode)
+			assert.True(t, taskErr.NoRetry, "a response received after 2xx must never be replayed")
+		})
+	}
 }
 
 func TestTaskAdaptorBuildsMultipartFromOpaqueFileReference(t *testing.T) {
