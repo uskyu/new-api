@@ -713,7 +713,20 @@ TA 零结算修复、PAI C 组实际秒改价、完整表达式对 Harness 开�
 - 完整 CI run `46348494749`，提交 `975c7f5`：前端、后端通过；MySQL 8.2/PostgreSQL 15/SQLite 通过。
 - 生产容器 healthy；版本头 `harness-api-20261130-975c7f5`；`/api/pricing` 200 且包含两个逻辑 ID；镜像二进制中可检出两个逻辑 ID。
 - 生产 A3 需要真实 Harness JWT，未在本地伪造；由 Harness 复测确认 `catalog_version` 与 51 个 video 模型。
-- 媒体账本开关仍关闭；未执行付费上游调用。
+- 媒体账本开关仍关闭。
+
+**真实付费调用验证（2026-11-30）**
+
+- 使用生产临时 token（测试后已删除，未保留长期凭据），提交两笔 480P/4 秒真实任务：
+  - 正常 ID `seedance2-480p-second` → task `task_HfKXEwwHOEQu8OkjB9bCnWTLUEmbTFzj` → 渠道 1002 → 上游 `seedance2-480p-second-2` → SUCCESS 100%；
+  - `seedance2-480p-second-noref` → task `task_cQgvjxARoxTKH6zf3jFtZffN77iI3Ygt` → 渠道 1001 → 上游 `seedance2-480p-second-3` → SUCCESS 100%。
+- 结算：
+  - 正常 ID：quota 160000，B3 `base_amount=0.32`、`total_amount=0.32 USD`；
+  - noref ID：quota 140000，B3 `base_amount=0.28`、`total_amount=0.28 USD`；
+  - 两笔合计约 USD 0.60。
+- 两笔产物通过 `/v1/videos/{id}/content` 下载，HTTP 200、`video/mp4`，文件头 `ftypisom`，大小 719333 / 668383 bytes。
+- `-noref` 带 `reference_video` 的请求返回 400 `invalid_request`（`model does not accept reference_video`），未创建第三个任务，未产生上游调用。
+- 临时 token 已删除；任务/结算日志保留作为测试证据。
 
 **回滚**
 
