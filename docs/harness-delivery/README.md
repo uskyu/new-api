@@ -93,7 +93,7 @@ A3 返回的是资源池和渠道声明的真实模型 ID。2026-11-25 已将 21
 | 池 | 2026-11-23 A3（历史） | 2026-11-30 生产口径 | 当前说明 |
 | --- | ---: | ---: | --- |
 | `chat` | 26 | **30** | Harness 11-21 实测 26/26；11-26 上游同步后为 30，详见第 12 号文档 |
-| `image` | 10 | 10 | GPT Image 4/4；Nano Banana 4/6，MIME 仍待整改 |
+| `image` | 10 | 10 | GPT Image 4/4；Nano Banana 4/6，MIME 归一化已补，待 Harness 按字节复测 |
 | `video` | 83 | **51** | 49 个精确 ID + `seedance2-480p-second` / `seedance2-480p-second-noref` 两个 480P 逻辑 ID；A3 HTTP 数量需 Harness JWT 复测 |
 | `plan` | 80 | **17** | 渠道声明已与上游对齐；TA token 22 档已移除 |
 | `audio` | 0 | 0 | 预留池，本期不可调用 |
@@ -112,7 +112,7 @@ A3 返回的是资源池和渠道声明的真实模型 ID。2026-11-25 已将 21
 | A3 200、ETag 304、无 JWT 401、错误 scope 403 | 历史通过；2026-11-30 新增两个逻辑 ID 后的 51 模型目录仍需 Harness 真实 JWT 复测 |
 | 文字模型 | Harness 11-21 实测 26/26；11-23 有 3 条上游失败记录，详见 12 |
 | GPT Image | 4/4（历史）；2026-11-25 抽测 `gpt-image-2.6-flare` 遇供应商侧 524 |
-| Nano Banana | 4/6（历史）；2026-11-25 公网 1K 44.7s、4K 109.5s 均 200；MIME 仍标错 |
+| Nano Banana | 4/6（历史）；2026-11-25 公网 1K 44.7s、4K 109.5s 均 200；MIME 归一化已补，待 Harness 按字节复测 |
 | 视频抽样 | 2026-11-25 按 7 个上游分组各 1 个模型实测，最终均 SUCCESS；`wan3-720p-once` 耗时 17m46s |
 | 480P 逻辑 ID 金丝雀 | 2026-11-30 两笔真实付费任务均 SUCCESS；正常 ID 结算 USD 0.32、`-noref` 结算 USD 0.28；产物均为可下载 MP4；`-noref` 带 `reference_video` 返回 400 且不建任务 |
 | B1 / B3 | 列表、分页、24 小时窗口、批查、权限隔离和 B4 字段已核对 |
@@ -126,7 +126,7 @@ A3 返回的是资源池和渠道声明的真实模型 ID。2026-11-25 已将 21
 | A3 新目录真实验收 | 网关 + Harness | 待 Harness 用真实 JWT 实测：video 51、两个逻辑 ID、`catalog_version` 与 ETag/304 |
 | 480P 正向参考视频付费调用 | Harness | 已验证正常 ID 与 `-noref` 的提交/产物/结算，以及 `-noref` 拒绝参考视频；正向带 `reference_video` 的付费生成建议由 Harness 用业务素材复测 |
 | OpenResty / 图片长请求超时 | 网关运维 | **已完成（2026-11-25）**：testapi/papi 代理超时 600 秒；4K 公网 109.5s 返回 200 |
-| 图片 / 视频 MIME 归一 | 网关研发 | **仍待处理**：Nano Banana 实际 JPEG 仍标 `image/png`；当前要求按文件头识别 |
+| 图片 / 视频 MIME 归一 | 网关研发 | **P0 已修复**：视频 GET / HEAD / Range 与 Gemini 图片按实际字节归一化；Harness 复测确认响应 MIME 与文件头一致 |
 | B1 / B3 媒体单位字段 | 网关研发 + Harness | `usage_unit` / `billing_basis` 能表达 `second` / `per_call` / `image`，或双方确认保留 `token` 限制 |
 | 统一错误体与 A5 | 网关研发 + Harness | JWT、scope、任务插件错误体口径一致；A5 `count_tokens` 交付范围明确 |
 | 共同文档 V2.3 修订 | 双方 | Run ID、池路由、媒体接口、错误体、分页和 A5 口径一致 |
@@ -208,7 +208,7 @@ A3 返回的是资源池和渠道声明的真实模型 ID。2026-11-25 已将 21
 
 ## 七、版本说明
 
-本文档为 **V1.5（2026-11-30 修订）**。2026-11-30 增量：480P 两个逻辑 ID 金丝雀上线，原 49 个精确 ID 保留，video 口径变为 51；真实付费验证正常 ID / `-noref` 各一笔，均 SUCCESS 并完成 B3 结算；`-noref` 参考视频守卫生效；异步任务 5xx/2xx 解析失败不自动换渠道。2026-11-27 增量：`X-Harness-Run-Id` 上限由 64 放宽为 **80 字符**（`X-Harness-Request-Id` 仍为 64）；账本列 `run_id` / `harness_run_id` 扩到 `varchar(96)`，升级顺序为先扩列再部署应用。本文档此前为 **V1.4（2026-11-27 修订）**，再前为 **V1.3（2026-11-25 修订）**。2026-11-25 增量：21 个渠道与上游目录对齐，A3 变为 chat 26 / video 49 / image 10 / plan 17；7 个上游分组代表视频模型实测均 SUCCESS；OpenResty 长请求超时放宽到 600 秒；Nano Banana 1K/4K 公网通过，MIME 仍待修正。V1.2 的历史变化如下：
+本文档为 **V1.5（2026-11-30 修订）**。2026-11-30 增量：480P 两个逻辑 ID 金丝雀上线，原 49 个精确 ID 保留，video 口径变为 51；真实付费验证正常 ID / `-noref` 各一笔，均 SUCCESS 并完成 B3 结算；`-noref` 参考视频守卫生效；异步任务 5xx/2xx 解析失败不自动换渠道；视频与 Gemini 图片 MIME 已按实际字节归一化。2026-11-27 增量：`X-Harness-Run-Id` 上限由 64 放宽为 **80 字符**（`X-Harness-Request-Id` 仍为 64）；账本列 `run_id` / `harness_run_id` 扩到 `varchar(96)`，升级顺序为先扩列再部署应用。本文档此前为 **V1.4（2026-11-27 修订）**，再前为 **V1.3（2026-11-25 修订）**。2026-11-25 增量：21 个渠道与上游目录对齐，A3 变为 chat 26 / video 49 / image 10 / plan 17；7 个上游分组代表视频模型实测均 SUCCESS；OpenResty 长请求超时放宽到 600 秒；Nano Banana 1K/4K 公网通过，MIME 仍待修正。V1.2 的历史变化如下：
 
 1. 测试 Base URL 统一为 `https://testapi.soloai.chat`。
 2. Run ID 校准为必填、1–64 字符（2026-11-27 已放宽到 1–80），并明确合法字符与拒绝行为。

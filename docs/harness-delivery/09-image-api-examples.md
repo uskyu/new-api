@@ -1,8 +1,8 @@
 # 图片生成调用样例（GPT Image 同步 / Nano Banana Gemini 同步）
 
-**版本**：V0.15（2026-11-25 修订）
-**日期**：2026-11-14（2026-11-17、2026-11-23、2026-11-25 修订）
-**对应网关版本**：`harness-api` 分支，82 实例 `harness-api-20261117-b040241`（Nano Banana 实测证据来自 `harness-api-20261116-df87870`，图片接口未变）
+**版本**：V0.16（2026-11-30 修订）
+**日期**：2026-11-14（2026-11-17、2026-11-23、2026-11-25、2026-11-30 修订）
+**对应网关版本**：`harness-api-20261130-975c7f5`（2026-11-30 生产；图片 MIME 归一化已补）
 **适用对象**：Harness 后端与图片生成联调
 
 本文只说明图片生成调用。图片池 `image` 当前有 10 个模型，按协议分为两类：
@@ -15,7 +15,8 @@ GPT Image 2.5/2.6 使用同步 `POST /v1/images/generations`；Nano Banana 的�
 
 > **2026-11-25 实测**：`testapi.soloai.chat` 与 `papi.soloai.chat` 的 OpenResty 代理读超时已放宽到 600 秒。
 > Nano Banana 2.1 1K 公网 44.7 秒返回 200，4K 公网 109.5 秒返回 200；4K 响应约 26.9MB。
-> `inlineData.mimeType` 仍可能标为 `image/png` 而实际文件头是 JPEG（`ffd8ffe0`），接收端必须按文件头识别。
+> 历史样本的 `inlineData.mimeType` 曾标为 `image/png` 而实际文件头是 JPEG（`ffd8ffe0`）；
+> 2026-11-30 起网关已按实际字节归一化，接收端仍建议按文件头复核。
 
 ---
 
@@ -222,8 +223,8 @@ curl -sS -X POST "http://<gateway>/v1beta/models/Nano%20Banana%202.1%201K:genera
    上游 1K/4K 长请求可能返回 524/500，客户端应使用足够长的超时。
 4. 网关不暴露供应商 URL 和密钥；下游只使用网关接口和 Harness JWT。
 5. Nano Banana 同步响应体可能很大（4K 历史实测约 8.7 MB Base64）；客户端要允许
-   大响应和较长超时，不要按小 JSON 设置读取上限。实际 PNG/JPEG 格式按文件头识别，
-   不要依赖 `inlineData.mimeType` 或文件扩展名。
+   大响应和较长超时，不要按小 JSON 设置读取上限。网关已按实际字节归一化 MIME，
+   接收端仍建议结合文件头复核，不要只依赖 `inlineData.mimeType` 或扩展名。
 6. 2026-11-23 反馈处理记录为 GPT Image 4/4、Nano Banana 4/6；Nano Banana 余下
    2 款与超时/MIME 整改相关。历史供应网关补测覆盖 1K/2K/4K 与 10 种比例，但不等于
    6 款模型已全部完成当前窗口的生成验收。
@@ -240,3 +241,4 @@ curl -sS -X POST "http://<gateway>/v1beta/models/Nano%20Banana%202.1%201K:genera
 | V0.13 | 2026-11-17 | Nano Banana 章节补充供应网关 2026-11-16 的 10 种比例 × 1K/2K/4K 实测像素表（2.1 与 Pro 同档位像素相同）；更新 `aspectRatio` 支持范围与已知限制。Nano Banana 实测证据来自 `harness-api-20261116-df87870`；当前实例已升级到 `harness-api-20261117-b040241`（Flash 修复），图片接口未变。 |
 | V0.14 | 2026-11-23 | 按第 11、12 号文档校准 A3 `catalog_version=10` 与 Nano Banana 4/6 记录；强化正式同步协议、无 task id、`X-Route-Group: image`、长超时、524/500 后先查 B3/产物、PNG/JPEG 文件头识别，以及 B3 `billing_basis=token` 字段限制。 |
 | V0.15 | 2026-11-25 | 记录公网 1K/4K 实测、OpenResty 600 秒超时修复、MIME 仍标错与 GPT Image 供应商 524；4K 响应约 26.9MB。 |
+| V0.16 | 2026-11-30 | 更新生产镜像 975；说明 Gemini 图片 MIME 已按实际字节归一化，历史样本仍建议按文件头复核。 |

@@ -300,9 +300,9 @@ GPT Image 使用 `model` / `prompt` / `n: 1` / `size`（1K 为 `1024x1024`），
 可能触发 524/500；客户端应使用足够长的超时。超时后先核对 B3 的 `request_id` 和
 产物，再决定是否有限重试；没有统一 task id，不能盲目重提。
 
-**MIME 校验**：成功样本可能出现实际 JPEG 内容被标为 PNG 的情况。保存文件时应按
-文件头判断真实格式，不要只信 MIME 或扩展名。视频下载同样可能透传上游通用
-`Content-Type`，接收端也应结合文件头校验。
+**MIME 校验**：历史上成功样本曾出现实际 JPEG 内容被标为 PNG 的情况；2026-11-30
+P0 已按实际字节归一化视频与 Gemini 图片 MIME。接收端仍建议结合文件头校验，
+不要只信 MIME 或扩展名。
 
 图片按张计费，B1 没有状态字段且 Token 数不代表费用（Nano Banana 同步请求可能为
 `usage_source=estimated`；GPT Image 同步可为 `usage_source=upstream`）。B1
@@ -320,7 +320,7 @@ GPT Image 使用 `model` / `prompt` / `n: 1` / `size`（1K 为 `1024x1024`），
 | 池 | 2026-11-23 A3（历史） | 2026-11-25 A3（历史） | 说明 |
 | --- | ---: | ---: | --- |
 | `chat` | 26 | 26 | 11-21 实测 26/26；11-23 有 3 条上游失败记录，见第 12 号文档；11-26 同步后当前为 30 |
-| `image` | 10 | 10 | GPT Image 4/4；Nano Banana 4/6，MIME 仍待整改 |
+| `image` | 10 | 10 | GPT Image 4/4；Nano Banana 4/6，MIME 归一化已补，待 Harness 按字节复测 |
 | `video` | 83 | **49** | 渠道声明已与上游对齐；2026-11-30 新增 2 个 480P 逻辑 ID，当前口径 51 |
 | `plan` | 80 | **17** | TA token 22 档已移除 |
 | `audio` | 0 | 0 | 预留池，本期不可调用 |
@@ -822,4 +822,4 @@ curl -sS -N -X POST "https://testapi.soloai.chat/v1/chat/completions" \
 | 2026-11-23 | V1.2 | Base URL 更新为 `https://testapi.soloai.chat`；Run ID 校准为必填 1–64 字符；明确 `X-Route-Group` 必填规则；区分 A3 v10 目录声明与初步核实可调 `chat=26` / `image=10` / `video=49` / `plan=17`；补充 Nano Banana 同步协议、超时与 MIME、异步视频 B1 `unavailable/null`、B1/B3 `token` 单位字段限制、实际错误体、分页 clamp 200、BatchGet 100 ID / 500 事件、A5 404 与 `/api/pricing` 非合同口径。事实源见第 11、12 号文档 |
 | 2026-11-25 | V1.3 | 渠道 `models` 与上游 `/v1/models` 对齐，A3 变为 `chat=26` / `video=49` / `image=10` / `plan=17`；7 个上游分组代表视频模型实测最终全部 SUCCESS；OpenResty 代理超时放宽到 600 秒；Nano Banana 1K/4K 公网通过，MIME 仍待修正 |
 | 2026-11-27 | V1.4 | `X-Harness-Run-Id` 上限由 64 放宽到 **80 字符**（1–80）；`X-Harness-Request-Id` 保持 1–64 字符。账本列 `run_id` / `harness_run_id` 扩到 `varchar(96)`；升级顺序为先扩列再部署应用 |
-| 2026-11-30 | V1.5 | 480P 两个逻辑 ID 金丝雀上线，原 49 个精确 ID 保留，video 当前口径 **51**；`seedance2-480p-second` 具备参考视频能力，`seedance2-480p-second-noref` 拒绝 `reference_video`；正常 ID 与 `-noref` 各完成一笔真实付费任务并 SUCCESS，B3 结算分别 USD 0.32 / 0.28；异步任务 5xx/2xx 解析失败停止自动换渠道。A3 新目录、`catalog_version` 与 ETag/304 由 Harness 真实 JWT 复测 |
+| 2026-11-30 | V1.5 | 480P 两个逻辑 ID 金丝雀上线，原 49 个精确 ID 保留，video 当前口径 **51**；`seedance2-480p-second` 具备参考视频能力，`seedance2-480p-second-noref` 拒绝 `reference_video`；正常 ID 与 `-noref` 各完成一笔真实付费任务并 SUCCESS，B3 结算分别 USD 0.32 / 0.28；异步任务 5xx/2xx 解析失败停止自动换渠道；视频与 Gemini 图片 MIME 按实际字节归一化。A3 新目录、`catalog_version` 与 ETag/304 由 Harness 真实 JWT 复测 |
