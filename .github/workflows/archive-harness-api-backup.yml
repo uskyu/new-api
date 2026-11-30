@@ -63,10 +63,21 @@ jobs:
           ls -lh backup-output
           cat backup-output/SHA256SUMS
 
-      - name: Upload backup package
+      - name: Upload Git history bundle
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: harness-api-source-backup-20261130
-          path: backup-output/*
+          name: harness-api-git-bundle-20261130
+          path: backup-output/*.bundle
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload source snapshot and checksums
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: harness-api-source-snapshot-20261130
+          path: |
+            backup-output/*-source.tar.gz
+            backup-output/README.txt
+            backup-output/SHA256SUMS
           retention-days: 90
           if-no-files-found: error
