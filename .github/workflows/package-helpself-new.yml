@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: package-helpself-beerxx-new
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   backend:
