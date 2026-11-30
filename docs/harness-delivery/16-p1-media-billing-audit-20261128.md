@@ -4,7 +4,7 @@
 **生产基线**：`harness-api-20261127-7868b83`，A3 `catalog_version=v12`。\
 **审计范围**：media 池 76 个条目（video 49 + plan 17 + image 10）；按唯一模型 ID 去重后同为 76 个。\
 **数据来源**：生产只读 `billing_setting.billing_expr` / `ModelPrice` / `ModelRatio` / `abilities` / `channels` / `harness_settlements` / `harness_ledger_events`，本地代码与生产日志；未对 76 个模型逐个付费调用。\
-**P1-A 状态**：2026-11-28 冻结；A1 已合并 `c6ae2a125`；P1-A 最终研发收口镜像 `harness-api-20261130-975c7f5` 已于 2026-11-30 部署（480P 逻辑 ID 金丝雀；P1-A2 媒体账本于 11-30 按 `harness-gateway` + 三模型受控开启）；研发收口完成，A2 仍待 Harness 联合验收。冻结基线、wire 契约与验收矩阵见 §10。
+**P1-A 状态**：2026-11-28 冻结；A1 已合并 `c6ae2a125`；P1-A 最终研发收口镜像 `harness-api-20261130-975c7f5` 已部署，随后 P0-2 收尾镜像 `harness-api-20261130-8acfc39` 于 2026-11-30 部署（480P 逻辑 ID 金丝雀；P1-A2 媒体账本按 `harness-gateway` + 三模型受控开启；P0-2 视频错误契约已部署）；研发收口完成，A2 仍待 Harness 联合验收。冻结基线、wire 契约与验收矩阵见 §10。
 
 ## 1. 结论
 
@@ -755,7 +755,8 @@ TA 零结算修复、PAI C 组实际秒改价、完整表达式对 Harness 开�
 - 已建立 Harness 专用统一错误出口，覆盖 `/v1/videos` 的 middleware 提前拒绝、插件 decode、插件协议提交和 controller 兜底路径。
 - 已验证 Harness 400 响应补齐 `error.code`、`error.request_id`（与 `X-NewAPI-Request-Id` 一致）、`error.retryable=false`；普通 API Key 保持原 message/type/code 结构。
 - 空请求映射 `request_invalid`；`-noref` + `reference_video` 映射 `model_spec_unsupported`；新增 `does not accept` 稳定性分类。
-- 定向测试通过：middleware、controller、router 真实路由用例，以及 service 归一化用例；`go build ./...` 通过。当前尚未构建/部署新镜像，真实 Harness JWT 复测待部署后执行。
+- 定向测试通过：middleware、controller、router 真实路由用例，以及 service 归一化用例；`go build ./...` 通过。完整 CI package run 46382787148 通过（后端/前端/SQLite/MySQL/PostgreSQL）；生产镜像 `harness-api-20261130-8acfc39` 已部署，公共版本头确认；真实 Harness JWT 复测待 Harness 侧执行。
+- GHCR blob 在服务器网络连续超时，生产镜像由 CI `new-api-linux-amd64` 包在旧镜像上本地构建，镜像 tag `harness-api-20261130-8acfc39`，本地 digest `sha256:5729220ccfcc2185768da0bd2f1c004b1f39417a1534429857c7987ceab2e715`；compose 备份在 `/opt/new-api/backups/docker-compose.yml.before-p0-2-*`。
 
 **Wan3 历史与当前任务**
 
