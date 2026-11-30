@@ -1172,6 +1172,10 @@ func decideTaskRetry(c *gin.Context, taskErr *taskdto.TaskError, retryTimes int)
 		// it on another channel could create a duplicate task and charge.
 		// Stopping here trades some availability for idempotency.
 		stop.Reason = "ambiguous_upstream_outcome"
+	case taskErr.Code == string(types.ErrorCodeUpstreamModelDisabled):
+		// A disabled upstream model is an explicit rejection: the request was not
+		// accepted as a task, so trying the next equivalent candidate is safe.
+		return retry
 	case taskErr.StatusCode == http.StatusBadRequest, taskErr.StatusCode == 408:
 		// azure处理超时不重试
 		stop.Reason = "status_not_retryable"

@@ -756,6 +756,12 @@ func TestDecideTaskRetryTaskSubmissionSafetyBoundary(t *testing.T) {
 			want:    retry,
 		},
 		{
+			name:    "disabled upstream model is an explicit rejection and may fail over",
+			taskErr: &dto.TaskError{StatusCode: http.StatusBadRequest, Code: "upstream_model_disabled"},
+			retries: 3,
+			want:    retry,
+		},
+		{
 			name:    "ordinary 4xx keeps the existing retry policy",
 			taskErr: &dto.TaskError{StatusCode: http.StatusForbidden},
 			retries: 3,
