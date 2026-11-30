@@ -1,0 +1,72 @@
+name: Archive Harness API source backup
+
+on:
+  push:
+    branches:
+      - backup/harness-api-20261130-0062193
+  workflow_dispatch:
+    inputs:
+      target_sha:
+        description: Exact Harness API commit to archive
+        required: true
+        default: 0062193c2d2b1fde199ba2ceab647816f2597027
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout full Git history
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.target_sha || github.event.before }}
+          fetch-depth: 0
+          lfs: true
+          submodules: recursive
+
+      - name: Build recoverable Git bundle and source archive
+        shell: bash
+        env:
+          EVENT_BEFORE: ${{ github.event.before }}
+          INPUT_SHA: ${{ inputs.target_sha }}
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          TARGET_SHA="${INPUT_SHA:-}"
+          if [[ -z "$TARGET_SHA" ]]; then TARGET_SHA="$EVENT_BEFORE"; fi
+          if [[ -z "$TARGET_SHA" || "$TARGET_SHA" =~ ^0+$ ]]; then TARGET_SHA="$EVENT_SHA"; fi
+          git cat-file -e "${TARGET_SHA}^{commit}"
+          SHORT_SHA="${TARGET_SHA:0:12}"
+          mkdir -p backup-output
+          git update-ref refs/heads/harness-api-backup "$TARGET_SHA"
+          git bundle create "backup-output/harness-api-${SHORT_SHA}.bundle" refs/heads/harness-api-backup
+          git bundle verify "backup-output/harness-api-${SHORT_SHA}.bundle"
+          git archive --format=tar.gz --prefix="new-api-harness-api-${SHORT_SHA}/" "$TARGET_SHA" > "backup-output/harness-api-${SHORT_SHA}-source.tar.gz"
+          cat > backup-output/README.txt <<EOF
+          Repository: uskyu/new-api
+          Original branch: harness-api
+          Original commit: $TARGET_SHA
+          Snapshot date: 2026-11-30 (Asia/Shanghai)
+          Contents:
+            - .bundle: recoverable Git history up to the exact commit
+            - -source.tar.gz: source tree snapshot without .git metadata
+          Restore:
+            git clone harness-api-$SHORT_SHA.bundle restored-new-api
+            cd restored-new-api
+            git checkout -B harness-api
+          EOF
+          (cd backup-output && sha256sum * > SHA256SUMS)
+          ls -lh backup-output
+          cat backup-output/SHA256SUMS
+
+      - name: Upload backup package
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: harness-api-source-backup-20261130
+          path: backup-output/*
+          retention-days: 90
+          if-no-files-found: error
