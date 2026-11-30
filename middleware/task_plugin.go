@@ -1645,6 +1645,9 @@ func RespondTaskPluginError(c *gin.Context, taskErr *dto.TaskError) bool {
 	if requestID != "" {
 		message = common.MessageWithRequestId(sanitized.Message, requestID)
 	}
+	if WriteHarnessVideoSubmissionError(c, sanitized.HTTPStatus, sanitized.Code, message) {
+		return true
+	}
 	c.JSON(sanitized.HTTPStatus, &dto.TaskError{
 		Code:       sanitized.Code,
 		Message:    message,
@@ -1701,6 +1704,9 @@ func abortTaskPluginRouteErrorDetail(c *gin.Context, status int, detail string) 
 	message := taskErr.Message
 	if requestID := c.GetString(common.RequestIdKey); requestID != "" {
 		message = common.MessageWithRequestId(taskErr.Message, requestID)
+	}
+	if WriteHarnessVideoSubmissionError(c, taskErr.HTTPStatus, taskErr.Code, message) {
+		return
 	}
 	c.JSON(taskErr.HTTPStatus, &dto.TaskError{
 		Code:       taskErr.Code,

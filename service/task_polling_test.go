@@ -825,6 +825,41 @@ func TestSweepTimedOutTasksAtTheDefaultDeadline(t *testing.T) {
 	assert.Equal(t, initialQuota+taskQuota, getUserQuota(t, userID))
 }
 
+// TestSweepTimedOutTasksClosesHarnessSettlement pins the Wan3-style terminal
+// path: a task that never reaches an upstream terminal state must still close
+// its B3 settlement when the timeout sweep fails it.
+func TestSweepTimedOutTasksClosesHarnessSettlement(t *testing.T) {
+	ledgerTestDB(t)
+	truncate(t)
+
+	const userID, initialQuota, taskQuota = 405, 10_000, 1_500
+	seedUser(t, userID, initialQuota)
+	task := makeTask(userID, 0, taskQuota, 0, BillingSourceWallet, 0)
+	task.TaskID = "timed_out_harness_settlement"
+	task.Status = model.TaskStatusInProgress
+	task.Progress = "99%"
+	task.SubmitTime = time.Now().Add(-2 * time.Hour).Unix()
+	require.NoError(t, model.DB.Create(task).Error)
+
+	previousTimeout := constant.TaskTimeoutMinutes
+	constant.TaskTimeoutMinutes = 1
+	t.Cleanup(func() { constant.TaskTimeoutMinutes = previousTimeout })
+
+	sweepTimedOutTasks(context.Background())
+
+	var reloaded model.Task
+	require.NoError(t, model.DB.First(&reloaded, task.ID).Error)
+	assert.EqualValues(t, model.TaskStatusFailure, reloaded.Status)
+	assert.Equal(t, "Task timed out", reloaded.FailReason)
+	assert.Equal(t, initialQuota+taskQuota, getUserQuota(t, userID))
+
+	settlement, err := model.GetHarnessSettlementByTaskId(task.TaskID)
+	require.NoError(t, err)
+	require.NotNil(t, settlement)
+	assert.Equal(t, model.HarnessSettlementStatusRefunded, settlement.Status)
+	assert.Equal(t, "0", settlement.TotalAmount)
+}
+
 type scriptedPollingAdaptor struct {
 	statusCode int
 	body       []byte

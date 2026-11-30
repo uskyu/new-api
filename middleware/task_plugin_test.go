@@ -1826,6 +1826,37 @@ func TestTaskPluginErrorFallbackMessageIncludesRequestID(t *testing.T) {
 	assert.True(t, strings.HasSuffix(body.Message, "(request id: req-fallback-1)"))
 }
 
+func TestTaskPluginErrorFallbackUsesHarnessVideoContract(t *testing.T) {
+	plugin := compileTaskRoutePlugin(t, genericTaskPluginSource)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos/native-video", nil)
+	c.Set(common.RequestIdKey, "req-video-fallback")
+	common.SetContextKey(c, constant.ContextKeyHarnessSubject, "harness-gateway")
+	c.Set(jsplugin.ContextKeyPinnedRoute, jsplugin.PinnedRoute{Plugin: plugin})
+	c.Set(jsplugin.ContextKeyRouteRequest, jsplugin.RouteRequestContext{
+		Path: "/v1/videos/native-video", Method: http.MethodPost,
+		Params: map[string]string{}, Query: map[string][]string{},
+	})
+
+	abortTaskPluginRouteErrorDetail(c, http.StatusBadRequest, "model is required")
+
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+	var payload map[string]any
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload))
+	errorObject, ok := payload["error"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "new_api_error", errorObject["type"])
+	assert.Equal(t, "request_invalid", errorObject["code"])
+	retryable, present := errorObject["retryable"].(bool)
+	require.True(t, present)
+	assert.False(t, retryable)
+	requestID, _ := errorObject["request_id"].(string)
+	assert.Equal(t, "req-video-fallback", requestID)
+	assert.Equal(t, requestID, recorder.Header().Get(NewAPIRequestIdHeader))
+	assert.Contains(t, errorObject["message"], "model is required")
+}
+
 func TestPrepareTaskPluginEndpointSurfacesDecodeHookMessage(t *testing.T) {
 	const key = "endpoint-decode-detail-test"
 	_, err := jsplugin.DefaultRegistry.Register(taskProtocolPluginSource(

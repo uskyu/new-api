@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay"
@@ -1414,6 +1415,81 @@ func TestRespondPluginProtocolSubmissionErrorPassesValidationMessage(t *testing.
 	assert.Contains(t, recorder.Body.String(), `"message":"model is required"`)
 	assert.Contains(t, recorder.Body.String(), `"code":"invalid_request_error"`)
 	assert.NotContains(t, recorder.Body.String(), "Invalid task protocol request")
+}
+
+func TestRespondPluginProtocolSubmissionErrorHarnessVideoContract(t *testing.T) {
+	tests := []struct {
+		name            string
+		harness         bool
+		message         string
+		wantCode        string
+		requestID       string
+		wantNewContract bool
+	}{
+		{
+			name:            "harness model does not accept reference video",
+			harness:         true,
+			message:         "model does not accept reference_video",
+			wantCode:        "model_spec_unsupported",
+			requestID:       "protocol-video-spec",
+			wantNewContract: true,
+		},
+		{
+			name:            "harness missing model",
+			harness:         true,
+			message:         "model field is required",
+			wantCode:        "request_invalid",
+			requestID:       "protocol-video-missing",
+			wantNewContract: true,
+		},
+		{
+			name:            "ordinary api key keeps the legacy envelope",
+			harness:         false,
+			message:         "model does not accept reference_video",
+			wantCode:        "invalid_request_error",
+			requestID:       "protocol-video-legacy",
+			wantNewContract: false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", strings.NewReader(`{}`))
+			c.Set(common.RequestIdKey, tc.requestID)
+			if tc.harness {
+				common.SetContextKey(c, constant.ContextKeyHarnessSubject, "harness-gateway")
+			}
+
+			respondPluginProtocolSubmissionError(c, &dto.TaskError{
+				Code:       "plugin_request_invalid",
+				Message:    tc.message,
+				StatusCode: http.StatusBadRequest,
+				LocalError: true,
+			})
+
+			require.Equal(t, http.StatusBadRequest, recorder.Code)
+			var payload map[string]any
+			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload))
+			errorObject, ok := payload["error"].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, "new_api_error", errorObject["type"])
+			assert.Equal(t, tc.wantCode, errorObject["code"])
+			if !tc.wantNewContract {
+				assert.NotContains(t, errorObject, "request_id")
+				assert.NotContains(t, errorObject, "retryable")
+				assert.Len(t, errorObject, 3, "ordinary task errors keep message/type/code")
+				return
+			}
+			assert.Contains(t, errorObject["message"], tc.message)
+			retryable, present := errorObject["retryable"].(bool)
+			require.True(t, present, "the Harness video error must carry retryable")
+			assert.False(t, retryable)
+			requestID, _ := errorObject["request_id"].(string)
+			require.NotEmpty(t, requestID)
+			assert.Equal(t, requestID, recorder.Header().Get(middleware.NewAPIRequestIdHeader))
+		})
+	}
 }
 
 func TestRespondPluginProtocolSubmissionErrorKeepsGenericNonValidation400(t *testing.T) {

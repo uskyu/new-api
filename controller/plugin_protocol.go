@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay"
@@ -1238,6 +1239,12 @@ func respondPluginProtocolSubmissionError(c *gin.Context, taskErr *dto.TaskError
 	if taskErr != nil && taskErr.StatusCode >= 400 && taskErr.StatusCode <= 599 {
 		status = taskErr.StatusCode
 	}
+	harnessVideoSubmission := middleware.IsHarnessVideoSubmission(c)
+	if harnessVideoSubmission && status == http.StatusBadRequest {
+		// The stable task/video code reaches the Harness error envelope only;
+		// ordinary sk- callers keep the legacy invalid_request_error code.
+		service.NormalizeTaskErrorForCaller(c, taskErr)
+	}
 	switch status {
 	case http.StatusBadRequest:
 		message := "Invalid task protocol request"
@@ -1246,7 +1253,11 @@ func respondPluginProtocolSubmissionError(c *gin.Context, taskErr *dto.TaskError
 				service.IsStableTaskErrorCode(taskErr.Code)) {
 			message = taskErr.Message
 		}
-		respondPluginProtocolError(c, status, "invalid_request_error", message)
+		code := "invalid_request_error"
+		if harnessVideoSubmission && taskErr != nil && service.IsStableTaskErrorCode(taskErr.Code) {
+			code = taskErr.Code
+		}
+		respondPluginProtocolError(c, status, code, message)
 	case http.StatusUnauthorized:
 		respondPluginProtocolError(c, status, "authentication_error", "Authentication failed")
 	case http.StatusForbidden:
@@ -1259,6 +1270,9 @@ func respondPluginProtocolSubmissionError(c *gin.Context, taskErr *dto.TaskError
 }
 
 func respondPluginProtocolError(c *gin.Context, status int, code, message string) {
+	if middleware.WriteHarnessVideoSubmissionError(c, status, code, message) {
+		return
+	}
 	c.JSON(status, gin.H{
 		"error": gin.H{
 			"message": message,

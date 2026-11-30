@@ -48,6 +48,17 @@ func abortWithOpenAiMessage(c *gin.Context, statusCode int, message string, code
 			// sanitized upstream value over this conservative whole-window default.
 			c.Header("Retry-After", "60")
 		}
+		if statusCode == http.StatusBadRequest && IsHarnessVideoSubmission(c) {
+			requestID := HarnessRequestID(c)
+			harnessMessage := message
+			if requestID != "" {
+				harnessMessage = common.MessageWithRequestId(message, requestID)
+			}
+			if WriteHarnessVideoSubmissionError(c, statusCode, codeStr, harnessMessage) {
+				logger.LogError(c.Request.Context(), common.LogText("user %d | %s", userId, message))
+				return
+			}
+		}
 		c.JSON(statusCode, gin.H{
 			"error": gin.H{
 				"message": common.MessageWithRequestId(message, c.GetString(common.RequestIdKey)),

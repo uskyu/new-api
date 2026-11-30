@@ -2,7 +2,7 @@
 
 **版本**：V1.5（2026-11-30 修订）\
 **测试 Base URL**：`https://testapi.soloai.chat`\
-**对应网关版本**：`harness-api-20261130-975c7f5`（2026-11-30 生产；480P 逻辑 ID 金丝雀，媒体账本开关关闭，外部契约仍按 V1.5）\
+**对应网关版本**：`harness-api-20261130-975c7f5`（2026-11-30 生产；480P 逻辑 ID 金丝雀；P1-A2 媒体账本按 `harness-gateway` + 三模型受控开启）\
 **A3 目录版本**：截至 2026-11-27 实测 `catalog_version=v12`；2026-11-30 金丝雀后 video 口径 51，以 Harness JWT 实际响应为准\
 **B4 接口版本**：`interface_version=v2`（与本文档 V1.5 不是同一版本号）\
 **面向**：Harness 后端开发与联调
@@ -308,7 +308,8 @@ P0 已按实际字节归一化视频与 Gemini 图片 MIME。接收端仍建议�
 `usage_source=estimated`；GPT Image 同步可为 `usage_source=upstream`）。B1
 `usage_unit=token` 与 B3 `billing_basis=token` 是当前字段限制，不表示图片按 Token
 计费；完成与成本以 B3 `status_change` → `settled`、`total_amount` 和提交时价格版本
-为准。完整样例见 [09-image-api-examples.md](./09-image-api-examples.md)。
+为准。2026-11-30 P1-A2 媒体账本已按 subject `harness-gateway` + 三个测试模型受控开启，
+新增字段只出现在新请求；完整样例见 [09-image-api-examples.md](./09-image-api-examples.md)。
 
 > 视频任务（`video` / `plan` 池）的请求字段差异、轮询和内容下载样例，见
 > [08-video-api-examples.md](./08-video-api-examples.md)。

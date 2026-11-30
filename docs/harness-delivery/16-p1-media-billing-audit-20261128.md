@@ -4,7 +4,7 @@
 **生产基线**：`harness-api-20261127-7868b83`，A3 `catalog_version=v12`。\
 **审计范围**：media 池 76 个条目（video 49 + plan 17 + image 10）；按唯一模型 ID 去重后同为 76 个。\
 **数据来源**：生产只读 `billing_setting.billing_expr` / `ModelPrice` / `ModelRatio` / `abilities` / `channels` / `harness_settlements` / `harness_ledger_events`，本地代码与生产日志；未对 76 个模型逐个付费调用。\
-**P1-A 状态**：2026-11-28 冻结；A1 已合并 `c6ae2a125`；P1-A 最终研发收口镜像 `harness-api-20261130-975c7f5` 已于 2026-11-30 部署（480P 逻辑 ID 金丝雀，媒体开关关闭）；研发收口完成，A2 仍待 Harness 联合验收。冻结基线、wire 契约与验收矩阵见 §10。
+**P1-A 状态**：2026-11-28 冻结；A1 已合并 `c6ae2a125`；P1-A 最终研发收口镜像 `harness-api-20261130-975c7f5` 已于 2026-11-30 部署（480P 逻辑 ID 金丝雀；P1-A2 媒体账本于 11-30 按 `harness-gateway` + 三模型受控开启）；研发收口完成，A2 仍待 Harness 联合验收。冻结基线、wire 契约与验收矩阵见 §10。
 
 ## 1. 结论
 
@@ -714,7 +714,7 @@ TA 零结算修复、PAI C 组实际秒改价、完整表达式对 Harness 开�
 - 生产容器 healthy；版本头 `harness-api-20261130-975c7f5`；`/api/pricing` 200 且包含两个逻辑 ID；镜像二进制中可检出两个逻辑 ID。
 - 2026-11-30 复核：1001/1002/1003 的 models 与 abilities 保持配置不变；video 池（1001/1002/1003/68/67/78/81/83）enabled ability 并集为 51；`/api/pricing` 返回 108 个模型，两个逻辑 ID 均在列。
 - 生产 A3 需要真实 Harness JWT，未在本地伪造；由 Harness 复测确认 `catalog_version` 与 51 个 video 模型。
-- 媒体账本开关仍关闭。
+- 截至本节部署时媒体账本关闭；2026-11-30 晚些时候已按 §10.18 的 `harness-gateway` + 三模型白名单受控开启。
 
 **真实付费调用验证（2026-11-30）**
 
@@ -734,3 +734,39 @@ TA 零结算修复、PAI C 组实际秒改价、完整表达式对 Harness 开�
 - 脚本目录 `/opt/new-api/seedance-480p-canary-20261130`；apply/rollback 均带 compose+DB 备份和验证 SQL。
 - 本轮 apply 备份：`/opt/new-api/backups/seedance2-480p-canary/20261130T035659Z-apply`。
 - 首次失败试验已回滚；回滚脚本已修复 video 数组恢复逻辑，并放宽 AUTO_INCREMENT 误报。
+
+### 10.18 P1-A2 受控开启与 Wan3 超时核验（2026-11-30）
+
+**P1-A2 媒体账本**
+
+- 生产 options 已写入：
+  - `HarnessMediaLedgerEnabled=true`
+  - `HarnessMediaLedgerSubjectAllowlist=harness-gateway`
+  - `HarnessMediaLedgerModelAllowlist=Nano Banana 2.1 1K,seedance2-480p-second-1,seedance2.5-flash-480p-once-2`
+- 三个模型分别覆盖图片、按秒视频、按次视频；未配置全局模型开放。
+- `HarnessSubjectTokenMap` 生产值为 `{"harness-gateway":5}`，token 5 enabled/unlimited，subject 不需等待 Harness 额外提供。
+- 已重启 new-api 加载 options；`/api/status` 200、容器 healthy、版本头 `harness-api-20261130-975c7f5`，启动日志无 panic/fatal。
+- 备份 `/opt/new-api/media-ledger-20261130/backups/options-before.sql`，回滚脚本 `/opt/new-api/media-ledger-20261130/rollback.sh`。
+- 本地定向测试 `TestHarnessMediaLedgerEnabledForAllowlists` 与媒体账本结算测试通过。
+- 真实 B1/B3 字段仍需 Harness 用真实 JWT 对新请求复测；开关在提交时冻结，旧任务不会补媒体字段。
+
+**P0-2 视频错误契约**
+
+- 已建立 Harness 专用统一错误出口，覆盖 `/v1/videos` 的 middleware 提前拒绝、插件 decode、插件协议提交和 controller 兜底路径。
+- 已验证 Harness 400 响应补齐 `error.code`、`error.request_id`（与 `X-NewAPI-Request-Id` 一致）、`error.retryable=false`；普通 API Key 保持原 message/type/code 结构。
+- 空请求映射 `request_invalid`；`-noref` + `reference_video` 映射 `model_spec_unsupported`；新增 `does not accept` 稳定性分类。
+- 定向测试通过：middleware、controller、router 真实路由用例，以及 service 归一化用例；`go build ./...` 通过。当前尚未构建/部署新镜像，真实 Harness JWT 复测待部署后执行。
+
+**Wan3 历史与当前任务**
+
+- `seedance2-fast-720p-once-1` 在 11-07 至 11-26 有 68 次 SUCCESS、3 次 FAILURE，最后一次成功为 2026-11-26 06:32 UTC；不是纯占位数据。
+- Wan3 已完成任务中，最长记录为 1.424 小时失败任务；成功最长 0.855 小时；全库已完成任务没有超过 72 小时的记录。
+- 当前 Wan3 参考图任务 `task_B6a16r4mFXc6s1hqIcdwmfpyRUOlh2lT`（id 214）已运行约 45.22 小时，仍为 `IN_PROGRESS 99%`，settlement 16152 为 `pending`；生产 `TASK_TIMEOUT_MINUTES` 未设置，默认 4320 分钟。
+- 生产 `async_task_poll` 系统任务每 30 秒成功执行，当前结果持续为 `unfinished_tasks=1`；说明轮询/超时扫描调度正常，task 214 到 72 小时会被 sweep。
+- 新增回归测试 `TestSweepTimedOutTasksClosesHarnessSettlement`，验证超时 sweep 后任务转 FAILURE 且 B3 settlement 关闭为 `refunded`；测试通过。
+- 生产 72 小时全局超时保持不变；受控短超时应在测试环境/mock 中执行，不通过缩短生产全局值来验收。
+
+**Plan 供应商核查**
+
+- 生产所有启用渠道的上游 base URL 相同；该型号只有渠道 69 的 key 在 `/v1/models` 中声明，其他渠道 key 的模型列表没有该型号。
+- 克隆现有渠道或加同 upstream 的候选不会解决 `MODEL_DISABLED`；需要供应商恢复、另一个可用 key/base URL，或明确改用同族可用型号。当前未做生产渠道新增。

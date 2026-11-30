@@ -175,6 +175,11 @@ func TestNormalizeTaskErrorContractMapsMissingFieldAndSpec(t *testing.T) {
 			wantCode: "model_spec_unsupported",
 		},
 		{
+			name:     "model does not accept reference video",
+			taskErr:  &taskdto.TaskError{Code: "plugin_request_invalid", Message: "this model does not accept reference_video", StatusCode: http.StatusBadRequest},
+			wantCode: "model_spec_unsupported",
+		},
+		{
 			name:     "already stable is not reclassified",
 			taskErr:  &taskdto.TaskError{Code: "upstream_rejected", Message: "field prompt is required", StatusCode: http.StatusBadRequest},
 			wantCode: "upstream_rejected",

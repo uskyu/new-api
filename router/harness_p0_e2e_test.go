@@ -14,8 +14,10 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	appI18n "github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -211,4 +213,133 @@ func TestHarnessP0ModelCallE2E(t *testing.T) {
 
 	// Keep the test's cleanup from racing a lingering cache refresh.
 	time.Sleep(10 * time.Millisecond)
+}
+
+// TestHarnessVideoSubmissionLocalRejectionContract drives the real
+// RequestId -> HarnessJWT -> task-plugin protocol chain for POST /v1/videos.
+// Every local rejection a verified Harness platform can trigger must answer
+// 400 with a stable code, the same request id as X-NewAPI-Request-Id, and
+// retryable=false; an ordinary sk- caller keeps the legacy message/type/code
+// shape with no new fields.
+func TestHarnessVideoSubmissionLocalRejectionContract(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	require.NoError(t, appI18n.Init())
+	setupRelayRouterTestDB(t)
+	oldOptionMap := common.OptionMap
+	oldRouting := setting.GetIntelligentRoutingConfig()
+	common.OptionMap = map[string]string{}
+	t.Cleanup(func() {
+		common.OptionMap = oldOptionMap
+		require.NoError(t, setting.UpdateIntelligentRoutingConfig(oldRouting))
+	})
+
+	require.NoError(t, model.DB.AutoMigrate(&model.Option{}, &model.Channel{}, &model.Task{}))
+	model.InitOptionMap()
+
+	user := &model.User{Username: "p0-video-e2e", Status: common.UserStatusEnabled, Group: "default", Quota: 1 << 30}
+	require.NoError(t, model.DB.Create(user).Error)
+	serviceToken := &model.Token{
+		Name: "p0-video-service", Key: "p0videoservicekey", UserId: user.Id,
+		Status: common.TokenStatusEnabled, ExpiredTime: -1,
+		UnlimitedQuota: true, Group: "default",
+	}
+	require.NoError(t, model.DB.Create(serviceToken).Error)
+
+	pluginChannel := &model.Channel{
+		Type:   constant.ChannelTypeTaskPlugin,
+		Key:    "p0-video-plugin-key",
+		Status: common.ChannelStatusEnabled,
+		Name:   "p0-video-supplyvideo",
+		Models: "seedance2-480p-second-noref",
+		Group:  "default",
+	}
+	pluginChannel.SetSetting(kitdto.ChannelSettings{TaskPluginKey: "supplyvideo"})
+	require.NoError(t, pluginChannel.Insert())
+	model.InitChannelCache()
+
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	require.NoError(t, model.UpdateOption(setting.HarnessJWKSURLOptionKey, harnessE2EJWKS(t, key, "kid-p0-video")))
+	require.NoError(t, model.UpdateOption(setting.HarnessJWTIssuerOptionKey, "harness"))
+	require.NoError(t, model.UpdateOption(setting.HarnessJWTAudienceOptionKey, "new-api"))
+	subjectMap, err := json.Marshal(map[string]int{"harness-gateway": serviceToken.Id})
+	require.NoError(t, err)
+	require.NoError(t, model.UpdateOption(setting.HarnessSubjectTokenMapOptionKey, string(subjectMap)))
+
+	engine := gin.New()
+	engine.Use(middleware.RequestId())
+	SetRouter(engine, WebAssets{})
+
+	harnessAuth := "Bearer " + harnessE2ESign(t, key, "kid-p0-video", "gateway.chat")
+	ordinaryAuth := "Bearer sk-" + serviceToken.Key
+	harnessRequestID := "hrq_p0_video_local"
+	harnessRunID := "run_p0_video_local"
+
+	postVideo := func(auth, body string) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/v1/videos", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Authorization", auth)
+		if auth == harnessAuth {
+			request.Header.Set(middleware.HarnessRequestIdHeader, harnessRequestID)
+			request.Header.Set(middleware.HarnessRunIdHeader, harnessRunID)
+		}
+		engine.ServeHTTP(recorder, request)
+		return recorder
+	}
+
+	noReferenceBody := `{"model":"seedance2-480p-second-noref","prompt":"a boat","seconds":4,"video_with_roles":[{"role":"reference_video","url":"https://example.com/reference.mp4"}]}`
+
+	requireHarnessVideoError := func(t *testing.T, recorder *httptest.ResponseRecorder, wantCode string) {
+		t.Helper()
+		require.Equal(t, http.StatusBadRequest, recorder.Code, recorder.Body.String())
+		var payload map[string]any
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload))
+		errorObject, ok := payload["error"].(map[string]any)
+		require.True(t, ok, "the error object must stay nested")
+		assert.Equal(t, "new_api_error", errorObject["type"])
+		assert.Equal(t, wantCode, errorObject["code"])
+		retryable, present := errorObject["retryable"].(bool)
+		require.True(t, present, "retryable must be present")
+		assert.False(t, retryable)
+		requestID, _ := errorObject["request_id"].(string)
+		require.NotEmpty(t, requestID)
+		assert.Equal(t, requestID, recorder.Header().Get(middleware.NewAPIRequestIdHeader))
+		assert.Equal(t, requestID, recorder.Header().Get(common.RequestIdKey))
+		assert.Contains(t, errorObject["message"], "request id: "+requestID)
+	}
+
+	requireLegacyVideoError := func(t *testing.T, recorder *httptest.ResponseRecorder, wantCode string) {
+		t.Helper()
+		require.Equal(t, http.StatusBadRequest, recorder.Code, recorder.Body.String())
+		var payload map[string]any
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload))
+		errorObject, ok := payload["error"].(map[string]any)
+		require.True(t, ok, "ordinary task errors keep the nested envelope")
+		assert.Equal(t, "new_api_error", errorObject["type"])
+		assert.Equal(t, wantCode, errorObject["code"])
+		assert.NotContains(t, errorObject, "request_id")
+		assert.NotContains(t, errorObject, "retryable")
+		assert.Len(t, errorObject, 3, "ordinary task errors keep message/type/code")
+	}
+
+	t.Run("harness empty request", func(t *testing.T) {
+		requireHarnessVideoError(t, postVideo(harnessAuth, ""), "request_invalid")
+	})
+	t.Run("harness missing model", func(t *testing.T) {
+		requireHarnessVideoError(t, postVideo(harnessAuth, `{"prompt":"a boat"}`), "request_invalid")
+	})
+	t.Run("harness no-reference model rejects reference video", func(t *testing.T) {
+		requireHarnessVideoError(t, postVideo(harnessAuth, noReferenceBody), "model_spec_unsupported")
+	})
+	t.Run("ordinary api key keeps the legacy empty-request envelope", func(t *testing.T) {
+		requireLegacyVideoError(t, postVideo(ordinaryAuth, ""), "")
+	})
+	t.Run("ordinary api key keeps the legacy reference-video envelope", func(t *testing.T) {
+		requireLegacyVideoError(t, postVideo(ordinaryAuth, noReferenceBody), "invalid_request")
+	})
+
+	var taskCount int64
+	require.NoError(t, model.DB.Model(&model.Task{}).Count(&taskCount).Error)
+	assert.Zero(t, taskCount, "every local rejection must stop before a task is created")
 }

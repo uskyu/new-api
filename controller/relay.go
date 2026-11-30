@@ -1113,6 +1113,9 @@ func respondTaskError(c *gin.Context, taskErr *taskdto.TaskError) {
 		taskErr.Message = i18n.T(c, i18n.MsgRelayGroupUpstreamSaturated)
 		setRelayRetryAfter(c)
 	}
+	if middleware.WriteHarnessVideoSubmissionError(c, taskErr.StatusCode, taskErr.Code, taskErr.Message) {
+		return
+	}
 	c.JSON(taskErr.StatusCode, taskErr)
 }
 
