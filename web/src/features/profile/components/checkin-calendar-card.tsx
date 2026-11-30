@@ -34,6 +34,7 @@ import { Turnstile } from '@/components/turnstile'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { IconBadge } from '@/components/ui/icon-badge'
+import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   Tooltip,
@@ -47,8 +48,8 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { createServerError } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
-import { getCheckinStatus, performCheckin } from '../api'
-import type { CheckinRecord } from '../types'
+import { getCheckinCaptcha, getCheckinStatus, performCheckin } from '../api'
+import type { CheckinCaptchaResponse, CheckinRecord } from '../types'
 
 interface CheckinCalendarCardProps {
   checkinEnabled: boolean
@@ -69,6 +70,10 @@ export function CheckinCalendarCard({
   const [checkinLoading, setCheckinLoading] = useState(false)
   const [turnstileModalVisible, setTurnstileModalVisible] = useState(false)
   const [turnstileWidgetKey, setTurnstileWidgetKey] = useState(0)
+  const [captchaModalVisible, setCaptchaModalVisible] = useState(false)
+  const [captchaLoading, setCaptchaLoading] = useState(false)
+  const [captchaData, setCaptchaData] = useState<CheckinCaptchaResponse | null>(null)
+  const [captchaAnswer, setCaptchaAnswer] = useState('')
   const [initialLoaded, setInitialLoaded] = useState(false)
   const [collapsed, setCollapsed] = useState<boolean>(false)
 
@@ -174,6 +179,52 @@ export function CheckinCalendarCard({
     [refetch, shouldTriggerTurnstile, t, turnstileSiteKey]
   )
 
+  const fetchCheckinCaptcha = useCallback(async () => {
+    setCaptchaLoading(true)
+    try {
+      const res = await getCheckinCaptcha()
+      if (res.success && res.data) {
+        setCaptchaData(res.data)
+        setCaptchaAnswer('')
+        setCaptchaModalVisible(true)
+      } else {
+        toast.error(res.message || t('Failed to fetch checkin captcha'))
+      }
+    } catch (_error) {
+      toast.error(t('Failed to fetch checkin captcha'))
+    } finally {
+      setCaptchaLoading(false)
+    }
+  }, [t])
+
+  const doCheckinWithCaptcha = useCallback(async () => {
+    if (!captchaData?.captcha_id || !captchaAnswer.trim()) {
+      toast.error(t('Enter captcha'))
+      return
+    }
+    setCheckinLoading(true)
+    try {
+      const res = await performCheckin(undefined, {
+        captcha_id: captchaData.captcha_id,
+        captcha_answer: captchaAnswer.trim(),
+      })
+      if (res.success && res.data) {
+        toast.success(
+          `${t('Check-in successful! Received')} ${formatQuotaWithCurrency(res.data.quota_awarded)}`
+        )
+        refetch()
+        setCaptchaModalVisible(false)
+        setCaptchaAnswer('')
+      } else {
+        toast.error(res.message || t('Check-in failed'))
+      }
+    } catch (error) {
+      handleServerError(error, t('Check-in failed'))
+    } finally {
+      setCheckinLoading(false)
+    }
+  }, [captchaAnswer, captchaData, refetch, t])
+
   const handlePrevMonth = () => {
     setCurrentMonth(
       new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 1, 1)
@@ -254,6 +305,56 @@ export function CheckinCalendarCard({
   return (
     <TooltipProvider delay={100}>
       <Dialog
+        open={captchaModalVisible}
+        onOpenChange={(open) => {
+          setCaptchaModalVisible(open)
+          if (!open) setCaptchaAnswer('')
+        }}
+        title={t('Check-in Captcha')}
+        contentClassName='sm:max-w-md'
+        contentHeight='auto'
+        bodyClassName='space-y-4'
+      >
+        <div className='flex flex-col items-center gap-3'>
+          {captchaData?.image_base64 ? (
+            <img
+              src={captchaData.image_base64}
+              alt={t('Check-in Captcha')}
+              className='h-auto max-w-full rounded-lg border'
+            />
+          ) : null}
+          <Input
+            value={captchaAnswer}
+            onChange={(event) => setCaptchaAnswer(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                doCheckinWithCaptcha()
+              }
+            }}
+            placeholder={t('Enter captcha')}
+            autoFocus
+          />
+          <div className='flex gap-2'>
+            <Button
+              type='button'
+              variant='outline'
+              onClick={fetchCheckinCaptcha}
+              disabled={captchaLoading}
+            >
+              {t('Refresh captcha')}
+            </Button>
+            <Button
+              type='button'
+              onClick={doCheckinWithCaptcha}
+              disabled={checkinLoading || captchaLoading}
+            >
+              {t('Confirm check-in')}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+      <Dialog
         open={turnstileModalVisible}
         onOpenChange={(open) => {
           setTurnstileModalVisible(open)
@@ -322,10 +423,24 @@ export function CheckinCalendarCard({
                     ? `${t('Today')} +${formatQuotaWithCurrency(todayAward)}`
                     : t('Check in daily to receive random quota rewards')}
                 </p>
+                {checkinData?.bonus_enabled && checkinData.bonus_tier ? (
+                  <p className='text-muted-foreground mt-1 text-xs'>
+                    {t('Activity reward tier')}: {checkinData.bonus_tier.threshold} ·{' '}
+                    {formatQuotaWithCurrency(checkinData.bonus_tier.min_quota)}
+                    {' – '}
+                    {formatQuotaWithCurrency(checkinData.bonus_tier.max_quota)}
+                  </p>
+                ) : null}
               </div>
             </button>
             <Button
-              onClick={() => doCheckin()}
+              onClick={() => {
+                if (checkinData?.captcha_enabled) {
+                  fetchCheckinCaptcha()
+                } else {
+                  doCheckin()
+                }
+              }}
               disabled={checkinLoading || checkedToday}
               size='sm'
               className='w-full shrink-0 sm:w-auto'

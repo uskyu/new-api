@@ -101,6 +101,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/user/2fa/disable":                   accessTokenScopeRule("account_security:write"),
 	"POST /api/user/2fa/backup_codes":              accessTokenScopeRule("account_security:write"),
 	"GET /api/user/checkin":                        accessTokenScopeRule("wallet:read"),
+	"GET /api/user/checkin/captcha":                accessTokenScopeRule("wallet:read"),
 	"POST /api/user/checkin":                       accessTokenScopeRule("wallet:write"),
 	"GET /api/user/oauth/bindings":                 accessTokenScopeRule("account_security:read"),
 	"DELETE /api/user/oauth/bindings/:provider_id": accessTokenScopeRule("account_security:write"),
@@ -121,6 +122,35 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"DELETE /api/user/:id/reset_passkey":               accessTokenScopeRule("user:write"),
 	"GET /api/user/2fa/stats":                          accessTokenScopeRule("user:read"),
 	"DELETE /api/user/:id/2fa":                         accessTokenScopeRule("user:write"),
+
+	// router/api-router.go: /api/self-service
+	"GET /api/self-service/self/":                  accessTokenScopeRule("profile:read"),
+	"POST /api/self-service/self/check":            accessTokenScopeRule("wallet:write"),
+	"POST /api/self-service/self/upgrade":          accessTokenScopeRule("profile:write"),
+	"GET /api/self-service/admin/config":           accessTokenScopeRule("user:read"),
+	"PUT /api/self-service/admin/config":           accessTokenScopeRule("user:write"),
+	"PUT /api/self-service/admin/upgrade-rules":    accessTokenScopeRule("user:write"),
+	"GET /api/self-service/admin/claim-attempts":   accessTokenScopeRule("user:read"),
+	"GET /api/self-service/admin/refund-histories": accessTokenScopeRule("user:read"),
+	"GET /api/self-service/admin/upgrade-histories": accessTokenScopeRule("user:read"),
+
+	// router/api-router.go: /api/refund/admin
+	"GET /api/refund/admin/options":     accessTokenScopeRule("billing:read"),
+	"POST /api/refund/admin/preview":    accessTokenScopeRule("billing:read"),
+	"POST /api/refund/admin/batches":    accessTokenScopeRule("billing:write"),
+	"GET /api/refund/admin/batches":     accessTokenScopeRule("billing:read"),
+	"GET /api/refund/admin/batches/:id": accessTokenScopeRule("billing:read"),
+
+	// router/api-router.go: /api/risk-control
+	"GET /api/risk-control/overview":                    accessTokenScopeRule("user:read"),
+	"GET /api/risk-control/shared-ips":                  accessTokenScopeRule("user:read"),
+	"POST /api/risk-control/shared-ips/batch-status":    accessTokenScopeRule("user:write"),
+	"GET /api/risk-control/inviters":                    accessTokenScopeRule("user:read"),
+	"GET /api/risk-control/inviters/:id/invitees":       accessTokenScopeRule("user:read"),
+	"GET /api/risk-control/inviters/:id/invitee-groups": accessTokenScopeRule("user:read"),
+	"POST /api/risk-control/inviters/:id/batch-status":  accessTokenScopeRule("user:write"),
+	"GET /api/risk-control/users/:id":                   accessTokenScopeRule("user:read"),
+	"POST /api/risk-control/users/batch-status":         accessTokenScopeRule("user:write"),
 
 	// router/api-router.go: /api/subscription
 	"GET /api/subscription/plans":                                    accessTokenScopeRule("wallet:read"),

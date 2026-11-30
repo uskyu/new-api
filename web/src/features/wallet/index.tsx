@@ -369,7 +369,9 @@ export function Wallet(props: WalletProps) {
         open={transferDialogOpen}
         onOpenChange={setTransferDialogOpen}
         onConfirm={handleTransfer}
-        availableQuota={user?.aff_quota ?? 0}
+        availableQuota={
+          user?.aff_withdrawable_quota ?? user?.aff_quota ?? 0
+        }
         transferring={transferring}
       />
 

@@ -364,6 +364,11 @@ func migrateDB() error {
 		&TwoFA{},
 		&TwoFABackupCode{},
 		&Checkin{},
+		&AffiliateReward{},
+		&SelfServiceRefundHistory{},
+		&SelfServiceClaimAttempt{},
+		&SelfServiceUpgradeRule{},
+		&SelfServiceUpgradeHistory{},
 		&SubscriptionOrder{},
 		&UserSubscription{},
 		&SubscriptionPreConsumeRecord{},
@@ -376,6 +381,9 @@ func migrateDB() error {
 		&CasbinRule{},
 		&AuthzRole{},
 		&UserAccessToken{},
+		&RefundBatch{},
+		&RefundItem{},
+		&RiskIPRecord{},
 	)
 	if err != nil {
 		return err

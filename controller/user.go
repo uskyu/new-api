@@ -201,6 +201,7 @@ func writeLoginResponse(c *gin.Context, user *model.User, bundle *service.AuthBu
 	service.WriteRefreshCookie(c, bundle.RefreshToken)
 	setAuthNoStore(c)
 	recordLoginAudit(user, c)
+	service.RecordRiskIPOnLoginAsync(user.Id, c.ClientIP())
 	c.JSON(http.StatusOK, gin.H{
 		"message": "",
 		"success": true,
@@ -495,6 +496,35 @@ func buildSelfUserData(user *model.User) map[string]any {
 	userSetting := user.GetSetting()
 	permissions := calculateUserPermissions(user.Role)
 	permissions["admin_permissions"] = authz.Capabilities(user.Id, user.Role)
+	affWithdrawable := user.AffQuota
+	affLocked := 0
+	affiliateSetting := operation_setting.GetAffiliateSetting()
+	affWithdrawRule := gin.H{
+		"invitee_reward_require_recharge":           affiliateSetting.InviteeRewardRequireRecharge,
+		"inviter_withdraw_require_invitee_recharge": affiliateSetting.InviterWithdrawRequireInviteeRecharge,
+		"unrecharged_withdraw_ratio":                affiliateSetting.UnrechargedWithdrawRatio,
+		"recharged_withdraw_ratio":                  affiliateSetting.RechargedWithdrawRatio,
+		"unlocked_remaining":                        0,
+		"locked_remaining":                          0,
+		"legacy_remaining":                          user.AffQuota,
+		"pending_invitee_reward":                    0,
+	}
+	if detail, err := model.GetAffiliateWithdrawable(user.Id); err == nil && detail != nil {
+		affWithdrawable = detail.Withdrawable
+		affLocked = detail.Locked
+		affWithdrawRule = gin.H{
+			"invitee_reward_require_recharge":           detail.Rule.InviteeRewardRequireRecharge,
+			"inviter_withdraw_require_invitee_recharge": detail.Rule.InviterWithdrawRequireInviteeRecharge,
+			"unrecharged_withdraw_ratio":                detail.Rule.UnrechargedWithdrawRatio,
+			"recharged_withdraw_ratio":                  detail.Rule.RechargedWithdrawRatio,
+			"unlocked_remaining":                        detail.UnlockedRemaining,
+			"locked_remaining":                          detail.LockedRemaining,
+			"legacy_remaining":                          detail.LegacyRemaining,
+			"pending_invitee_reward":                    detail.PendingInviteeReward,
+		}
+	} else if err != nil {
+		common.SysLog("failed to compute affiliate withdrawable: " + err.Error())
+	}
 	return map[string]any{
 		"id":                user.Id,
 		"username":          user.Username,
@@ -516,6 +546,9 @@ func buildSelfUserData(user *model.User) map[string]any {
 		"aff_count":         user.AffCount,
 		"aff_quota":         user.AffQuota,
 		"aff_history_quota": user.AffHistoryQuota,
+		"aff_withdrawable_quota": affWithdrawable,
+		"aff_locked_quota":       affLocked,
+		"aff_withdraw_rule":      affWithdrawRule,
 		"inviter_id":        user.InviterId,
 		"linux_do_id":       user.LinuxDOId,
 		"setting":           user.Setting,

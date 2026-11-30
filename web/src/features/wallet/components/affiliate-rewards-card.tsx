@@ -60,6 +60,9 @@ export function AffiliateRewardsCard({
     )
   }
 
+  const withdrawableQuota =
+    user?.aff_withdrawable_quota ?? user?.aff_quota ?? 0
+  const lockedQuota = user?.aff_locked_quota ?? 0
   const hasRewards = (user?.aff_quota ?? 0) > 0
 
   return (
@@ -83,7 +86,7 @@ export function AffiliateRewardsCard({
 
         <div className='grid grid-cols-3 gap-1.5 text-center'>
           {[
-            [t('Pending'), formatQuota(user?.aff_quota ?? 0)],
+            [t('Available'), formatQuota(withdrawableQuota)],
             [t('Total Earned'), formatQuota(user?.aff_history_quota ?? 0)],
             [t('Invites'), String(user?.aff_count ?? 0)],
           ].map(([label, value]) => (
@@ -115,7 +118,7 @@ export function AffiliateRewardsCard({
           {hasRewards && (
             <Button
               onClick={onTransfer}
-              disabled={!complianceConfirmed}
+              disabled={!complianceConfirmed || withdrawableQuota <= 0}
               className='h-9 shrink-0 px-3'
               size='sm'
             >
@@ -128,6 +131,11 @@ export function AffiliateRewardsCard({
             {t(
               'Referral reward transfer is disabled until the administrator confirms compliance terms.'
             )}
+          </p>
+        ) : null}
+        {lockedQuota > 0 ? (
+          <p className='text-muted-foreground text-xs lg:col-span-3'>
+            {t('Locked')}: {formatQuota(lockedQuota)}
           </p>
         ) : null}
       </CardContent>

@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { parseCurrencyDisplayType } from '@/lib/currency'
 
 import { CheckinSettingsSection } from '../general/checkin-settings-section'
+import { AffiliateSettingsSection } from '../general/affiliate-settings-section'
 import { PricingSection } from '../general/pricing-section'
 import { QuotaSettingsSection } from '../general/quota-settings-section'
 import { PaymentSettingsSection } from '../integrations/payment-settings-section'
@@ -202,6 +203,26 @@ const BILLING_SECTIONS = [
           enabled: settings['checkin_setting.enabled'],
           minQuota: settings['checkin_setting.min_quota'],
           maxQuota: settings['checkin_setting.max_quota'],
+          captchaEnabled: settings['checkin_setting.captcha_enabled'],
+          captchaKind: (settings['checkin_setting.captcha_kind'] === 'digit' ? 'digit' : 'math'),
+          bonusEnabled: settings['checkin_setting.bonus_enabled'],
+          bonusMetric: (settings['checkin_setting.bonus_metric'] === 'quota_consumed' ? 'quota_consumed' : 'request_count'),
+          requestCountTiers: settings['checkin_setting.request_count_tiers'] ?? '[]',
+          quotaConsumedTiers: settings['checkin_setting.quota_consumed_tiers'] ?? '[]',
+        }}
+      />
+    ),
+  },
+  {
+    id: 'affiliate',
+    titleKey: 'Affiliate reward rules',
+    build: (settings: BillingSettings) => (
+      <AffiliateSettingsSection
+        defaultValues={{
+          inviteeRewardRequireRecharge: settings['affiliate_setting.invitee_reward_require_recharge'],
+          inviterWithdrawRequireInviteeRecharge: settings['affiliate_setting.inviter_withdraw_require_invitee_recharge'],
+          unrechargedWithdrawRatio: settings['affiliate_setting.unrecharged_withdraw_ratio'],
+          rechargedWithdrawRatio: settings['affiliate_setting.recharged_withdraw_ratio'],
         }}
       />
     ),

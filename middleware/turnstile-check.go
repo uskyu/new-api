@@ -5,6 +5,7 @@ import (
 	"net/url"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 )
 
@@ -54,5 +55,19 @@ func TurnstileCheck() gin.HandlerFunc {
 			}
 		}
 		c.Next()
+	}
+}
+
+// CheckinTurnstileCheck uses the self-hosted one-time image challenge when it
+// is enabled for check-in; otherwise it preserves the standard Turnstile gate.
+// Registration and login continue to use TurnstileCheck directly.
+func CheckinTurnstileCheck() gin.HandlerFunc {
+	turnstileCheck := TurnstileCheck()
+	return func(c *gin.Context) {
+		if operation_setting.GetCheckinSetting().CaptchaEnabled {
+			c.Next()
+			return
+		}
+		turnstileCheck(c)
 	}
 }

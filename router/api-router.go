@@ -143,7 +143,8 @@ func SetApiRouter(router *gin.Engine) {
 
 				// Check-in routes
 				selfRoute.GET("/checkin", controller.GetCheckinStatus)
-				selfRoute.POST("/checkin", middleware.TurnstileCheck(), controller.DoCheckin)
+				selfRoute.GET("/checkin/captcha", middleware.DisableCache(), controller.GetCheckinCaptcha)
+				selfRoute.POST("/checkin", middleware.CheckinTurnstileCheck(), controller.DoCheckin)
 
 				// Custom OAuth bindings
 				selfRoute.GET("/oauth/bindings", controller.GetUserOAuthBindings)
@@ -383,6 +384,51 @@ func SetApiRouter(router *gin.Engine) {
 			prefillGroupRoute.POST("/", controller.CreatePrefillGroup)
 			prefillGroupRoute.PUT("/", controller.UpdatePrefillGroup)
 			prefillGroupRoute.DELETE("/:id", controller.DeletePrefillGroup)
+		}
+
+		selfServiceRoute := apiRouter.Group("/self-service")
+		{
+			selfServiceSelfRoute := selfServiceRoute.Group("/self")
+			selfServiceSelfRoute.Use(middleware.DisableCache(), middleware.UserAuth())
+			{
+				selfServiceSelfRoute.GET("/", controller.GetSelfServiceSelf)
+				selfServiceSelfRoute.POST("/check", middleware.CriticalRateLimit(), controller.CheckSelfService)
+				selfServiceSelfRoute.POST("/upgrade", middleware.CriticalRateLimit(), controller.UpgradeSelfServiceGroup)
+			}
+			selfServiceAdminRoute := selfServiceRoute.Group("/admin")
+			selfServiceAdminRoute.Use(middleware.DisableCache(), middleware.AdminAuth())
+			{
+				selfServiceAdminRoute.GET("/config", controller.GetSelfServiceAdminConfig)
+				selfServiceAdminRoute.PUT("/config", middleware.CriticalRateLimit(), controller.UpdateSelfServiceAdminConfig)
+				selfServiceAdminRoute.PUT("/upgrade-rules", middleware.CriticalRateLimit(), controller.UpdateSelfServiceUpgradeRules)
+				selfServiceAdminRoute.GET("/claim-attempts", controller.GetSelfServiceClaimAttempts)
+				selfServiceAdminRoute.GET("/refund-histories", controller.GetSelfServiceRefundHistories)
+				selfServiceAdminRoute.GET("/upgrade-histories", controller.GetSelfServiceUpgradeHistories)
+			}
+		}
+
+		refundAdminRoute := apiRouter.Group("/refund/admin")
+		refundAdminRoute.Use(middleware.AdminAuth())
+		{
+			refundAdminRoute.GET("/options", controller.GetRefundOptions)
+			refundAdminRoute.POST("/preview", middleware.CriticalRateLimit(), controller.PreviewRefund)
+			refundAdminRoute.POST("/batches", middleware.RootAuth(), middleware.CriticalRateLimit(), controller.CreateRefundBatch)
+			refundAdminRoute.GET("/batches", controller.ListRefundBatches)
+			refundAdminRoute.GET("/batches/:id", controller.GetRefundBatch)
+		}
+
+		riskControlRoute := apiRouter.Group("/risk-control")
+		riskControlRoute.Use(middleware.AdminAuth())
+		{
+			riskControlRoute.GET("/overview", controller.GetRiskControlOverview)
+			riskControlRoute.GET("/shared-ips", controller.GetRiskControlSharedIPs)
+			riskControlRoute.POST("/shared-ips/batch-status", controller.BatchRiskControlSharedIPStatus)
+			riskControlRoute.GET("/inviters", controller.GetRiskControlInviters)
+			riskControlRoute.GET("/inviters/:id/invitees", controller.GetRiskControlInviterInvitees)
+			riskControlRoute.GET("/inviters/:id/invitee-groups", controller.GetRiskControlInviterInviteeGroups)
+			riskControlRoute.POST("/inviters/:id/batch-status", controller.BatchRiskControlInviterStatus)
+			riskControlRoute.GET("/users/:id", controller.GetRiskControlUser)
+			riskControlRoute.POST("/users/batch-status", controller.BatchRiskControlUserStatus)
 		}
 
 		mjRoute := apiRouter.Group("/mj")

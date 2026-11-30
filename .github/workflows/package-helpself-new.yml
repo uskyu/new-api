@@ -1,0 +1,165 @@
+name: Package HelpSelf-beerxx-new
+
+on:
+  push:
+    branches:
+      - HelpSelf-beerxx-new
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-helpself-beerxx-new
+  cancel-in-progress: false
+
+jobs:
+  backend:
+    name: Go tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GOWORK: 'off'
+      TEST_MYSQL_DSN: root:test@tcp(127.0.0.1:3306)/new_api_test?parseTime=true&charset=utf8mb4
+      TEST_POSTGRES_DSN: postgres://test:test@127.0.0.1:5432/new_api_test?sslmode=disable
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MYSQL_DATABASE: new_api_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -ptest"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: new_api_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U test -d new_api_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - name: Check out
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            relaykit/go.sum
+            tokenkit/go.sum
+            pluginkit/go.sum
+
+      - name: Create frontend embed placeholder
+        run: |
+          mkdir -p web/dist
+          touch web/dist/index.html
+
+      - name: Test model migrations on SQLite, MySQL, and PostgreSQL
+        run: go test ./model -count=1
+
+      - name: Test controllers, services, routes, and middleware
+        run: go test ./controller ./service ./router ./middleware -count=1
+
+      - name: Build Go modules
+        run: go build ./... && (cd relaykit && go build ./...) && (cd tokenkit && go build ./...) && (cd pluginkit && go build ./...)
+
+  frontend:
+    name: Frontend typecheck, tests, and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Check out
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.4'
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun check -b
+
+      - name: Test
+        run: bun run test -- --maxWorkers=1
+
+      - name: Build frontend
+        run: bun run build
+
+  package:
+    name: Build and push GHCR image
+    needs:
+      - backend
+      - frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Set image version
+        run: echo "helpself-beerxx-new-${GITHUB_SHA::7}" > VERSION
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c99871dec2022cc055c062a10cc1a1310835ceb4 # v4.3.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate image tags
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/new-api
+          tags: |
+            type=raw,value=helpself-beerxx-new
+            type=sha,prefix=helpself-beerxx-new-,format=short
+
+      - name: Build and push
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=helpself-beerxx-new
+          cache-to: type=gha,mode=max,scope=helpself-beerxx-new
+          provenance: true
+          sbom: true
+
+      - name: Report image tags
+        run: |
+          {
+            echo "### HelpSelf-beerxx-new image"
+            echo
+            echo "Built from commit `${GITHUB_SHA}` after backend and frontend verification."
+            echo
+            echo '```'
+            echo '${{ steps.meta.outputs.tags }}'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

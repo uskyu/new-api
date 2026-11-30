@@ -653,6 +653,7 @@ func TokenAuth() func(c *gin.Context) {
 		if err != nil {
 			return
 		}
+		service.RecordRiskIPOnTokenAuthAsync(token.UserId, token.Id, c.ClientIP())
 		c.Next()
 	}
 }

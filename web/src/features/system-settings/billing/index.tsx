@@ -110,6 +110,16 @@ const defaultBillingSettings: BillingSettings = {
   'checkin_setting.enabled': false,
   'checkin_setting.min_quota': 1000,
   'checkin_setting.max_quota': 10000,
+  'checkin_setting.captcha_enabled': false,
+  'checkin_setting.captcha_kind': 'math',
+  'checkin_setting.bonus_enabled': false,
+  'checkin_setting.bonus_metric': 'request_count',
+  'checkin_setting.request_count_tiers': '[]',
+  'checkin_setting.quota_consumed_tiers': '[]',
+  'affiliate_setting.invitee_reward_require_recharge': false,
+  'affiliate_setting.inviter_withdraw_require_invitee_recharge': false,
+  'affiliate_setting.unrecharged_withdraw_ratio': 100,
+  'affiliate_setting.recharged_withdraw_ratio': 100,
 }
 
 export function BillingSettings() {

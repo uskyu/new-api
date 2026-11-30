@@ -48,6 +48,62 @@ func HasCheckedInToday(userId int) (bool, error) {
 	return count > 0, err
 }
 
+// GetYesterdayCheckinUsage returns yesterday's successful model-call count and
+// consumed quota. Activity uses the same consumption log that powers usage
+// history; failed requests are not counted.
+func GetYesterdayCheckinUsage(userId int) (calls int64, quota int64, err error) {
+	now := time.Now()
+	startOfToday := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	start := startOfToday.AddDate(0, 0, -1).Unix()
+	end := startOfToday.Unix()
+	query := LOG_DB.Model(&Log{}).
+		Where("user_id = ? AND type = ? AND created_at >= ? AND created_at < ?", userId, LogTypeConsume, start, end)
+	if err = query.Count(&calls).Error; err != nil {
+		return 0, 0, err
+	}
+	err = LOG_DB.Model(&Log{}).
+		Where("user_id = ? AND type = ? AND created_at >= ? AND created_at < ?", userId, LogTypeConsume, start, end).
+		Select("COALESCE(SUM(quota), 0)").Scan(&quota).Error
+	return calls, quota, err
+}
+
+// SelectCheckinTier returns the highest valid tier whose threshold is met.
+func SelectCheckinTier(tiers []operation_setting.CheckinBonusTier, metric int64) *operation_setting.CheckinBonusTier {
+	var selected *operation_setting.CheckinBonusTier
+	for i := range tiers {
+		tier := &tiers[i]
+		if tier.Threshold < 0 || tier.MinQuota < 0 || tier.MaxQuota < tier.MinQuota || int64(tier.Threshold) > metric {
+			continue
+		}
+		if selected == nil || tier.Threshold > selected.Threshold {
+			selected = tier
+		}
+	}
+	return selected
+}
+
+func randomCheckinQuota(minQuota, maxQuota int) int {
+	if minQuota < 0 {
+		minQuota = 0
+	}
+	if maxQuota <= minQuota {
+		return minQuota
+	}
+	return minQuota + rand.Intn(maxQuota-minQuota+1)
+}
+
+func selectCheckinReward(setting *operation_setting.CheckinSetting, metric int64) int {
+	if setting == nil {
+		setting = operation_setting.GetCheckinSetting()
+	}
+	if setting.BonusEnabled {
+		if tier := SelectCheckinTier(setting.ActiveTiers(), metric); tier != nil {
+			return randomCheckinQuota(tier.MinQuota, tier.MaxQuota)
+		}
+	}
+	return randomCheckinQuota(setting.MinQuota, setting.MaxQuota)
+}
+
 // UserCheckin 执行用户签到
 // MySQL 和 PostgreSQL 使用事务保证原子性
 // SQLite 不支持嵌套事务，使用顺序操作 + 手动回滚
@@ -66,10 +122,18 @@ func UserCheckin(userId int) (*Checkin, error) {
 		return nil, common.NewMessage("Already checked in today")
 	}
 
-	// 计算随机额度奖励
-	quotaAwarded := setting.MinQuota
-	if setting.MaxQuota > setting.MinQuota {
-		quotaAwarded = setting.MinQuota + rand.Intn(setting.MaxQuota-setting.MinQuota+1)
+	// Use the configured activity tier based on yesterday's consumption. If the
+	// usage log is temporarily unavailable, preserve the base reward behavior.
+	quotaAwarded := randomCheckinQuota(setting.MinQuota, setting.MaxQuota)
+	if setting.BonusEnabled && len(setting.ActiveTiers()) > 0 {
+		calls, consumedQuota, usageErr := GetYesterdayCheckinUsage(userId)
+		if usageErr == nil {
+			metric := calls
+			if setting.BonusMetric == "quota_consumed" {
+				metric = consumedQuota
+			}
+			quotaAwarded = selectCheckinReward(setting, metric)
+		}
 	}
 
 	today := time.Now().Format("2006-01-02")

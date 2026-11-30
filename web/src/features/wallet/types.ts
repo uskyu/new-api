@@ -236,6 +236,20 @@ export interface UserWalletData {
   request_count: number
   /** Affiliate quota (pending rewards) */
   aff_quota: number
+  /** Affiliate quota currently available for transfer */
+  aff_withdrawable_quota?: number
+  /** Affiliate quota held until invitee recharge requirements are met */
+  aff_locked_quota?: number
+  aff_withdraw_rule?: {
+    invitee_reward_require_recharge: boolean
+    inviter_withdraw_require_invitee_recharge: boolean
+    unrecharged_withdraw_ratio: number
+    recharged_withdraw_ratio: number
+    unlocked_remaining: number
+    locked_remaining: number
+    legacy_remaining: number
+    pending_invitee_reward: number
+  }
   /** Total affiliate quota earned (historical) */
   aff_history_quota: number
   /** Number of successful affiliate invites */

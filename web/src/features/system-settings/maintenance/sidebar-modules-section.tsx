@@ -136,6 +136,10 @@ export function SidebarModulesSection({
         title: t('Security & Access'),
         description: t('Manage your security settings and account access'),
       },
+      self_service: {
+        title: t('Self-Service'),
+        description: t('Check eligible refunds and upgrade your user group.'),
+      },
     },
     admin: {
       channel: {
@@ -161,6 +165,18 @@ export function SidebarModulesSection({
       subscription: {
         title: t('Subscription Management'),
         description: t('Manage subscription plans and pricing.'),
+      },
+      self_service: {
+        title: t('Self-Service Administration'),
+        description: t('Configure self-service refunds and group upgrades.'),
+      },
+      quick_refund: {
+        title: t('Quick Refund'),
+        description: t('Review and process idempotent refund batches.'),
+      },
+      risk_control: {
+        title: t('IP Risk Control'),
+        description: t('Review shared IP usage and related accounts.'),
       },
     },
   }

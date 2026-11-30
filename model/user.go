@@ -103,6 +103,8 @@ type User struct {
 	AffQuota             int                        `json:"aff_quota" gorm:"type:int;default:0;column:aff_quota"`           // 邀请剩余额度
 	AffHistoryQuota      int                        `json:"aff_history_quota" gorm:"type:int;default:0;column:aff_history"` // 邀请历史额度
 	InviterId            int                        `json:"inviter_id" gorm:"type:int;column:inviter_id;index"`
+	InviteRewardStatus   int                        `json:"-" gorm:"type:int;default:0;column:invite_reward_status"`
+	FirstModelCallAt     int64                      `json:"-" gorm:"type:bigint;default:0;column:first_model_call_at"`
 	DeletedAt            gorm.DeletedAt             `gorm:"index"`
 	LinuxDOId            string                     `json:"linux_do_id" gorm:"column:linux_do_id;index"`
 	Setting              string                     `json:"setting" gorm:"type:text;column:setting"`
@@ -569,21 +571,6 @@ func HardDeleteUserById(id int) (int64, error) {
 	return user.HardDelete()
 }
 
-func inviteUser(inviterId int) error {
-	result := DB.Model(&User{}).Where("id = ?", inviterId).Updates(map[string]any{
-		"aff_count":   gorm.Expr("aff_count + ?", 1),
-		"aff_quota":   gorm.Expr("aff_quota + ?", common.QuotaForInviter),
-		"aff_history": gorm.Expr("aff_history + ?", common.QuotaForInviter),
-	})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return gorm.ErrRecordNotFound
-	}
-	return nil
-}
-
 func (user *User) TransferAffQuotaToQuota(quota int) error {
 	// 检查quota是否小于最小额度
 	if float64(quota) < common.QuotaPerUnit {
@@ -603,9 +590,22 @@ func (user *User) TransferAffQuotaToQuota(quota int) error {
 		return err
 	}
 
-	// 再次检查用户的AffQuota是否足够
-	if user.AffQuota < quota {
-		return common.NewMessage("Invitation quota is insufficient!")
+	// Ledger-backed rewards can be restricted by current recharge rules. Any
+	// remaining balance without a ledger row is treated as legacy and stays
+	// fully withdrawable for compatibility with pre-upgrade balances.
+	records := make([]AffiliateReward, 0)
+	if err := tx.Where("inviter_id = ?", user.Id).Order("id asc").Find(&records).Error; err != nil {
+		return err
+	}
+	withdrawable := computeAffiliateWithdrawable(user.AffQuota, records)
+	if quota > withdrawable.Withdrawable {
+		return common.NewMessage("Invitation quota is insufficient; currently withdrawable {{quota}}", map[string]any{"quota": logger.FormatQuota(withdrawable.Withdrawable)})
+	}
+	if user.Quota > common.MaxWalletQuota-quota {
+		return ErrWalletQuotaLimitExceeded
+	}
+	if err := allocateAffiliateWithdrawal(tx, records, quota); err != nil {
+		return err
 	}
 
 	// 更新用户额度
@@ -618,7 +618,10 @@ func (user *User) TransferAffQuotaToQuota(quota int) error {
 	}
 
 	// 提交事务
-	return tx.Commit().Error
+	if err := tx.Commit().Error; err != nil {
+		return err
+	}
+	return updateUserCache(*user)
 }
 
 func (user *User) prepareForInsert(tx *gorm.DB) error {
@@ -673,6 +676,13 @@ func ensureEmailAvailableWithTx(tx *gorm.DB, email string, excludeUserID int) er
 }
 
 func (user *User) Insert(inviterId int) error {
+	user.InviterId = inviterId
+	user.InviteRewardStatus = InviteRewardStatusIneligible
+	if inviterId > 0 && user.Password != "" && operation_setting.IsPaymentComplianceConfirmed() {
+		// Only password sign-ups are eligible for the bexx first-model-call
+		// reward. OAuth-created users keep the legacy ineligible state.
+		user.InviteRewardStatus = InviteRewardStatusPending
+	}
 	if err := DB.Transaction(func(tx *gorm.DB) error {
 		return withNormalizedEmailLock(tx, user.Email, func(tx *gorm.DB) error {
 			if err := user.prepareForInsert(tx); err != nil {
@@ -718,14 +728,20 @@ func (user *User) finishInsert(inviterId int) {
 		RecordLog(user.Id, LogTypeSystem, common.NewMessage("New user sign-up bonus {{quota}}", map[string]any{"quota": logger.FormatQuota(common.QuotaForNewUser)}))
 	}
 	if inviterId != 0 && operation_setting.IsPaymentComplianceConfirmed() {
-		if common.QuotaForInvitee > 0 {
-			_ = IncreaseUserQuota(user.Id, common.QuotaForInvitee, true)
-			RecordLog(user.Id, LogTypeSystem, common.NewMessage("Invitation code bonus {{quota}}", map[string]any{"quota": logger.FormatQuota(common.QuotaForInvitee)}))
+		eligibleForFirstCall := user.InviteRewardStatus == InviteRewardStatusPending
+		if err := inviteUser(inviterId, user.Id, eligibleForFirstCall); err != nil {
+			common.SysLog("failed to record invite reward: " + err.Error())
+			return
 		}
-		if common.QuotaForInviter > 0 {
-			//_ = IncreaseUserQuota(inviterId, common.QuotaForInviter)
-			RecordLog(inviterId, LogTypeSystem, common.NewMessage("Bonus for inviting a user {{quota}}", map[string]any{"quota": logger.FormatQuota(common.QuotaForInviter)}))
-			_ = inviteUser(inviterId)
+		if common.QuotaForInvitee > 0 {
+			if operation_setting.GetAffiliateSetting().InviteeRewardRequireRecharge {
+				RecordLog(user.Id, LogTypeSystem, common.NewMessage("使用邀请码注册，充值后发放奖励 {{quota}}", map[string]any{"quota": logger.FormatQuota(common.QuotaForInvitee)}))
+			} else {
+				RecordLog(user.Id, LogTypeSystem, common.NewMessage("Invitation code bonus {{quota}}", map[string]any{"quota": logger.FormatQuota(common.QuotaForInvitee)}))
+			}
+		}
+		if eligibleForFirstCall && common.QuotaForInviter > 0 {
+			RecordLog(inviterId, LogTypeSystem, common.NewMessage("受邀用户首次模型调用后发放奖励 {{quota}}", map[string]any{"quota": logger.FormatQuota(common.QuotaForInviter)}))
 		}
 	}
 }
@@ -738,6 +754,8 @@ func (user *User) FinishInsert(inviterId int) {
 // This is used for OAuth registration where user creation and binding need to be atomic.
 // Post-creation tasks (sidebar config, logs, inviter rewards) are handled after the transaction commits.
 func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
+	user.InviterId = inviterId
+	user.InviteRewardStatus = InviteRewardStatusIneligible
 	return withNormalizedEmailLock(tx, user.Email, func(tx *gorm.DB) error {
 		if err := user.prepareForInsert(tx); err != nil {
 			return err
@@ -775,13 +793,18 @@ func (user *User) FinalizeOAuthUserCreation(inviterId int) {
 		RecordLog(user.Id, LogTypeSystem, common.NewMessage("New user sign-up bonus {{quota}}", map[string]any{"quota": logger.FormatQuota(common.QuotaForNewUser)}))
 	}
 	if inviterId != 0 && operation_setting.IsPaymentComplianceConfirmed() {
-		if common.QuotaForInvitee > 0 {
-			_ = IncreaseUserQuota(user.Id, common.QuotaForInvitee, true)
-			RecordLog(user.Id, LogTypeSystem, common.NewMessage("Invitation code bonus {{quota}}", map[string]any{"quota": logger.FormatQuota(common.QuotaForInvitee)}))
+		// Preserve bexx's OAuth rule: invitees may receive the configured bonus,
+		// but OAuth creation does not count or reward the inviter.
+		if err := inviteUser(inviterId, user.Id, false); err != nil {
+			common.SysLog("failed to record OAuth invite reward: " + err.Error())
+			return
 		}
-		if common.QuotaForInviter > 0 {
-			RecordLog(inviterId, LogTypeSystem, common.NewMessage("Bonus for inviting a user {{quota}}", map[string]any{"quota": logger.FormatQuota(common.QuotaForInviter)}))
-			_ = inviteUser(inviterId)
+		if common.QuotaForInvitee > 0 {
+			if operation_setting.GetAffiliateSetting().InviteeRewardRequireRecharge {
+				RecordLog(user.Id, LogTypeSystem, common.NewMessage("使用邀请码注册，充值后发放奖励 {{quota}}", map[string]any{"quota": logger.FormatQuota(common.QuotaForInvitee)}))
+			} else {
+				RecordLog(user.Id, LogTypeSystem, common.NewMessage("Invitation code bonus {{quota}}", map[string]any{"quota": logger.FormatQuota(common.QuotaForInvitee)}))
+			}
 		}
 	}
 }

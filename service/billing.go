@@ -7,6 +7,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
@@ -104,6 +105,28 @@ func SettleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuo
 	quotaDelta := actualQuota - relayInfo.FinalPreConsumedQuota
 	if quotaDelta != 0 {
 		return PostConsumeQuota(relayInfo, quotaDelta, relayInfo.FinalPreConsumedQuota, true)
+	}
+	return nil
+}
+
+// SettleSuccessfulModelCall settles billing and activates the invite reward
+// only after a billable successful model call. The model transaction makes
+// repeated relay settlement idempotent.
+func SettleSuccessfulModelCall(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuota int) error {
+	if err := SettleBilling(ctx, relayInfo, actualQuota); err != nil {
+		return err
+	}
+	if relayInfo == nil || relayInfo.UserId <= 0 {
+		return nil
+	}
+	inviterId, rewardQuota, err := model.ActivatePendingInviteReward(relayInfo.UserId, common.GetTimestamp())
+	if err != nil {
+		return fmt.Errorf("activate pending invite reward: %w", err)
+	}
+	if inviterId > 0 {
+		model.RecordLog(inviterId, model.LogTypeSystem, common.NewMessage("邀请用户首次模型调用赠送 {{quota}}", map[string]any{
+			"quota": logger.FormatQuota(rewardQuota),
+		}))
 	}
 	return nil
 }

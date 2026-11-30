@@ -65,6 +65,20 @@ export interface UserProfile {
   aff_count: number
   /** Affiliate quota (pending rewards) */
   aff_quota: number
+  /** Affiliate quota currently available for transfer */
+  aff_withdrawable_quota?: number
+  /** Affiliate quota held until invitee recharge requirements are met */
+  aff_locked_quota?: number
+  aff_withdraw_rule?: {
+    invitee_reward_require_recharge: boolean
+    inviter_withdraw_require_invitee_recharge: boolean
+    unrecharged_withdraw_ratio: number
+    recharged_withdraw_ratio: number
+    unlocked_remaining: number
+    locked_remaining: number
+    legacy_remaining: number
+    pending_invitee_reward: number
+  }
   /** Total affiliate quota earned (historical) */
   aff_history_quota: number
   /** Invite user ID */
@@ -228,8 +242,31 @@ export interface CheckinStats {
 export interface CheckinStatusResponse {
   /** Whether check-in feature is enabled */
   enabled: boolean
+  min_quota?: number
+  max_quota?: number
+  captcha_enabled?: boolean
+  captcha_kind?: 'math' | 'digit' | string
+  bonus_enabled?: boolean
+  bonus_metric?: 'request_count' | 'quota_consumed' | string
+  bonus_tiers?: Array<{
+    threshold: number
+    min_quota: number
+    max_quota: number
+  }>
+  bonus_tier?: {
+    threshold: number
+    min_quota: number
+    max_quota: number
+  }
+  yesterday_calls?: number
+  yesterday_quota?: number
   /** Check-in statistics */
   stats: CheckinStats
+}
+
+export interface CheckinCaptchaResponse {
+  captcha_id: string
+  image_base64: string
 }
 
 /**

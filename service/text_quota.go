@@ -463,7 +463,11 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		model.UpdateChannelUsedQuota(relayInfo.ChannelId, summary.Quota)
 	}
 
-	if err := SettleBilling(ctx, relayInfo, summary.Quota); err != nil {
+	settle := SettleBilling
+	if summary.TotalTokens > 0 && strings.TrimSpace(adminRejectReason) == "" {
+		settle = SettleSuccessfulModelCall
+	}
+	if err := settle(ctx, relayInfo, summary.Quota); err != nil {
 		logger.LogError(ctx, common.LogText("error settling billing: %s", err.Error()))
 	}
 

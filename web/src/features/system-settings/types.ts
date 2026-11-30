@@ -358,6 +358,16 @@ export type BillingSettings = {
   'checkin_setting.enabled': boolean
   'checkin_setting.min_quota': number
   'checkin_setting.max_quota': number
+  'checkin_setting.captcha_enabled': boolean
+  'checkin_setting.captcha_kind': string
+  'checkin_setting.bonus_enabled': boolean
+  'checkin_setting.bonus_metric': string
+  'checkin_setting.request_count_tiers': string
+  'checkin_setting.quota_consumed_tiers': string
+  'affiliate_setting.invitee_reward_require_recharge': boolean
+  'affiliate_setting.inviter_withdraw_require_invitee_recharge': boolean
+  'affiliate_setting.unrecharged_withdraw_ratio': number
+  'affiliate_setting.recharged_withdraw_ratio': number
 }
 
 export type OperationsSettings = {
