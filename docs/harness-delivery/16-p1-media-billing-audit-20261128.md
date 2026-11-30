@@ -4,7 +4,7 @@
 **生产基线**：`harness-api-20261127-7868b83`，A3 `catalog_version=v12`。\
 **审计范围**：media 池 76 个条目（video 49 + plan 17 + image 10）；按唯一模型 ID 去重后同为 76 个。\
 **数据来源**：生产只读 `billing_setting.billing_expr` / `ModelPrice` / `ModelRatio` / `abilities` / `channels` / `harness_settlements` / `harness_ledger_events`，本地代码与生产日志；未对 76 个模型逐个付费调用。\
-**P1-A 状态**：2026-11-28 冻结；A1 已合并 `c6ae2a125`；P1-A 最终研发收口镜像 `harness-api-20261129-82ca8c4` 已于 2026-11-29 部署（媒体开关关闭）；研发收口完成，A2 仍待 Harness 联合验收。冻结基线、wire 契约与验收矩阵见 §10。
+**P1-A 状态**：2026-11-28 冻结；A1 已合并 `c6ae2a125`；P1-A 最终研发收口镜像 `harness-api-20261130-975c7f5` 已于 2026-11-30 部署（480P 逻辑 ID 金丝雀，媒体开关关闭）；研发收口完成，A2 仍待 Harness 联合验收。冻结基线、wire 契约与验收矩阵见 §10。
 
 ## 1. 结论
 
@@ -675,3 +675,48 @@ TA 零结算修复、PAI C 组实际秒改价、完整表达式对 Harness 开�
 - `harness_ledger_events` 4014 行；`HarnessMediaLedgerEnabled` 等媒体开关 options 不存在，媒体账本保持关闭。
 - 部署后日志未发现 panic/fatal/migration failed/data too long。
 - 未执行付费上游调用。
+
+### 10.17 480P 逻辑 ID 金丝雀与服务守卫（2026-11-30）
+
+本轮范围经确认仅做 Seedance 2.0 480P 金丝雀，A3 新增逻辑 ID，保留原始精确 ID。
+
+**服务守卫**
+
+- `supplyvideo` 插件新增：
+  - 正常逻辑 ID `seedance2-480p-second`（参考能力入口）；
+  - 无参考逻辑 ID `seedance2-480p-second-noref`；
+  - 两个 ID 均可解析并映射到上游候选；`-noref` 收到 `reference_video` 时服务端明确拒绝，图片输入不受影响。
+- 异步任务重试边界：
+  - 上游 2xx 后的读取/解析/taskId/taskData 错误一律 `NoRetry=true`；
+  - `DoRequest` 网络错误与上游 5xx 视为 `ambiguous_upstream_outcome`，停止自动换渠道，避免重复任务/扣费；
+  - 429、普通 4xx、307 保留原策略；`upstream_model_disabled` 400 明确未受理，允许切下一候选；
+  - 307/Harness 301 映射的 `upstream_redirect` 保留重试。
+
+**生产金丝雀配置**
+
+| 逻辑 ID | 候选渠道 | 映射 | 价格 |
+| --- | --- | --- | --- |
+| `seedance2-480p-second` | 1002 → 1003 | exact-2 → exact-1 | 0.08 USD/参考秒规则 |
+| `seedance2-480p-second-noref` | 1001 → 1003 | exact-3 → exact-1 | 0.07 USD/秒 |
+
+- 新增渠道 1001/1002/1003，均克隆渠道 68 的类型/base_url/key/group；`settings` 同时写入 `task_extend_plugin_keys=["supplyvideo"]` 和 25 个精确模型 + 2 个逻辑 ID 的 `upstream_model_update_ignored_models`，防止全局 5 分钟同步重写。
+- `IntelligentRouting.video` 顺序变为 `[1001,1002,1003,68,67,78,81,83]`：
+  - 正常 ID 无 1001 ability，实际顺序 1002→1003；
+  - noref ID 实际顺序 1001→1003。
+- 原始 49 个视频精确 ID、旧价格、旧 ability 均保留；A3 预计 video 49→51，`catalog_version` 以实际接口为准。
+- 首次尝试曾被全局上游同步把新渠道补成整组 25 个模型；已回滚并修正 ignored list 后重新应用，当前 1001/1002/1003 的 models 分别为单 ID/单 ID/双 ID，abilities 共 4 行。
+- 应用后已等到全局 5 分钟同步执行：`upstream_model_update_last_check_time` 已更新，但 1001–1003 的 models 和 abilities 保持逻辑 ID 配置不变，ignored list 生效。
+
+**部署与验证**
+
+- 镜像 `ghcr.io/uskyu/new-api:harness-api-20261130-975c7f5`，digest `sha256:628a1d8908b7912525676a115b331916f0648c6f31757fe72845bf6a10a0b843`。
+- 完整 CI run `46348494749`，提交 `975c7f5`：前端、后端通过；MySQL 8.2/PostgreSQL 15/SQLite 通过。
+- 生产容器 healthy；版本头 `harness-api-20261130-975c7f5`；`/api/pricing` 200 且包含两个逻辑 ID；镜像二进制中可检出两个逻辑 ID。
+- 生产 A3 需要真实 Harness JWT，未在本地伪造；由 Harness 复测确认 `catalog_version` 与 51 个 video 模型。
+- 媒体账本开关仍关闭；未执行付费上游调用。
+
+**回滚**
+
+- 脚本目录 `/opt/new-api/seedance-480p-canary-20261130`；apply/rollback 均带 compose+DB 备份和验证 SQL。
+- 本轮 apply 备份：`/opt/new-api/backups/seedance2-480p-canary/20261130T035659Z-apply`。
+- 首次失败试验已回滚；回滚脚本已修复 video 数组恢复逻辑，并放宽 AUTO_INCREMENT 误报。
