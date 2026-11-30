@@ -69,7 +69,15 @@ jobs:
       - name: Test model migrations on SQLite, MySQL, and PostgreSQL
         run: go test ./model -count=1
 
+      - name: Create isolated controller test databases
+        run: |
+          mysql -h 127.0.0.1 -uroot -ptest -e "CREATE DATABASE new_api_controller_test"
+          PGPASSWORD=test psql -h 127.0.0.1 -U test -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE new_api_controller_test"
+
       - name: Test controllers, services, routes, and middleware
+        env:
+          TEST_MYSQL_DSN: root:test@tcp(127.0.0.1:3306)/new_api_controller_test?parseTime=true&charset=utf8mb4
+          TEST_POSTGRES_DSN: postgres://test:test@127.0.0.1:5432/new_api_controller_test?sslmode=disable
         run: go test ./controller ./service ./router ./middleware -count=1
 
       - name: Build Go modules
