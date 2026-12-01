@@ -125,8 +125,10 @@ HTTP/1.1 400 Bad Request
 2026-11-27 生产 A3 实测 `catalog_version=v12`，返回
 `chat=30`、`video=49`、`plan=17`、`image=10`、`audio=0`。2026-11-30 480P 金丝雀新增
 `seedance2-480p-second` / `seedance2-480p-second-noref` 两个逻辑 ID，原 49 个精确 ID
-全部保留，生产 video 口径变为 **51**；A3 的 HTTP 响应、`catalog_version` 与 ETag/304
-由 Harness 用真实 JWT 复测确认。精确模型 ID、复测备注与已下架清单仍以第 12 号文档为准。
+全部保留，生产 video 口径变为 **51**；2026-12-02 已从渠道 69 移除停用的
+`seedance2-fast-720p-once-1`，生产 Ability 口径 plan 变为 **16**、总数预计 **107**。
+A3 的 HTTP 响应、`catalog_version` 与 ETag/304 由 Harness 用真实 JWT 复测确认。
+精确模型 ID、复测备注与已下架清单仍以第 12 号文档为准。
 
 跨池重复本身合法，同一模型可以出现在多个池；池只限制可选渠道集合，不会重写模型
 ID。A3 的 `capabilities` 是池级端点类型汇总，可能包含 `chat` / `stream` / `tools`
@@ -326,7 +328,7 @@ P0 已按实际字节归一化视频与 Gemini 图片 MIME。接收端仍建议�
 | `plan` | 80 | **17** | TA token 22 档已移除 |
 | `audio` | 0 | 0 | 预留池，本期不可调用 |
 
-- A3 目录声明不等于实测可调集合；`video=51`、`plan=17` 也不等于所有模型已在同一
+- A3 目录声明不等于实测可调集合；`video=51`、`plan=16` 也不等于所有模型已在同一
   窗口完成生成验收。完整模型 ID、Chat 复测备注和已下架清单见
   [12-retest-model-list-20261123.md](./12-retest-model-list-20261123.md)。
 - `plan` 的池级语义为按次视频；具体价格、时长和素材限制以每个精确模型的目录价格

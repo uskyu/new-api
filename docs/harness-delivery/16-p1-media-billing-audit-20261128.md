@@ -786,6 +786,13 @@ TA 零结算修复、PAI C 组实际秒改价、完整表达式对 Harness 开�
 - 产物：GET 200 `video/mp4`、888649 bytes；HEAD 200；Range `bytes=0-99` 返回 206，Content-Range `bytes 0-99/888649`，文件头 `ftypisom`。
 - 该任务验证了当前部署的异步任务提交、轮询、结算和内容代理正常。
 
+**A3 旧型号清理（2026-12-02）**
+
+- 从渠道 69 的 `models` 移除 `seedance2-fast-720p-once-1`，删除该渠道对应 Ability，并在渠道 settings 写入 `upstream_model_update_ignored_models=["seedance2-fast-720p-once-1"]`。
+- 渠道 69 其他 8 个 Plan 模型保持；Plan 池 enabled Ability 并集由 17 变为 16，其他渠道未变。
+- 预期 A3 Plan 16 / 总数 107；`/api/pricing` 仍为 108，A3 HTTP 目录、`catalog_version`、ETag/304 由 Harness JWT 复测确认。
+- 变更前备份：`/opt/new-api/seedance720-cleanup-20261202/backup-channels-abilities-20261201T161032Z.sql`；下一次上游同步后 `upstream_model_update_last_check_time` 已更新，渠道 69 的 models 仍为 8 个，停用型号未回弹；Plan enabled Ability 并集 16、Video 并集 51。
+
 **本轮未能完整实测的项**
 
 - TA B1 新任务：当前 A3/价格表已无 TA token 异步型号（历史 token 规格已下架），无法用新任务复现实测；PR 回归测试覆盖 40594-token 路径，真实新任务验收需恢复受控型号或使用 mock。
