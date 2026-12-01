@@ -770,3 +770,26 @@ TA 零结算修复、PAI C 组实际秒改价、完整表达式对 Harness 开�
 
 - 生产所有启用渠道的上游 base URL 相同；该型号只有渠道 69 的 key 在 `/v1/models` 中声明，其他渠道 key 的模型列表没有该型号。
 - 克隆现有渠道或加同 upstream 的候选不会解决 `MODEL_DISABLED`；需要供应商恢复、另一个可用 key/base URL，或明确改用同族可用型号。当前未做生产渠道新增。
+
+### 10.19 2026-12-01 生产部署与真实调用记录
+
+**部署**
+
+- PR #3 合并到 `harness-api`（merge commit `558fb59e4`）；合并后 Package run `46665953820` 通过（后端、前端、三平台打包）。
+- 生产镜像 `ghcr.io/uskyu/new-api:harness-api-20261201-558fb59`，digest `sha256:0d28af699d78f2221da2df3f542de4a1e65d4f72279e8ba0c85a1621aaafa752`。
+- 公网 `/api/status` 返回 200，版本头 `harness-api-20261201-558fb59`，容器 healthy；媒体账本 options 在重启后保持开启。
+
+**真实 Wan3 任务**
+
+- 使用临时生产 token（测试后删除，id 500）提交 `wan3-480p-second-1` 4 秒任务：`task_DI4vulsjmPKQe8DmqYK9kjPvkqvMvp1c`，渠道 81，SUCCESS 100%，quota 80000。
+- B3 settlement 16369：`settled`，`base_amount=0.16`、`total_amount=0.16 USD`。
+- 产物：GET 200 `video/mp4`、888649 bytes；HEAD 200；Range `bytes=0-99` 返回 206，Content-Range `bytes 0-99/888649`，文件头 `ftypisom`。
+- 该任务验证了当前部署的异步任务提交、轮询、结算和内容代理正常。
+
+**本轮未能完整实测的项**
+
+- TA B1 新任务：当前 A3/价格表已无 TA token 异步型号（历史 token 规格已下架），无法用新任务复现实测；PR 回归测试覆盖 40594-token 路径，真实新任务验收需恢复受控型号或使用 mock。
+- Wan3 502 新样本：本次未稳定复现上游 502；生产日志中已有 `e9ad7fd3...` 的 502/upstream_unavailable 样本，PR 回归测试覆盖 5xx 输出，真实 Harness JWT 复测待 Harness 侧执行。
+- P1-A2 媒体 B1/B3：开关和白名单已开启，但没有 Harness 真实 JWT，未产生命中白名单媒体的新请求；不能把旧账本当作验证结果。
+- A3 旧 720P：`seedance2-fast-720p-once-1` 仍在生产 A3，目录清理尚未执行。
+- 下载 502/410：本次新 Wan3 产物可正常取回；历史下载失效仍属于上游产物生命周期，需确认保留期。
