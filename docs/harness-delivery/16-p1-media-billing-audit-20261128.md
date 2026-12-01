@@ -4,7 +4,7 @@
 **生产基线**：`harness-api-20261127-7868b83`，A3 `catalog_version=v12`。\
 **审计范围**：media 池 76 个条目（video 49 + plan 17 + image 10）；按唯一模型 ID 去重后同为 76 个。\
 **数据来源**：生产只读 `billing_setting.billing_expr` / `ModelPrice` / `ModelRatio` / `abilities` / `channels` / `harness_settlements` / `harness_ledger_events`，本地代码与生产日志；未对 76 个模型逐个付费调用。\
-**P1-A 状态**：2026-11-28 冻结；A1 已合并 `c6ae2a125`；P1-A 最终研发收口镜像 `harness-api-20261130-975c7f5` 已部署，随后 P0-2 收尾镜像 `harness-api-20261130-8acfc39` 于 2026-11-30 部署（480P 逻辑 ID 金丝雀；P1-A2 媒体账本按 `harness-gateway` + 三模型受控开启；P0-2 视频错误契约已部署）；研发收口完成，A2 仍待 Harness 联合验收。冻结基线、wire 契约与验收矩阵见 §10。
+**P1-A 状态**：2026-11-28 冻结；A1 已合并 `c6ae2a125`；P1-A 最终研发收口镜像 `harness-api-20261130-975c7f5` 之后，P0-2 收尾镜像 `harness-api-20261130-8acfc39` 与 PR #3 合并后的 `harness-api-20261201-558fb59` 已部署（480P 逻辑 ID 金丝雀；P1-A2 媒体账本按 `harness-gateway` + 三模型受控开启；P0-2 视频错误契约与 TA 终态用量传播已部署）；研发收口完成，A2 仍待 Harness 联合验收。冻结基线、wire 契约与验收矩阵见 §10。
 
 ## 1. 结论
 
@@ -750,21 +750,20 @@ TA 零结算修复、PAI C 组实际秒改价、完整表达式对 Harness 开�
 - 本地定向测试 `TestHarnessMediaLedgerEnabledForAllowlists` 与媒体账本结算测试通过。
 - 真实 B1/B3 字段仍需 Harness 用真实 JWT 对新请求复测；开关在提交时冻结，旧任务不会补媒体字段。
 
-**P0-2 视频错误契约**
+**P0-2 视频错误契约与 TA 用量传播**
 
-- 已建立 Harness 专用统一错误出口，覆盖 `/v1/videos` 的 middleware 提前拒绝、插件 decode、插件协议提交和 controller 兜底路径。
-- 已验证 Harness 400 响应补齐 `error.code`、`error.request_id`（与 `X-NewAPI-Request-Id` 一致）、`error.retryable=false`；普通 API Key 保持原 message/type/code 结构。
-- 空请求映射 `request_invalid`；`-noref` + `reference_video` 映射 `model_spec_unsupported`；新增 `does not accept` 稳定性分类。
-- 定向测试通过：middleware、controller、router 真实路由用例，以及 service 归一化用例；`go build ./...` 通过。完整 CI package run 46382787148 通过（后端/前端/SQLite/MySQL/PostgreSQL）；生产镜像 `harness-api-20261130-8acfc39` 已部署，公共版本头确认；真实 Harness JWT 复测待 Harness 侧执行。
-- GHCR blob 在服务器网络连续超时，生产镜像由 CI `new-api-linux-amd64` 包在旧镜像上本地构建，镜像 tag `harness-api-20261130-8acfc39`，本地 digest `sha256:5729220ccfcc2185768da0bd2f1c004b1f39417a1534429857c7987ceab2e715`；compose 备份在 `/opt/new-api/backups/docker-compose.yml.before-p0-2-*`。
+- PR #3 已合并（merge commit `558fb59e4`），改动 6 个文件；PR CI run `46659942556` 与合并后 Package run `46665953820` 的后端、前端、三平台打包均通过。
+- P0-2：Harness 视频提交的 400 和 5xx 都进入统一错误出口；400 保持稳定 validation code，5xx 使用 `upstream_unavailable`/明确 task code；均带 `request_id`、`retryable=false`；普通 API Key 保持旧结构。
+- TA：`RecalculateTaskQuotaWithUsage` 将终态 total tokens 传入 settlement；表达式、adaptor adjustment 和 token fallback 路径都覆盖；已有 pending B1 时生成 `usage_correction`，`total_tokens_known=true`、`split_unknown=true`，B3 金额不变。
+- 定向测试通过：controller/middleware/router 错误契约用例、TA 40594-token 账本回归、`go build ./...`。
+- 生产镜像 `harness-api-20261201-558fb59` 已从 GHCR 拉取并部署（digest `sha256:0d28af699d78f2221da2df3f542de4a1e65d4f72279e8ba0c85a1621aaafa752`）；公共版本头确认，容器 healthy。真实 Harness JWT/新任务复测待执行。
 
 **Wan3 历史与当前任务**
 
 - `seedance2-fast-720p-once-1` 在 11-07 至 11-26 有 68 次 SUCCESS、3 次 FAILURE，最后一次成功为 2026-11-26 06:32 UTC；不是纯占位数据。
 - Wan3 已完成任务中，最长记录为 1.424 小时失败任务；成功最长 0.855 小时；全库已完成任务没有超过 72 小时的记录。
-- 当前 Wan3 参考图任务 `task_B6a16r4mFXc6s1hqIcdwmfpyRUOlh2lT`（id 214）已运行约 45.22 小时，仍为 `IN_PROGRESS 99%`，settlement 16152 为 `pending`；生产 `TASK_TIMEOUT_MINUTES` 未设置，默认 4320 分钟。
-- 生产 `async_task_poll` 系统任务每 30 秒成功执行，当前结果持续为 `unfinished_tasks=1`；说明轮询/超时扫描调度正常，task 214 到 72 小时会被 sweep。
-- 新增回归测试 `TestSweepTimedOutTasksClosesHarnessSettlement`，验证超时 sweep 后任务转 FAILURE 且 B3 settlement 关闭为 `refunded`；测试通过。
+- 当前 Wan3 参考图任务 `task_B6a16r4mFXc6s1hqIcdwmfpyRUOlh2lT`（id 214）已于 2026-12-01 10:08 UTC 进入 `FAILURE / Task timed out`，settlement 16152 已 `refunded`；生产超时为默认 4320 分钟。
+- 生产 `async_task_poll` 系统任务每 30 秒成功执行；超时 sweep 和 B3 refunded 已由回归测试覆盖。
 - 生产 72 小时全局超时保持不变；受控短超时应在测试环境/mock 中执行，不通过缩短生产全局值来验收。
 
 **Plan 供应商核查**

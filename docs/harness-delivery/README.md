@@ -2,7 +2,7 @@
 
 **版本**：V1.5（2026-11-30 修订）\
 **测试 Base URL**：`https://testapi.soloai.chat`\
-**对应网关版本**：`harness-api-20261130-8acfc39`（2026-11-30 生产；480P 逻辑 ID 金丝雀 + 服务守卫；P1-A2 媒体账本按 `harness-gateway` + 三模型受控开启；P0-2 视频错误契约已部署）\
+**对应网关版本**：`harness-api-20261201-558fb59`（2026-12-01 生产；480P 逻辑 ID 金丝雀 + 服务守卫；P1-A2 媒体账本按 `harness-gateway` + 三模型受控开启；P0-2 视频错误契约与 TA 终态用量传播已部署）\
 **A3 目录版本**：2026-11-27 实测 `catalog_version=v12`；2026-11-30 金丝雀新增 2 个 480P 逻辑 ID，生产 video 口径为 51（49 精确 ID + 2 逻辑 ID），实际 `catalog_version` 与 HTTP 目录以 Harness 真实 JWT 复测为准\
 **B4 接口版本**：`interface_version=v2`（与本文档 V1.5 不是同一版本号）\
 **本次主交付**：[联调反馈差异与处理指引 V1.0（DOCX）](./releases/Harness_联调反馈差异与处理指引_V1.0_2026-11-23.docx) —— 只讲差异、处理动作和复测标准；完整手册为参考\
@@ -74,7 +74,7 @@
 | 项 | 当前值 |
 | --- | --- |
 | HTTPS Base URL | `https://testapi.soloai.chat` |
-| 网关版本 | `harness-api-20261130-8acfc39`（2026-11-30 生产；480P 逻辑 ID 金丝雀；P1-A2 media ledger 受控开启；P0-2 已部署） |
+| 网关版本 | `harness-api-20261201-558fb59`（2026-12-01 生产；480P 逻辑 ID 金丝雀；P1-A2 media ledger 受控开启；P0-2/TA 账本修复已部署） |
 | A3 | `GET /v1/models`；2026-11-27 实测 `catalog_version=v12`（chat 30 / video 49 / image 10 / plan 17）；2026-11-30 金丝雀后生产 video 口径为 51（49 精确 ID + 2 逻辑 ID），实际 A3 响应以 Harness JWT 复测为准，`catalog_version` 自动递增 |
 | B4 | `GET /internal/v1/gateway/health`，`interface_version=v2` |
 | Harness 内网访问 | 同 VPC 内当前域名解析到 `10.245.222.6`，HTTPS 443 正常 |
@@ -104,7 +104,7 @@ A3 返回的是资源池和渠道声明的真实模型 ID。2026-11-25 已将 21
 - 目录已对齐，但第 12 号文档仍是本轮复测清单；该清单是现场快照，不是永久合同清单。
 - 2026-11-25 已按 7 个上游分组各抽测 1 个视频模型，7 个任务最终均 SUCCESS；不代表 49/17 个模型已全量完成生成验收，详见第 14 号文档。
 - 2026-11-30 P1-A2 媒体账本已按 subject `harness-gateway` + 模型 `Nano Banana 2.1 1K` / `seedance2-480p-second-1` / `seedance2.5-flash-480p-once-2` 受控开启；只影响新请求，实际 B1/B3 字段待 Harness 新请求复测。
-- 2026-11-30 P0-2 视频错误契约已部署到 `8acfc39`：Harness 400 错误补齐稳定 code、`request_id`、`retryable=false`，普通 API Key 保持旧结构；定向回归与 CI 通过，真实 Harness JWT 复测待执行。
+- 2026-12-01 P0-2 视频错误契约与 TA 终态用量传播已部署到 `558fb59`：Harness 400/5xx 错误补齐稳定 code、`request_id`、`retryable=false`，普通 API Key 保持旧结构；TA 终态 total tokens 通过 settlement/B1 usage correction 传播，B3 金额不变。PR #3 已合并，真实 Harness JWT 复测待执行。
 
 ### 3.3 已通过或已确认
 

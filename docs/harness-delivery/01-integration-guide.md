@@ -2,7 +2,7 @@
 
 **版本**：V1.5（2026-11-30 修订）\
 **测试 Base URL**：`https://testapi.soloai.chat`\
-**对应网关版本**：`harness-api-20261130-8acfc39`（2026-11-30 生产；480P 逻辑 ID 金丝雀；P1-A2 媒体账本按 `harness-gateway` + 三模型受控开启；P0-2 视频错误契约已部署）\
+**对应网关版本**：`harness-api-20261201-558fb59`（2026-12-01 生产；480P 逻辑 ID 金丝雀；P1-A2 媒体账本按 `harness-gateway` + 三模型受控开启；P0-2 视频错误契约与 TA 终态用量传播已部署）\
 **A3 目录版本**：截至 2026-11-27 实测 `catalog_version=v12`；2026-11-30 金丝雀后 video 口径 51，以 Harness JWT 实际响应为准\
 **B4 接口版本**：`interface_version=v2`（与本文档 V1.5 不是同一版本号）\
 **面向**：Harness 后端开发与联调
