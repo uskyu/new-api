@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -1059,4 +1060,75 @@ func TestHarnessLedgerReadEndToEnd(t *testing.T) {
 	assert.False(t, batchItems[1].Found)
 	assert.Equal(t, []string{"hrq_missing"}, missing)
 	assert.False(t, truncated)
+}
+
+
+// TestTieredTaskSettlementPublishesCompletionTotalToHarnessLedger guards the
+// async expression path: its terminal total must reach B1 as a usage correction
+// and remain attached to the matching B3 cost event without changing the amount.
+func TestTieredTaskSettlementPublishesCompletionTotalToHarnessLedger(t *testing.T) {
+	ledgerTestDB(t)
+
+	originalQuotaPerUnit := common.QuotaPerUnit
+	t.Cleanup(func() { common.QuotaPerUnit = originalQuotaPerUnit })
+	common.QuotaPerUnit = 500_000
+
+	const gatewayRequestID = "gw-ta-terminal-total"
+	const totalTokens = 40594
+	task := ledgerUsageTestTask(
+		"task-ta-terminal-total",
+		gatewayRequestID,
+		"hrq_ta_terminal_total",
+		"run_ta_terminal_total",
+		"ta-video-model",
+		25,
+	)
+	task.Status = model.TaskStatusSuccess
+	expression := `tier("base", u("seconds") + u("clips") * 10)`
+	task.PrivateData.BillingContext.TieredSnapshot = &billingexpr.BillingSnapshot{
+		ExprString:       expression,
+		ExprHash:         billingexpr.ExprHashString(expression),
+		GroupRatio:       1,
+		QuotaPerUnit:     1,
+		ExprVersion:      1,
+		TaskUsageBilling: true,
+		UsageFacts:       map[string]any{"seconds": float64(5), "clips": float64(2)},
+		EstimatedTier:    "base",
+	}
+
+	// Submission has already published a pending event with no measured total.
+	recordTaskHarnessSettlement(task, model.HarnessSettlementStatusPending, task.Quota)
+
+	settled := settleTaskBillingOnComplete(
+		context.Background(),
+		&mockAdaptor{},
+		task,
+		&relaycommon.TaskInfo{Status: model.TaskStatusSuccess, TotalTokens: totalTokens},
+	)
+	require.True(t, settled)
+	assert.Equal(t, 25, task.Quota, "the test expression keeps the existing charge unchanged")
+
+	usages := harnessLedgerStreamCount(t, gatewayRequestID, model.HarnessLedgerStreamUsage)
+	require.Len(t, usages, 2, "learning the terminal total must append one usage correction")
+	correction := usages[1]
+	assert.Equal(t, model.HarnessLedgerEventTypeUsageCorrection, correction.EventType)
+	assert.Equal(t, 2, correction.RecordVersion)
+	require.NotNil(t, correction.SupersedesEventId)
+	assert.Equal(t, usages[0].EventId, *correction.SupersedesEventId)
+	assert.Equal(t, totalTokens, correction.TotalTokens)
+	assert.True(t, correction.TotalTokensKnown)
+	assert.True(t, correction.SplitUnknown, "a total does not reveal the prompt/completion split")
+	usageWire := usageEventFromLedgerEvent(correction)
+	require.NotNil(t, usageWire.Usage.TotalTokens)
+	assert.Equal(t, totalTokens, *usageWire.Usage.TotalTokens)
+	assert.False(t, usageWire.Usage.SplitKnown)
+	assert.Nil(t, usageWire.Usage.InputTokens)
+	assert.Nil(t, usageWire.Usage.OutputTokens)
+
+	costs := harnessLedgerStreamCount(t, gatewayRequestID, model.HarnessLedgerStreamCost)
+	require.Len(t, costs, 2, "the settled B3 event must be paired with the same terminal task")
+	assert.Equal(t, totalTokens, costs[1].TotalTokens)
+	assert.True(t, costs[1].TotalTokensKnown)
+	assert.Equal(t, costs[0].BaseAmount, costs[1].BaseAmount, "usage publication must not reprice B3")
+	assert.Equal(t, costs[0].TotalAmount, costs[1].TotalAmount, "usage publication must not change the settled amount")
 }

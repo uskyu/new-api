@@ -1492,6 +1492,82 @@ func TestRespondPluginProtocolSubmissionErrorHarnessVideoContract(t *testing.T) 
 	}
 }
 
+func TestRespondPluginProtocolSubmissionErrorHarnessVideo5xxContract(t *testing.T) {
+	tests := []struct {
+		name            string
+		harness         bool
+		taskErrorCode   string
+		wantCode        string
+		requestID       string
+		wantNewContract bool
+	}{
+		{
+			name:            "Harness upstream 502 keeps its stable code",
+			harness:         true,
+			taskErrorCode:   "upstream_unavailable",
+			wantCode:        "upstream_unavailable",
+			requestID:       "protocol-video-502",
+			wantNewContract: true,
+		},
+		{
+			name:            "Harness generic 502 gets a stable upstream code",
+			harness:         true,
+			taskErrorCode:   "task_protocol_error",
+			wantCode:        "upstream_unavailable",
+			requestID:       "protocol-video-502-generic",
+			wantNewContract: true,
+		},
+		{
+			name:          "ordinary API key keeps the legacy 502 envelope",
+			harness:       false,
+			taskErrorCode: "upstream_unavailable",
+			wantCode:      "task_protocol_error",
+			requestID:     "protocol-video-502-legacy",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", strings.NewReader(`{}`))
+			c.Set(common.RequestIdKey, tc.requestID)
+			if tc.harness {
+				common.SetContextKey(c, constant.ContextKeyHarnessSubject, "harness-gateway")
+			}
+
+			respondPluginProtocolSubmissionError(c, &dto.TaskError{
+				Code:       tc.taskErrorCode,
+				Message:    "upstream returned HTTP 502",
+				StatusCode: http.StatusBadGateway,
+			})
+
+			require.Equal(t, http.StatusBadGateway, recorder.Code)
+			var payload map[string]any
+			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload))
+			errorObject, ok := payload["error"].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, "new_api_error", errorObject["type"])
+			assert.Equal(t, tc.wantCode, errorObject["code"])
+
+			if !tc.wantNewContract {
+				assert.NotContains(t, errorObject, "request_id")
+				assert.NotContains(t, errorObject, "retryable")
+				assert.Len(t, errorObject, 3, "ordinary task errors keep message/type/code")
+				return
+			}
+
+			assert.Equal(t, "Upstream service is unavailable", errorObject["message"])
+			retryable, present := errorObject["retryable"].(bool)
+			require.True(t, present, "the Harness 5xx envelope must carry retryable")
+			assert.False(t, retryable, "a 502 does not prove the upstream did not accept the task")
+			requestID, _ := errorObject["request_id"].(string)
+			require.Equal(t, tc.requestID, requestID)
+			assert.Equal(t, requestID, recorder.Header().Get(middleware.NewAPIRequestIdHeader))
+		})
+	}
+}
+
 func TestRespondPluginProtocolSubmissionErrorKeepsGenericNonValidation400(t *testing.T) {
 	pinned := compilePluginProtocolTestEndpoint(t, "protocol-generic-400", `
 		export const protocols = {openai_responses: {

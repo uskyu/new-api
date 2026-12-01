@@ -773,7 +773,7 @@ func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor
 		// keeps the ledger independent of the customer group ratio, which the
 		// expression result already excludes from this field.
 		stampFrozenProcurementPreGroupQuota(task, decimal.NewFromFloat(result.ActualQuotaBeforeGroup))
-		RecalculateTaskQuota(ctx, task, result.ActualQuotaAfterGroup, common.NewMessage("Settled by the task usage expression"), result.Clamp)
+		RecalculateTaskQuotaWithUsage(ctx, task, result.ActualQuotaAfterGroup, common.NewMessage("Settled by the task usage expression"), taskResultTotalTokens(taskResult), result.Clamp)
 		return true
 	}
 	// 按次计费的成功任务保持预扣；失败任务由调用方全额退款。
@@ -786,7 +786,7 @@ func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor
 	}
 	// 优先让 adaptor 决定最终额度。
 	if actualQuota := adaptor.AdjustBillingOnComplete(task, taskResult); actualQuota > 0 {
-		RecalculateTaskQuota(ctx, task, actualQuota, common.NewMessage("Adjusted by the channel adaptor"))
+		RecalculateTaskQuotaWithUsage(ctx, task, actualQuota, common.NewMessage("Adjusted by the channel adaptor"), taskResultTotalTokens(taskResult))
 		return true
 	}
 	// 回退到 token 重算。

@@ -110,7 +110,7 @@ func IsHarnessVideoSubmission(c *gin.Context) bool {
 // for a verified Harness caller. It returns false for every other caller and
 // status so the legacy envelope is left untouched.
 func WriteHarnessVideoSubmissionError(c *gin.Context, status int, code, message string) bool {
-	if c == nil || status != http.StatusBadRequest || !IsHarnessVideoSubmission(c) {
+	if c == nil || (status != http.StatusBadRequest && (status < http.StatusInternalServerError || status > 599)) || !IsHarnessVideoSubmission(c) {
 		return false
 	}
 	requestID := HarnessRequestID(c)
@@ -132,6 +132,17 @@ func WriteHarnessVideoSubmissionError(c *gin.Context, status int, code, message 
 // generic placeholders are normalized from the message.
 func harnessVideoSubmissionErrorCode(status int, fallbackCode, message string) string {
 	code := strings.TrimSpace(fallbackCode)
+	if status >= http.StatusInternalServerError && status <= 599 {
+		switch code {
+		case "", "task_protocol_error":
+			if status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout {
+				return "upstream_unavailable"
+			}
+			return "internal_error"
+		default:
+			return code
+		}
+	}
 	if status != http.StatusBadRequest {
 		return code
 	}
