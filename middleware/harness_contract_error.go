@@ -106,9 +106,9 @@ func IsHarnessVideoSubmission(c *gin.Context) bool {
 	return path == "/v1/videos" || strings.HasPrefix(path, "/v1/videos/") || path == "/v1/video/generations"
 }
 
-// WriteHarnessVideoSubmissionError renders a local video-submission rejection
-// for a verified Harness caller. It returns false for every other caller and
-// status so the legacy envelope is left untouched.
+// WriteHarnessVideoSubmissionError renders a structured video-submission error
+// for a verified Harness caller. It handles validation rejections and 5xx
+// failures; every other caller or status keeps the legacy envelope.
 func WriteHarnessVideoSubmissionError(c *gin.Context, status int, code, message string) bool {
 	if c == nil || (status != http.StatusBadRequest && (status < http.StatusInternalServerError || status > 599)) || !IsHarnessVideoSubmission(c) {
 		return false
@@ -126,10 +126,9 @@ func WriteHarnessVideoSubmissionError(c *gin.Context, status int, code, message 
 	return true
 }
 
-// harnessVideoSubmissionErrorCode gives a local 400 a stable task/video code.
-// A code already meaningful to another contract (for example the correlation
-// middleware's REQUEST_INVALID) and a stable task code pass through unchanged;
-// generic placeholders are normalized from the message.
+// harnessVideoSubmissionErrorCode keeps validation and server failures on
+// stable task/video codes. Explicit upstream codes pass through unchanged;
+// generic placeholders are normalized for the status being returned.
 func harnessVideoSubmissionErrorCode(status int, fallbackCode, message string) string {
 	code := strings.TrimSpace(fallbackCode)
 	if status >= http.StatusInternalServerError && status <= 599 {
