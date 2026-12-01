@@ -1265,6 +1265,19 @@ func respondPluginProtocolSubmissionError(c *gin.Context, taskErr *dto.TaskError
 	case http.StatusTooManyRequests:
 		respondPluginProtocolError(c, status, "rate_limit_exceeded", "Too many requests")
 	default:
+		if harnessVideoSubmission && status >= http.StatusInternalServerError && status <= 599 {
+			code := "upstream_unavailable"
+			message := "Upstream service is unavailable"
+			if status != http.StatusBadGateway && status != http.StatusServiceUnavailable && status != http.StatusGatewayTimeout {
+				code = "internal_error"
+				message = "Task protocol request failed"
+			}
+			if taskErr != nil && strings.TrimSpace(taskErr.Code) != "" {
+				code = taskErr.Code
+			}
+			respondPluginProtocolError(c, status, code, message)
+			return
+		}
 		respondPluginProtocolError(c, status, "task_protocol_error", "Task protocol request failed")
 	}
 }

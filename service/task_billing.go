@@ -383,6 +383,21 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 // reason 写入日志内容（例如按 token 重算或 adaptor 调整）。
 // clamps 可选：若计算 actualQuota 时发生额度饱和，将其记入日志 admin_info（仅管理员可见）。
 func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int, reason *common.Message, clamps ...*common.QuotaClamp) {
+	recalculateTaskQuota(ctx, task, actualQuota, reason, nil, clamps...)
+}
+
+// RecalculateTaskQuotaWithUsage settles the quota and publishes the task's
+// completion total in the same ledger write. Async tasks know a total at most;
+// the ledger deliberately keeps the prompt/completion split unknown.
+func RecalculateTaskQuotaWithUsage(ctx context.Context, task *model.Task, actualQuota int, reason *common.Message, totalTokens int, clamps ...*common.QuotaClamp) {
+	var usage []int
+	if totalTokens > 0 {
+		usage = []int{totalTokens}
+	}
+	recalculateTaskQuota(ctx, task, actualQuota, reason, usage, clamps...)
+}
+
+func recalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int, reason *common.Message, usage []int, clamps ...*common.QuotaClamp) {
 	if actualQuota < 0 {
 		return
 	}
@@ -394,7 +409,7 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 			task.TaskID, logger.LogQuota(actualQuota), reason.Error()))
 		// No money moved, but the billing state is final: the ledger row must not
 		// stay pending just because the reservation already matched.
-		recordTaskHarnessSettlement(task, model.HarnessSettlementStatusSettled, actualQuota)
+		recordTaskHarnessSettlement(task, model.HarnessSettlementStatusSettled, actualQuota, usage...)
 		return
 	}
 
@@ -421,7 +436,7 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	}
 	// The difference is settled, so the ledger takes the actual amount. Recording
 	// after the write-back keeps the row aligned with the persisted task quota.
-	recordTaskHarnessSettlement(task, model.HarnessSettlementStatusSettled, actualQuota)
+	recordTaskHarnessSettlement(task, model.HarnessSettlementStatusSettled, actualQuota, usage...)
 
 	// 提交阶段已经累计过一次请求；结算阶段只调整最终用量。
 	model.UpdateUserUsedQuota(task.UserId, quotaDelta)
@@ -517,7 +532,7 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 		"group_ratio":      fmt.Sprintf("%.2f", finalGroupRatio),
 		"other_multiplier": fmt.Sprintf("%.4f", otherMultiplier),
 	})
-	RecalculateTaskQuota(ctx, task, actualQuota, reason, clamp)
+	RecalculateTaskQuotaWithUsage(ctx, task, actualQuota, reason, totalTokens, clamp)
 	return true
 }
 
