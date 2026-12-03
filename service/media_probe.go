@@ -14,12 +14,13 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/constant"
 )
 
 const (
-	referenceVideoProbeTimeout = 30 * time.Second
-	maxReferenceVideoCount     = 10
+	referenceVideoProbeTimeout      = 30 * time.Second
+	referenceVideoMeasurementBudget = 60 * time.Second
+	maxReferenceVideoCount          = 10
+	maxReferenceVideoBytes          = 100 << 20
 )
 
 // MeasureReferenceVideoSeconds downloads each user-supplied reference video
@@ -36,10 +37,9 @@ func MeasureReferenceVideoSeconds(ctx context.Context, rawURLs []string) (float6
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	maxBytes := int64(constant.MaxFileDownloadMB) * 1024 * 1024
-	if maxBytes <= 0 {
-		return 0, fmt.Errorf("reference video size limit is not configured")
-	}
+	maxBytes := int64(maxReferenceVideoBytes)
+	measureCtx, cancelMeasure := context.WithTimeout(ctx, referenceVideoMeasurementBudget)
+	defer cancelMeasure()
 
 	client := GetSSRFProtectedHTTPClient()
 	if client == nil {
@@ -54,7 +54,7 @@ func MeasureReferenceVideoSeconds(ctx context.Context, rawURLs []string) (float6
 			return 0, fmt.Errorf("reference video URL is not an HTTP URL")
 		}
 
-		probeCtx, cancel := context.WithTimeout(ctx, referenceVideoProbeTimeout)
+		probeCtx, cancel := context.WithTimeout(measureCtx, referenceVideoProbeTimeout)
 		req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, raw, nil)
 		if err != nil {
 			cancel()
@@ -81,7 +81,9 @@ func MeasureReferenceVideoSeconds(ctx context.Context, rawURLs []string) (float6
 			contentType = parsedType
 		}
 		ext := strings.ToLower(path.Ext(parsed.Path))
-		if contentType != "video/mp4" && ext != ".mp4" && ext != ".m4v" {
+		mp4ContentType := contentType == "" || contentType == "video/mp4" ||
+			contentType == "application/octet-stream" || contentType == "binary/octet-stream"
+		if !mp4ContentType && ext != ".mp4" && ext != ".m4v" {
 			resp.Body.Close()
 			cancel()
 			return 0, fmt.Errorf("reference video must be MP4")
@@ -96,7 +98,7 @@ func MeasureReferenceVideoSeconds(ctx context.Context, rawURLs []string) (float6
 		if int64(len(body)) > maxBytes {
 			return 0, fmt.Errorf("reference video exceeds the download limit")
 		}
-		duration, err := common.GetAudioDuration(ctx, bytes.NewReader(body), ".mp4")
+		duration, err := common.GetAudioDuration(measureCtx, bytes.NewReader(body), ".mp4")
 		if err != nil || math.IsNaN(duration) || math.IsInf(duration, 0) || duration <= 0 {
 			return 0, fmt.Errorf("reference video duration is unavailable")
 		}

@@ -1138,13 +1138,8 @@ func TestRelayTaskSubmitRejectsUnmeasurableReferenceBeforeReservation(t *testing
 	fetchSetting := system_setting.GetFetchSetting()
 	oldProtection := fetchSetting.EnableSSRFProtection
 	fetchSetting.EnableSSRFProtection = false
-	previousLimit := constant.MaxFileDownloadMB
-	constant.MaxFileDownloadMB = 64
 	service.InitHttpClient()
-	t.Cleanup(func() {
-		fetchSetting.EnableSSRFProtection = oldProtection
-		constant.MaxFileDownloadMB = previousLimit
-	})
+	t.Cleanup(func() { fetchSetting.EnableSSRFProtection = oldProtection })
 
 	saveBillingConfig(t)
 	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{

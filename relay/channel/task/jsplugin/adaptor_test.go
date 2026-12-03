@@ -3014,13 +3014,8 @@ func TestReferenceVideoMeasurementReplacesRequestEstimate(t *testing.T) {
 	fetchSetting := system_setting.GetFetchSetting()
 	oldProtection := fetchSetting.EnableSSRFProtection
 	fetchSetting.EnableSSRFProtection = false
-	previousLimit := constant.MaxFileDownloadMB
-	constant.MaxFileDownloadMB = 64
 	service.InitHttpClient()
-	t.Cleanup(func() {
-		fetchSetting.EnableSSRFProtection = oldProtection
-		constant.MaxFileDownloadMB = previousLimit
-	})
+	t.Cleanup(func() { fetchSetting.EnableSSRFProtection = oldProtection })
 
 	video, err := os.ReadFile("../../../../service/testdata/reference_1s.mp4")
 	require.NoError(t, err)
