@@ -4,7 +4,7 @@
 **生产基线**：`harness-api-20261127-7868b83`，A3 `catalog_version=v12`。\
 **审计范围**：media 池 76 个条目（video 49 + plan 17 + image 10）；按唯一模型 ID 去重后同为 76 个。\
 **数据来源**：生产只读 `billing_setting.billing_expr` / `ModelPrice` / `ModelRatio` / `abilities` / `channels` / `harness_settlements` / `harness_ledger_events`，本地代码与生产日志；未对 76 个模型逐个付费调用。\
-**P1-A 状态**：2026-11-28 冻结；A1 已合并 `c6ae2a125`；P1-A 最终研发收口镜像 `harness-api-20261130-975c7f5` 之后，P0-2 收尾镜像 `harness-api-20261130-8acfc39` 与 PR #3 合并后的 `harness-api-20261201-558fb59` 已部署（480P 逻辑 ID 金丝雀；P1-A2 媒体账本按 `harness-gateway` + 三模型受控开启；P0-2 视频错误契约与 TA 终态用量传播已部署）；研发收口完成，A2 仍待 Harness 联合验收。冻结基线、wire 契约与验收矩阵见 §10。
+**P1-A 状态**：2026-11-28 冻结；A1 已合并 `c6ae2a125`；P1-A 最终研发收口镜像 `harness-api-20261130-975c7f5` 之后，P0-2 镜像 `harness-api-20261130-8acfc39`、PR #3 合并后的 `harness-api-20261201-558fb59` 与 v1.25 增量维护镜像 `harness-api-20261203-f0930f8` 已部署（480P 逻辑 ID 金丝雀；P1-A2 媒体账本按 `harness-gateway` + 三模型受控开启；P0-2/TA、Flash 参数与 C03 隔离已部署）；研发收口完成，A2 仍待 Harness 联合验收。冻结基线、wire 契约与验收矩阵见 §10。
 
 ## 1. 结论
 
@@ -790,13 +790,44 @@ TA 零结算修复、PAI C 组实际秒改价、完整表达式对 Harness 开�
 
 - 从渠道 69 的 `models` 移除 `seedance2-fast-720p-once-1`，删除该渠道对应 Ability，并在渠道 settings 写入 `upstream_model_update_ignored_models=["seedance2-fast-720p-once-1"]`。
 - 渠道 69 其他 8 个 Plan 模型保持；Plan 池 enabled Ability 并集由 17 变为 16，其他渠道未变。
-- 预期 A3 Plan 16 / 总数 107；`/api/pricing` 仍为 108，A3 HTTP 目录、`catalog_version`、ETag/304 由 Harness JWT 复测确认。
-- 变更前备份：`/opt/new-api/seedance720-cleanup-20261202/backup-channels-abilities-20261201T161032Z.sql`；下一次上游同步后 `upstream_model_update_last_check_time` 已更新，渠道 69 的 models 仍为 8 个，停用型号未回弹；Plan enabled Ability 并集 16、Video 并集 51。
+- 预期 A3 Plan 16 / Video 50 / 总数 106；`/api/pricing` 仍为 108，A3 HTTP 目录、`catalog_version`、ETag/304 由 Harness JWT 复测确认。
+- 变更前备份：`/opt/new-api/seedance720-cleanup-20261202/backup-channels-abilities-20261201T161032Z.sql`；下一次上游同步后 `upstream_model_update_last_check_time` 已更新，渠道 69 的 models 仍为 8 个，停用型号未回弹；Plan enabled Ability 并集 16。
 
 **本轮未能完整实测的项**
 
 - TA B1 新任务：当前 A3/价格表已无 TA token 异步型号（历史 token 规格已下架），无法用新任务复现实测；PR 回归测试覆盖 40594-token 路径，真实新任务验收需恢复受控型号或使用 mock。
 - Wan3 502 新样本：本次未稳定复现上游 502；生产日志中已有 `e9ad7fd3...` 的 502/upstream_unavailable 样本，PR 回归测试覆盖 5xx 输出，真实 Harness JWT 复测待 Harness 侧执行。
 - P1-A2 媒体 B1/B3：开关和白名单已开启，但没有 Harness 真实 JWT，未产生命中白名单媒体的新请求；不能把旧账本当作验证结果。
-- A3 旧 720P：`seedance2-fast-720p-once-1` 仍在生产 A3，目录清理尚未执行。
+- A3 旧 720P：已于 2026-12-02 从渠道 69 清理，见本节上方记录；HTTP 目录/ETag 仍待 Harness JWT。
 - 下载 502/410：本次新 Wan3 产物可正常取回；历史下载失效仍属于上游产物生命周期，需确认保留期。
+
+### 10.20 v1.25 供应增量维护（2026-12-03）
+
+**Flash once-2 参数**
+
+- `seedance2.5-flash-480p-once-2` / `seedance2.5-flash-720p-once-2` 增加 `maxVideos: 0`；`seedance2.5-flash-720p-second-2` 原本已经是 0，不再改动。
+- 定向测试覆盖：两款 once-2 传 `reference_video` 返回校验错误；正常文生和参考图片仍可解析。
+- 代码提交 `f0930f85f`；Package run `47071612456` 通过；生产镜像 `harness-api-20261203-f0930f8` 已部署（digest `sha256:2f2dee814514bd6dbec18f98c68828fa52698fa5524c45f908fd0e9803786fcd`），版本头确认、容器 healthy。
+- 生产实测：临时 token（测试后删除，id 511）向 `seedance2.5-flash-480p-once-2` 提交带 `reference_video` 的请求，返回 400 `invalid_request`（`video_with_roles supports at most 0 items`），未创建 task；正常请求路径未受影响。
+
+**C03 暂停模型隔离**
+
+- 依据 v1.25 文档明确点名，隔离 `seedance2.5-flash-720p-second-2`：从渠道 68 `models` 移除、删除 Ability、写入 `upstream_model_update_ignored_models`；渠道 68 其他模型保留。
+- 同步周期后 settings 检查时间已更新，模型未回弹；Video enabled Ability 并集 51→50，Plan 16，A3 预计总数 106。
+- 备份：`/opt/new-api/seedance-flash720-cleanup-20261203/backup-channels-abilities-20261203T085627Z.sql`。
+- 其他四款暂停规格尚未拿到最新版线路明细，本轮未动。
+
+**参考秒审计（未确认实际漏计）**
+
+- 生产 `tasks` 中没有找到五款种子模型带可用 `usage.reference_seconds`/`input_seconds` 的历史记录；`harness_settlements` 五款模型仅 5/1/1/1/1 条记录、均无 total tokens，不能证明实际漏计。
+- 现有插件测试覆盖上游完成响应返回 5.055 秒参考时使用真实值；风险仍只在“上游不返回参考秒、回退请求秒数”时成立。
+- 未执行付费参考测试；若执行单款 `seedance2-480p-second-3` 5 秒生成 + 5.056 秒参考，按 11 计费秒估算约 USD 0.77，需先确认预算。
+
+**GPT 6.2 双线路**
+
+- 生产渠道 76（OpenAI官方直连）和 77（Open号池1）均有 `gpt-6.2-sol` / `gpt-6.2-astra` Ability。
+- GroupRatio：OpenAI官方直连 0.45、Open号池1 0.38；计费表达式已包含 Astra `cc12h` 12 小时缓存变量及 standard/long 档位，未发现重复乘倍率；本轮未改配置。
+
+**Nano Banana**
+
+- 文档已有十种比例与尺寸表；本轮未做付费生成抽测，未修改图片接口。

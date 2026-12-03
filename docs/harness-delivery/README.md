@@ -2,8 +2,8 @@
 
 **版本**：V1.5（2026-11-30 修订）\
 **测试 Base URL**：`https://testapi.soloai.chat`\
-**对应网关版本**：`harness-api-20261201-558fb59`（2026-12-01 生产；480P 逻辑 ID 金丝雀 + 服务守卫；P1-A2 媒体账本按 `harness-gateway` + 三模型受控开启；P0-2 视频错误契约与 TA 终态用量传播已部署）\
-**A3 目录版本**：2026-11-27 实测 `catalog_version=v12`；2026-11-30 金丝雀新增 2 个 480P 逻辑 ID，生产 video 口径为 51（49 精确 ID + 2 逻辑 ID），实际 `catalog_version` 与 HTTP 目录以 Harness 真实 JWT 复测为准\
+**对应网关版本**：`harness-api-20261203-f0930f8`（2026-12-03 生产；480P 逻辑 ID 金丝雀 + 服务守卫；P1-A2 媒体账本按 `harness-gateway` + 三模型受控开启；P0-2/TA 修复与 Flash 参数收口、C03 暂停型号隔离已部署）\
+**A3 目录版本**：2026-11-27 实测 `catalog_version=v12`；2026-11-30 金丝雀新增 2 个 480P 逻辑 ID（video 口径 51）；2026-12-03 隔离 C03 暂停型号后 video 口径 50、Plan 16、总数 106；实际 `catalog_version` 与 HTTP 目录以 Harness 真实 JWT 复测为准\
 **B4 接口版本**：`interface_version=v2`（与本文档 V1.5 不是同一版本号）\
 **本次主交付**：[联调反馈差异与处理指引 V1.0（DOCX）](./releases/Harness_联调反馈差异与处理指引_V1.0_2026-11-23.docx) —— 只讲差异、处理动作和复测标准；完整手册为参考\
 **2026-11-27 增量**：[V2.3 复测问题修复与证据报告](./15-v23-retest-remediation-20261127.md) —— TVC 8 次请求的预扣/退款凭证、22+7 停用清单、P0 修复范围\
@@ -74,8 +74,8 @@
 | 项 | 当前值 |
 | --- | --- |
 | HTTPS Base URL | `https://testapi.soloai.chat` |
-| 网关版本 | `harness-api-20261201-558fb59`（2026-12-01 生产；480P 逻辑 ID 金丝雀；P1-A2 media ledger 受控开启；P0-2/TA 账本修复已部署） |
-| A3 | `GET /v1/models`；2026-11-27 实测 `catalog_version=v12`（chat 30 / video 49 / image 10 / plan 17）；2026-11-30 后 video 口径 51；2026-12-02 已从渠道 69 移除停用 Plan 720P，生产 Ability 口径 plan 16 / 总数 107；实际 A3 HTTP、`catalog_version` 与 ETag 以 Harness JWT 复测为准 |
+| 网关版本 | `harness-api-20261203-f0930f8`（2026-12-03 生产；480P 逻辑 ID 金丝雀；P1-A2 media ledger 受控开启；P0-2/TA 与 Flash 参数修复、C03 隔离已部署） |
+| A3 | `GET /v1/models`；2026-11-27 实测 `catalog_version=v12`（chat 30 / video 49 / image 10 / plan 17）；2026-11-30 后 video 口径 51；2026-12-02/03 已隔离停用 Plan 720P 与 C03 暂停 Flash 720P，生产 Ability 口径 video 50 / plan 16 / 总数 106；实际 A3 HTTP、`catalog_version` 与 ETag 以 Harness JWT 复测为准 |
 | B4 | `GET /internal/v1/gateway/health`，`interface_version=v2` |
 | Harness 内网访问 | 同 VPC 内当前域名解析到 `10.245.222.6`，HTTPS 443 正常 |
 | 公网访问 | 受当前 DNS / 入口配置影响；公网复测前需由运维确认解析与安全组 |
@@ -88,13 +88,13 @@
 
 ### 3.2 目录声明与实测可调
 
-A3 返回的是资源池和渠道声明的真实模型 ID。2026-11-25 已将 21 个渠道的 `models` 与上游 `/v1/models` 对齐；2026-11-26 上游同步后 chat 为 30；2026-11-30 480P 金丝雀新增两个逻辑 ID，video 当前口径为 51（原 49 个精确 ID 全部保留）。跨池重复仍然合法。
+A3 返回的是资源池和渠道声明的真实模型 ID。2026-11-25 已将 21 个渠道的 `models` 与上游 `/v1/models` 对齐；2026-11-26 上游同步后 chat 为 30；2026-11-30 480P 金丝雀新增两个逻辑 ID；2026-12-03 隔离 C03 暂停型号后 video 当前口径为 50、Plan 16。跨池重复仍然合法。
 
 | 池 | 2026-11-23 A3（历史） | 2026-11-30 生产口径 | 当前说明 |
 | --- | ---: | ---: | --- |
 | `chat` | 26 | **30** | Harness 11-21 实测 26/26；11-26 上游同步后为 30，详见第 12 号文档 |
 | `image` | 10 | 10 | GPT Image 4/4；Nano Banana 4/6，MIME 归一化已补，待 Harness 按字节复测 |
-| `video` | 83 | **51** | 49 个精确 ID + `seedance2-480p-second` / `seedance2-480p-second-noref` 两个 480P 逻辑 ID；A3 HTTP 数量需 Harness JWT 复测 |
+| `video` | 83 | **50** | 原 49 个精确 ID + 2 个 480P 逻辑 ID；2026-12-03 隔离 C03 暂停的 `seedance2.5-flash-720p-second-2` 后为 50；A3 HTTP 待 Harness JWT 确认 |
 | `plan` | 80 | **16** | 渠道声明已与上游对齐；TA token 22 档已移除；2026-12-02 已移除停用的 `seedance2-fast-720p-once-1`，A3 HTTP 待 Harness JWT 确认 |
 | `audio` | 0 | 0 | 预留池，本期不可调用 |
 
@@ -105,6 +105,7 @@ A3 返回的是资源池和渠道声明的真实模型 ID。2026-11-25 已将 21
 - 2026-11-25 已按 7 个上游分组各抽测 1 个视频模型，7 个任务最终均 SUCCESS；不代表 49/17 个模型已全量完成生成验收，详见第 14 号文档。
 - 2026-11-30 P1-A2 媒体账本已按 subject `harness-gateway` + 模型 `Nano Banana 2.1 1K` / `seedance2-480p-second-1` / `seedance2.5-flash-480p-once-2` 受控开启；只影响新请求，实际 B1/B3 字段待 Harness 新请求复测。
 - 2026-12-01 P0-2 视频错误契约与 TA 终态用量传播已部署到 `558fb59`：Harness 400/5xx 错误补齐稳定 code、`request_id`、`retryable=false`，普通 API Key 保持旧结构；TA 终态 total tokens 通过 settlement/B1 usage correction 传播，B3 金额不变。PR #3 已合并，真实 Harness JWT 复测待执行。
+- 2026-12-03 供应增量维护已部署到 `f0930f8`：两款 Flash once-2 限制参考视频；C03 暂停型号 `seedance2.5-flash-720p-second-2` 已隔离并验证不回弹；生产 Video 口径 50、Plan 16、总数预计 106。参考秒实扣、GPT 6.2 和 Nano Banana 的后续审计/抽测见 16 号文档 §10.20。
 
 ### 3.3 已通过或已确认
 
@@ -117,7 +118,7 @@ A3 返回的是资源池和渠道声明的真实模型 ID。2026-11-25 已将 21
 | Nano Banana | 4/6（历史）；2026-11-25 公网 1K 44.7s、4K 109.5s 均 200；MIME 归一化已补，待 Harness 按字节复测 |
 | 视频抽样 | 2026-11-25 按 7 个上游分组各 1 个模型实测，最终均 SUCCESS；`wan3-720p-once` 耗时 17m46s |
 | 480P 逻辑 ID 金丝雀 | 2026-11-30 两笔真实付费任务均 SUCCESS；正常 ID 结算 USD 0.32、`-noref` 结算 USD 0.28；产物均为可下载 MP4；`-noref` 带 `reference_video` 返回 400 且不建任务 |
-| A3 旧 720P 清理 | 2026-12-02 已从渠道 69 移除停用型号并删除 Ability、写入同步忽略名单；同步后未回弹，Plan Ability 口径 16、Video 51；A3 HTTP/ETag/304 待 Harness JWT 复测 |
+| A3 旧 720P 清理 | 2026-12-02 已从渠道 69 移除停用型号并删除 Ability、写入同步忽略名单；2026-12-03 又隔离 C03 暂停的 `seedance2.5-flash-720p-second-2`；同步后未回弹，Video 口径 50、Plan 16；A3 HTTP/ETag/304 待 Harness JWT 复测 |
 | B1 / B3 | 列表、分页、24 小时窗口、批查、权限隔离和 B4 字段已核对 |
 | 请求 ID 关联 | Request ID 与 B1/B3 关联已确认 |
 
@@ -125,8 +126,8 @@ A3 返回的是资源池和渠道声明的真实模型 ID。2026-11-25 已将 21
 
 | 事项 | 责任方 | 当前口径 / 完成标准 |
 | --- | --- | --- |
-| 渠道 `models` 按上游真实供货校正 | 网关运维 | **已完成（2026-11-25）**：21 个渠道 extra=0；2026-11-30 金丝雀后 video 口径 51；2026-12-02 Plan 口径 16（停用 720P 已隔离） |
-| A3 新目录真实验收 | 网关 + Harness | 待 Harness 用真实 JWT 实测：video 51、两个逻辑 ID、`catalog_version` 与 ETag/304 |
+| 渠道 `models` 按上游真实供货校正 | 网关运维 | **已完成（2026-11-25）**：21 个渠道 extra=0；2026-11-30 金丝雀后 video 口径 51；2026-12-02 Plan 16（停用 720P 隔离）；2026-12-03 C03 暂停 Flash 720P 隔离，video 50 |
+| A3 新目录真实验收 | 网关 + Harness | 待 Harness 用真实 JWT 实测：video 50、两个逻辑 ID、`catalog_version` 与 ETag/304 |
 | 480P 正向参考视频付费调用 | Harness | 已验证正常 ID 与 `-noref` 的提交/产物/结算，以及 `-noref` 拒绝参考视频；正向带 `reference_video` 的付费生成建议由 Harness 用业务素材复测 |
 | OpenResty / 图片长请求超时 | 网关运维 | **已完成（2026-11-25）**：testapi/papi 代理超时 600 秒；4K 公网 109.5s 返回 200 |
 | 图片 / 视频 MIME 归一 | 网关研发 | **P0 已修复**：视频 GET / HEAD / Range 与 Gemini 图片按实际字节归一化；Harness 复测确认响应 MIME 与文件头一致 |

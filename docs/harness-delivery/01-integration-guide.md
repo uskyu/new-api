@@ -2,7 +2,7 @@
 
 **版本**：V1.5（2026-11-30 修订）\
 **测试 Base URL**：`https://testapi.soloai.chat`\
-**对应网关版本**：`harness-api-20261201-558fb59`（2026-12-01 生产；480P 逻辑 ID 金丝雀；P1-A2 媒体账本按 `harness-gateway` + 三模型受控开启；P0-2 视频错误契约与 TA 终态用量传播已部署）\
+**对应网关版本**：`harness-api-20261203-f0930f8`（2026-12-03 生产；480P 逻辑 ID 金丝雀；P1-A2 媒体账本按 `harness-gateway` + 三模型受控开启；P0-2/TA、Flash 参数与 C03 隔离已部署）\
 **A3 目录版本**：截至 2026-11-27 实测 `catalog_version=v12`；2026-11-30 金丝雀后 video 口径 51，以 Harness JWT 实际响应为准\
 **B4 接口版本**：`interface_version=v2`（与本文档 V1.5 不是同一版本号）\
 **面向**：Harness 后端开发与联调
@@ -126,7 +126,7 @@ HTTP/1.1 400 Bad Request
 `chat=30`、`video=49`、`plan=17`、`image=10`、`audio=0`。2026-11-30 480P 金丝雀新增
 `seedance2-480p-second` / `seedance2-480p-second-noref` 两个逻辑 ID，原 49 个精确 ID
 全部保留，生产 video 口径变为 **51**；2026-12-02 已从渠道 69 移除停用的
-`seedance2-fast-720p-once-1`，生产 Ability 口径 plan 变为 **16**、总数预计 **107**。
+`seedance2-fast-720p-once-1`，生产 Ability 口径 plan 变为 **16**；2026-12-03 又隔离 C03 暂停的 `seedance2.5-flash-720p-second-2`，video 变为 **50**，A3 预计总数 **106**。
 A3 的 HTTP 响应、`catalog_version` 与 ETag/304 由 Harness 用真实 JWT 复测确认。
 精确模型 ID、复测备注与已下架清单仍以第 12 号文档为准。
 
@@ -328,7 +328,7 @@ P0 已按实际字节归一化视频与 Gemini 图片 MIME。接收端仍建议�
 | `plan` | 80 | **17** | TA token 22 档已移除 |
 | `audio` | 0 | 0 | 预留池，本期不可调用 |
 
-- A3 目录声明不等于实测可调集合；`video=51`、`plan=16` 也不等于所有模型已在同一
+- A3 目录声明不等于实测可调集合；`video=50`、`plan=16` 也不等于所有模型已在同一
   窗口完成生成验收。完整模型 ID、Chat 复测备注和已下架清单见
   [12-retest-model-list-20261123.md](./12-retest-model-list-20261123.md)。
 - `plan` 的池级语义为按次视频；具体价格、时长和素材限制以每个精确模型的目录价格
