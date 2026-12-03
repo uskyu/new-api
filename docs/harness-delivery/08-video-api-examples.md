@@ -58,7 +58,7 @@ A3 的 `capabilities` 是池级端点类型汇总，也不能据此判断某个�
 | 类型 | 代表模型 | 计费 | 客户端 `seconds` | 媒体输入 | `resolution` / `size` | 完成后的 usage |
 | --- | --- | --- | --- | --- | --- | --- |
 | PAI 按次 | `seedance2-fast-720p-once-1` | 按次 | 整数，按模型 4–15 或 1–60/5–30 | 按模型声明；Seedance 2.5 Flash 按次支持参考素材（≤10 图/5 视频/5 音频） | 不允许发送 | 通常无 `usage`；B1 为 `usage_source=unavailable`、Token 字段为 `null` |
-| PAI 按秒 | `seedance2-mini-480p-second` | 按秒 | 整数，按模型范围 | 已支持参考图/视频/音频（按模型声明） | 不允许发送 | 可能无 `usage`；B1 为 `usage_source=unavailable`、Token 字段为 `null`；有 `usage` 时按 `output_seconds` / `input_seconds` 结算，无 `usage` 时按请求生成秒数估算参考秒 |
+| PAI 按秒 | `seedance2-mini-480p-second` | 按秒 | 整数，按模型范围 | 已支持参考图/视频/音频（按模型声明） | 不允许发送 | 可能无 `usage`；B1 为 `usage_source=unavailable`、Token 字段为 `null`；有 `usage` 时按 `output_seconds` / `input_seconds` 结算，无 `usage` 时参考秒使用提交前服务端实测值 |
 | TA 按秒 | `wan3.0-video-480p` | 按输出/输入秒 | 整数，按 family 范围；`wan` 支持 `-1` 自动 | 按 family 限制 | 由模型 id 锁定 | `output_seconds` / `input_seconds` |
 | TA token（历史，已下架） | 见第 11 节 | 旧记录按 token | 旧合同 4–15 秒；2.5 系列 4–30 秒 | 旧合同支持图片/参考视频 | 旧合同由模型 id 锁定 | **不得作为当前样例**；历史 token 数不能回补当前 B1 |
 
@@ -74,10 +74,10 @@ A3 的 `capabilities` 是池级端点类型汇总，也不能据此判断某个�
 - `with-video` 模型必须提供至少一个 `reference_video`；`no-video` 模型拒绝参考视频。
   该规则只对声明对应能力的当前模型适用，不代表所有按秒/按次模型都支持视频参考。
 - TA 按秒模型按 family 支持部分音频输入；是否可用仍以第 12 号文档的当前模型清单为准。
-- PAI 按秒有 `usage` 时按 `output_seconds` / `input_seconds` 结算；Seedance 2.5
-  Flash `second-1` 带参考时，上游当前完成响应不返回 `usage`，网关按请求
-  `seconds` 估算参考秒并按两段式价格结算；上游后续返回实际 `input_seconds`
-  时以实际值为准。
+- PAI 按秒有 `usage` 时按 `output_seconds` / `input_seconds` 结算；上游完成响应
+  不返回 `usage` 时，网关使用提交前量测的参考视频真实秒数作为
+  `reference_seconds`，预扣和最终结算使用同一事实；上游后续返回实际
+  `input_seconds` 时以实际上游值为准。
 
 ---
 
@@ -270,9 +270,10 @@ TA token 与 `grok-video1.5-480p-second` 的历史成功记录已从当前样例
    最新 `status=settled` 记录的 `total_amount` 和提交时价格版本；B1 的
    `usage_unit=token` 只是当前字段限制，不表示视频按 token 计费。
 7. **PAI 完成响应可能没有 `usage`。** PAI 按秒有 `usage` 时按
-   `output_seconds` / `input_seconds` 结算；Flash `second-1` 带参考时上游当前不返回
-   `usage`，网关按请求 `seconds` 估算参考秒并按两段式价格结算；上游后续返回实际
-   `input_seconds` 时以实际值为准。
+   `output_seconds` / `input_seconds` 结算；上游不返回 `usage` 时，网关使用提交前
+   量测的参考视频真实秒数作为 `reference_seconds`，预扣和最终结算使用同一事实；
+   量测失败返回 400 且不建任务、不扣费。上游后续返回实际 `input_seconds` 时以
+   实际上游值为准。
 8. **`capabilities` 是池级汇总。** 不能拿它判断池内每个模型都支持 `tools` 等能力；
    也不能据此判断图片/视频生成能力。
 9. **`models` 是字典序数组。** A3 返回的模型顺序不等于后台渠道配置顺序；不要依赖
@@ -377,6 +378,10 @@ Muse：
 
 - Seedance 参考图/视频/音频：`image_with_roles` / `video_with_roles` /
   `audio_with_roles`；PAI 按秒模型已支持这些字段。
+- PAI 按秒模型带 `reference_video` 时，网关会在提交前量测参考视频真实时长：
+  仅公开 HTTP/HTTPS MP4，单 URL 上限 100MiB，最多 10 段，总量测预算 60 秒。
+  量测失败返回 400（`plugin_usage_invalid`），不建任务、不调用上游、不扣费；
+  客户端自报时长不能替代计费量。成功量测的结果写入预扣与最终结算。
 - Kling `with-video`：`video_with_roles` 的 `reference_video` 必须是可访问的
   720P 级 MP4；低分辨率/不可达 URL 会被上游拒绝。
 - 首尾帧：`images` 必须两张不同 URL；同一 URL 会 400。
@@ -437,11 +442,13 @@ seedance2-480p-second-noref
 | `seedance2.5-flash-480p-once-1` | `plan` | 0.78/条 | 最多 5 段（能力声明） |
 | `seedance2.5-flash-720p-once-1` | `plan` | 0.95/条 | 最多 5 段（能力声明） |
 
-按秒模型的参考秒由服务端计量，不能用“总时长 × 单一单价”估算；按次模型每次生成
-计 1 条，价格不乘秒数。上游当前对 Flash 按秒任务的完成响应不返回 `usage`，网关在
-带参考请求中按请求 `seconds` 估算参考秒，先按两段式价格预扣/结算；上游后续返回
-实际 `input_seconds` 时以实际值为准。按次模型的参考素材不额外收费为能力声明，未做
-本模型账单实测。
+按秒模型的参考秒由网关在提交前下载并解析 MP4 容器真实时长，不能用请求
+`seconds` 或“总时长 × 单一单价”估算。量测范围：公开 HTTP/HTTPS MP4、单 URL
+上限 100MiB、最多 10 段、总量测预算 60 秒；量测失败直接返回 400
+`plugin_usage_invalid`，不建任务、不调用上游、不扣费。预扣和最终结算使用同一
+量测值；上游完成响应若返回真实 `input_seconds`/`reference_seconds`，以实际上游
+值为准。按次模型每次生成计 1 条，价格不乘秒数；参考素材不额外收费为能力声明，
+未做本模型账单实测。
 
 ### 10.2 请求规则
 
@@ -499,9 +506,9 @@ seedance2-480p-second-noref
 
 计费示例：生成 5 秒 + 单段 5.055 秒参考，`ceil(5.055)=6`；480P 为
 5×0.09 + 6×0.05 = 0.75 USD，720P 为 5×0.13 + 6×0.065 = 1.04 USD。上游当前不返回
-Flash 的参考秒，网关按请求 `seconds` 估算：5 秒生成 + 5 秒参考估算，480P 为
-5×0.09 + 5×0.05 = 0.70 USD；上游补 `input_seconds` 后按实际值校准。该示例是公式
-计算，不是新增付费扣账实测；实际金额以 B3 为准。
+Flash 的参考秒时，网关使用提交前实测的参考总秒（不是请求 `seconds`）；上游补
+`input_seconds` 后以实际上游值为准。该示例是公式计算，不是新增付费扣账实测；
+实际金额以 B3 为准。
 
 ---
 

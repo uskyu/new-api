@@ -1,10 +1,10 @@
 # Harness 网关接口接入指南
 
-**版本**：V1.5（2026-11-30 修订）\
+**版本**：V1.6（2026-12-03 修订）\
 **测试 Base URL**：`https://testapi.soloai.chat`\
-**对应网关版本**：`harness-api-20261203-f0930f8`（2026-12-03 生产；480P 逻辑 ID 金丝雀；P1-A2 媒体账本按 `harness-gateway` + 三模型受控开启；P0-2/TA、Flash 参数与 C03 隔离已部署）\
-**A3 目录版本**：截至 2026-11-27 实测 `catalog_version=v12`；2026-11-30 金丝雀后 video 口径 51，以 Harness JWT 实际响应为准\
-**B4 接口版本**：`interface_version=v2`（与本文档 V1.5 不是同一版本号）\
+**对应网关版本**：`harness-api-20261203-14cc1e3`（2026-12-03 生产；480P 逻辑 ID 金丝雀；P1-A2 媒体账本按 `harness-gateway` + 三模型受控开启；P0-2/TA、Flash 参数、C03 隔离与参考视频提交前真实时长测量已部署）\
+**A3 目录版本**：截至 2026-11-27 实测 `catalog_version=v12`；2026-12-03 隔离停用型号后生产 Ability 口径 video 50 / plan 16 / 总数 106，以 Harness JWT 实际响应为准\
+**B4 接口版本**：`interface_version=v2`（与本文档 V1.6 不是同一版本号）\
 **面向**：Harness 后端开发与联调
 
 本文档给出网关侧对外接口的当前调用方法。当前反馈结论见
@@ -826,3 +826,4 @@ curl -sS -N -X POST "https://testapi.soloai.chat/v1/chat/completions" \
 | 2026-11-25 | V1.3 | 渠道 `models` 与上游 `/v1/models` 对齐，A3 变为 `chat=26` / `video=49` / `image=10` / `plan=17`；7 个上游分组代表视频模型实测最终全部 SUCCESS；OpenResty 代理超时放宽到 600 秒；Nano Banana 1K/4K 公网通过，MIME 仍待修正 |
 | 2026-11-27 | V1.4 | `X-Harness-Run-Id` 上限由 64 放宽到 **80 字符**（1–80）；`X-Harness-Request-Id` 保持 1–64 字符。账本列 `run_id` / `harness_run_id` 扩到 `varchar(96)`；升级顺序为先扩列再部署应用 |
 | 2026-11-30 | V1.5 | 480P 两个逻辑 ID 金丝雀上线，原 49 个精确 ID 保留，video 当前口径 **51**；`seedance2-480p-second` 具备参考视频能力，`seedance2-480p-second-noref` 拒绝 `reference_video`；正常 ID 与 `-noref` 各完成一笔真实付费任务并 SUCCESS，B3 结算分别 USD 0.32 / 0.28；异步任务 5xx/2xx 解析失败停止自动换渠道；视频与 Gemini 图片 MIME 按实际字节归一化。A3 新目录、`catalog_version` 与 ETag/304 由 Harness 真实 JWT 复测 |
+| 2026-12-03 | V1.6 | 参考秒计费修复上线：提交前由网关下载并解析参考 MP4 真实时长（单 URL ≤100MiB、最多 10 段、总量测预算 60 秒、SSRF/重定向防护）；量测失败 400 `plugin_usage_invalid`，不建任务、不调上游、不扣费；预扣与结算使用同一实测事实，B1 实测参考秒标为 `observed`。生产真实复测：生成 5 秒 + 参考 5.759 秒，`seedance2-480p-second-3` 按 11 计费秒结算 USD 0.77。对应镜像 `harness-api-20261203-14cc1e3`（commit `14cc1e363`）；A3 目录数量未变 |

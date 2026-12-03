@@ -257,9 +257,14 @@ Muse：
 | 首尾帧 | `gemini-omni-1.1-flash-1080p-10s-first-last-frame` | 通过（6.47 MB MP4） |
 | 首尾帧 | `MiniMax-H3-Max-480p-first-last-frame` | 上游 401，未通过 |
 | 视频编辑 | `happyhorse1.1-720p-edit-second` | 通过（7.51 MB MP4） |
-| 参考视频 | `seedance2.5-flash-480p-second-1` | 生成通过（4.04 MB MP4）；上游完成响应不返回 `usage`，B3 按请求秒数估算参考秒，结算 0.70 USD（见 4.5） |
+| 参考视频 | `seedance2.5-flash-480p-second-1` | 生成通过（4.04 MB MP4）；上游完成响应不返回 `usage`，B3 按请求秒数估算参考秒，结算 0.70 USD（历史口径；2026-12-03 已改为提交前实测，见 4.5 更正） |
 
 ### 4.5 Seedance 2.5 Flash 实测（2026-11-17 新增）
+
+> **2026-12-03 更正**：本节“按请求 `seconds` 估算参考秒”是 2026-11-17 的历史
+> 口径，已于 2026-12-03 被提交前服务端真实时长测量替代；当前规则见
+> [`16-p1-media-billing-audit-20261128.md`](./16-p1-media-billing-audit-20261128.md)
+> §10.20。以下历史金额不重新计算。
 
 2026-11-17 部署 `harness-api-20261117-b040241`（revision `b04024190`）后实测 3 笔：
 
@@ -271,7 +276,7 @@ Muse：
 
 - 3 笔 B1 均为 `usage_source=unavailable`、Token 字段 `null`、`split_known=false`；费用以 B3 为准。
 - **上游用量缺口**：Flash 按秒任务完成后，供应网关的 `/v1/videos/{id}` 和 `/v1/tasks/{id}` 都不返回 `usage`；直连上游用 `extra_videos` 提交同样不返回。因此参考秒无法按上游实测值结算。
-- 网关当前在带参考请求中按请求 `seconds` 估算参考秒并预扣/结算；上游后续返回 `input_seconds` 时以实际值为准。上例供应商公式按 5.055 秒参考、`ceil(5.055)=6` 计算应为 0.75 USD，当前 0.70 USD 少 0.05 USD。
+- 2026-11-17 历史口径：网关在带参考请求中按请求 `seconds` 估算参考秒并预扣/结算；上游后续返回 `input_seconds` 时以实际值为准。上例供应商公式按 5.055 秒参考、`ceil(5.055)=6` 计算应为 0.75 USD，当前 0.70 USD 少 0.05 USD。该估算已于 2026-12-03 改为提交前服务端实测。
 - `seedance2.5-flash-480p-once-1`、`seedance2.5-flash-720p-second-1`、`seedance2.5-flash-720p-second-2` 本轮未测；不要写成已验收。
 
 ---
@@ -285,7 +290,7 @@ Muse：
 | `MiniMax-H3-Max-480p` / `-first-last-frame` / `-768p` / `-768p-first-last-frame` | 提交返回 401 `fail_to_fetch_task`，内层 `unauthorized` | 直连供应网关 `POST /v1/videos` 同样复现；同一 `video-line-v1-second` 的 Muse 通过 | 供应网关修复 MiniMax 线路后再测 |
 | `wan3-1080p-once` | 上游任务停在 95%，超过 40 分钟 | `wan3-720p-once` 同一渠道通过；重试仍停在 95% | 供应网关检查该规格 |
 | `seedance2-720p-second-1` | 上游 `video_generation_failed`（“视频生成失败，请稍后重试”） | 同组其他 Seedance 模型通过；`seedance2-480p-second-1` 的参考图/音频通过 | 供应网关检查该规格；联调可先用 480P/其他 720P 规格 |
-| `seedance2.5-flash-*-second-*` | 完成响应不返回 `usage`，参考秒无法按实际值结算 | `/v1/videos/{id}` 与 `/v1/tasks/{id}` 均无 usage；直连上游改用 `extra_videos` 同样无 | 供应网关补 `usage.input_seconds` / `reference_seconds`；当前网关按请求 `seconds` 估算参考秒并结算 |
+| `seedance2.5-flash-*-second-*` | 完成响应不返回 `usage`，参考秒无法按上游实际值结算 | `/v1/videos/{id}` 与 `/v1/tasks/{id}` 均无 usage；直连上游改用 `extra_videos` 同样无 | 供应网关补 `usage.input_seconds` / `reference_seconds`；2026-12-03 起网关已改为提交前服务端实测参考秒，不再按请求 `seconds` 估算 |
 | `国模号池1` 的 `deepseek-flash` / `deepseek-v4-pro` / `kimi-k3.1-pro-highspeed` | 503 `model_not_found` | 上游 token 的 `/v1/models` 不含这三个模型 | 使用 `国模官方直连`，或后续配置日期别名映射 |
 
 ---
@@ -308,7 +313,7 @@ Muse：
 2. 图片按 B3 `settled` 作为完成和成本依据；B1 只作用量参考。
 3. 视频提交后保存 `task_id`，轮询到 `completed` 再下载；失败任务先查上游原因，不要盲目重提。
 4. MiniMax、`wan3-1080p-once`、`seedance2-720p-second-1` 作为已知上游阻塞，联调时先跳过或替换为同组可用模型。
-5. Seedance 2.5 Flash 带参考任务当前上游不返回参考秒，网关按请求 `seconds` 估算并结算；联调对账时不要把 B3 金额与上游实际参考秒公式逐分对齐，待上游补 `usage` 后再校准。
+5. 2026-11-17 历史建议：Seedance 2.5 Flash 带参考任务上游不返回参考秒，网关当时的估算口径已不适用；2026-12-03 起以提交前服务端实测参考秒为计费事实，量测失败会拒绝请求。上游补 `usage` 后仍以实际上游值为准。
 6. 需要新增模型或调整价格时，以 A3 返回的模型 id 和实际 B3 金额为准。
 
 ---

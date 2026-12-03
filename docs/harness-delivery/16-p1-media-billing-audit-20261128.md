@@ -4,7 +4,7 @@
 **生产基线**：`harness-api-20261127-7868b83`，A3 `catalog_version=v12`。\
 **审计范围**：media 池 76 个条目（video 49 + plan 17 + image 10）；按唯一模型 ID 去重后同为 76 个。\
 **数据来源**：生产只读 `billing_setting.billing_expr` / `ModelPrice` / `ModelRatio` / `abilities` / `channels` / `harness_settlements` / `harness_ledger_events`，本地代码与生产日志；未对 76 个模型逐个付费调用。\
-**P1-A 状态**：2026-11-28 冻结；A1 已合并 `c6ae2a125`；P1-A 最终研发收口镜像 `harness-api-20261130-975c7f5` 之后，P0-2 镜像 `harness-api-20261130-8acfc39`、PR #3 合并后的 `harness-api-20261201-558fb59` 与 v1.25 增量维护镜像 `harness-api-20261203-f0930f8` 已部署（480P 逻辑 ID 金丝雀；P1-A2 媒体账本按 `harness-gateway` + 三模型受控开启；P0-2/TA、Flash 参数与 C03 隔离已部署）；研发收口完成，A2 仍待 Harness 联合验收。冻结基线、wire 契约与验收矩阵见 §10。
+**P1-A 状态**：2026-11-28 冻结；A1 已合并 `c6ae2a125`；P1-A 最终研发收口镜像 `harness-api-20261130-975c7f5` 之后，P0-2 镜像 `harness-api-20261130-8acfc39`、PR #3 合并后的 `harness-api-20261201-558fb59`、v1.25 增量维护镜像 `harness-api-20261203-f0930f8` 与参考秒修复镜像 `harness-api-20261203-14cc1e3` 已部署（480P 逻辑 ID 金丝雀；P1-A2 媒体账本按 `harness-gateway` + 三模型受控开启；P0-2/TA、Flash 参数、C03 隔离与参考视频提交前真实时长测量已部署）；研发收口完成，A2 仍待 Harness 联合验收。冻结基线、wire 契约与验收矩阵见 §10。
 
 ## 1. 结论
 
@@ -49,6 +49,10 @@
 | D1 | `MiniMax-H3-Max-480p`、`-480p-first-last-frame`（0.012/s）；`-768p`、`-768p-first-last-frame`（0.024/s）；`muse-video-720p`（0.012/s） | `u("seconds") * rate` | video_second | `{seconds:请求值}` | 完成 `usage.seconds` 有则实测，无则 state/请求估算；真实 MiniMax 5s 完成响应无 usage | 有 usage 时实际，否则估算 | **C+D+E**：上游常无 usage；真实任务按请求 5s 结算，B1 应标 unavailable，B3 应 quantity 5 estimated |
 | D2 | `seedance2.5-flash-480p-second-1`、`-720p-second-1`、`-720p-second-2`（3） | 分别 `0.09/0.05`、`0.13/0.065`、`0.06` | video_second | 四事实估算 | 上游通常不报 output/input 秒；有 `usage.seconds` 才更新 | 参考/输出可能估算 | **C+D+E**：Flash 上游无实测秒，只能估算 |
 | 合计 | 49 | | | | | | A=14，B=19，C=8，D=8 |
+
+> 2026-12-03 修复：B 组及 D2 中走 `supplyvideo` 的按秒参考模型，参考秒已改为
+> 提交前服务端真实量测，不再以请求 `seconds` 估算；量测失败直接 400 且不建任务。
+> 本表其余历史审计结论保留，修复与实测见 §10.20。
 
 ### 4.1 生产实测补充
 
@@ -825,14 +829,41 @@ TA 零结算修复、PAI C 组实际秒改价、完整表达式对 Harness 开�
 - 产物 GET 200 `video/mp4`，1,133,317 bytes；临时 token 512 已删除。
 - 该任务使用普通 API Key，因此没有 Harness B1/B3 事件；结论来自任务 billing facts 与 settlement 记录。真实 Harness JWT 的 B1/B3 仍需另测。
 
-**修复方案待确认**
+**参考秒修复（已实施并生产验证）**
 
-- 不能只把估算标为 `estimated` 后继续按 10 秒结算；应使用真实参考秒。
-- 可选方案：
-  1. 提交时可靠测量/规范化参考视频时长，写入 usage facts；
-  2. 要求上游完成响应返回真实 reference/input 秒，否则拒绝该参考请求；
-  3. 保留估算但通过后续对账/补差，不能静默少计。
-- 本轮未擅自改全局计费公式；该方案需确认后实施。
+- 采用方案 1：提交前在网关侧下载并解析参考视频容器时长，实测值写入
+  `usage_facts.reference_seconds` 与 `input_seconds`，同时用于预扣和最终结算；
+  不以请求 `seconds` 静默替代。量测失败直接拒绝，不建任务、不调用上游、不扣费。
+- 保护边界：仅公开 HTTP/HTTPS MP4；经 SSRF 防护客户端下载并校验重定向；
+  单 URL 上限 100MiB；最多 10 段；单段超时 30 秒；总量测预算 60 秒。
+  失败返回 400 `plugin_usage_invalid`，且发生在预扣费与任务落库之前。
+- B1 来源：服务端实测的参考秒标记为 `observed`；未实测的提交侧数值仍为
+  `estimated`，显式零仍为 `request`。B3 表达式读取实测后的用量事实。
+- 范围限制：仅对 usage facts 中为正的 `reference_seconds` 生效；未改全局计费
+  公式、未改历史账本、未扩大 P1-B。当前生产只有 `supplyvideo` 的按秒参考模型
+  产生该事实。
+- 代码提交 `14cc1e363`（`service/media_probe.go`、任务插件 usage facts 接线、
+  B1 source 与回归测试）；本地定向/整包测试、`go build ./...` 通过；CI
+  `47086615845` 前后端全绿。
+- 生产镜像 `harness-api-20261203-14cc1e3`（digest
+  `sha256:a26ff6de46d4a904bcb69f7d4d77901e696341ec71dc0c82d3202c4d04349bdb`），
+  2026-12-03 部署，容器 healthy，`/api/status` 200 且版本头确认；部署前
+  compose 备份在 `/opt/new-api/backups/refseconds-20261203T103754Z/`。
+- 2026-12-03 真实付费复测：`seedance2-480p-second-3`，生成 5 秒，公开参考视频
+  实际 5.7585 秒；任务 `task_CQTs3F34vSH3ydj0qDzDsmho4KsdlUJR`，渠道 68，
+  SUCCESS。任务与消费日志 `101105` 的 `usage_facts` 为
+  `seconds=5, reference_seconds=5.759, output_seconds=5, input_seconds=5.759`；
+  预扣/结算额度 `385000`，即 ceil(5 + 5.759) × USD 0.07 = USD 0.77，用户余额
+  实际减少 `385000`；产物 GET 200 `video/mp4`、1,664,881 bytes，文件头为 MP4。
+- 失败路径生产验证：用不可达/缺失参考 URL 提交，返回 400
+  `plugin_usage_invalid`（`reference video returned HTTP 403`）；用户额度前后不变、
+  `consume_logs=0`、任务表无该 token 记录，确认未预扣、未建任务、未调用上游。
+  临时 token `514` 已删除。
+- 测试用临时 token `513` 已删除，临时状态/产物文件已清理；本轮实际费用
+  USD 0.77，低于批准的 USD 1 上限。
+- 该测试走普通 API Key，`media_facts` 为空（本轮未开该 subject 的媒体账本），
+  因此 B1/B3 真实事件仍须用 Harness JWT 另测；本轮已验证提交侧事实、预扣和
+  实际扣费金额。
 
 **GPT 6.2 双线路**
 
