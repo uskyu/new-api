@@ -628,6 +628,13 @@ func TestSupplyVideoDecodeRequest(t *testing.T) {
 				"model": model, "requestBody": decoded["requestBody"],
 			})
 			assert.Empty(t, facts, "per-call models must not report usage facts")
+
+			decoded, err = supplyVideoDecode(t, plugin, model, map[string]any{
+				"model": model, "prompt": "a cat", "seconds": 5,
+				"image_with_roles": supplyVideoRoles("reference_image", 1),
+			})
+			require.NoError(t, err, model)
+			assert.Equal(t, "image_to_video", decoded["action"], model)
 		}
 	})
 
@@ -751,6 +758,8 @@ func TestSupplyVideoDecodeRequest(t *testing.T) {
 			{"Seedance 2.5", supplyVideo480WithVideo, 30, 10},
 			{"Seedance 2.5 Flash", "seedance2.5-flash-720p-second-1", 10, 5},
 			{"Seedance 2.5 Flash no-video", "seedance2.5-flash-720p-second-2", 10, 0},
+			{"Seedance 2.5 Flash once-2 480p", "seedance2.5-flash-480p-once-2", 10, 0},
+			{"Seedance 2.5 Flash once-2 720p", "seedance2.5-flash-720p-once-2", 10, 0},
 			{"Seedance 2.0", supplyVideo2WithVideo, 9, 3},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
