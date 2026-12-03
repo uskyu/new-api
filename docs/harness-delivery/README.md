@@ -105,7 +105,7 @@ A3 返回的是资源池和渠道声明的真实模型 ID。2026-11-25 已将 21
 - 2026-11-25 已按 7 个上游分组各抽测 1 个视频模型，7 个任务最终均 SUCCESS；不代表 49/17 个模型已全量完成生成验收，详见第 14 号文档。
 - 2026-11-30 P1-A2 媒体账本已按 subject `harness-gateway` + 模型 `Nano Banana 2.1 1K` / `seedance2-480p-second-1` / `seedance2.5-flash-480p-once-2` 受控开启；只影响新请求，实际 B1/B3 字段待 Harness 新请求复测。
 - 2026-12-01 P0-2 视频错误契约与 TA 终态用量传播已部署到 `558fb59`：Harness 400/5xx 错误补齐稳定 code、`request_id`、`retryable=false`，普通 API Key 保持旧结构；TA 终态 total tokens 通过 settlement/B1 usage correction 传播，B3 金额不变。PR #3 已合并，真实 Harness JWT 复测待执行。
-- 2026-12-03 供应增量维护已部署到 `f0930f8`：两款 Flash once-2 限制参考视频；C03 暂停型号 `seedance2.5-flash-720p-second-2` 已隔离并验证不回弹；生产 Video 口径 50、Plan 16、总数预计 106。参考秒实扣、GPT 6.2 和 Nano Banana 的后续审计/抽测见 16 号文档 §10.20。
+- 2026-12-03 供应增量维护已部署到 `f0930f8`：两款 Flash once-2 限制参考视频；C03 暂停型号 `seedance2.5-flash-720p-second-2` 已隔离并验证不回弹；生产 Video 口径 50、Plan 16、总数预计 106。参考秒真实测试确认网关按 10 秒结算、供应商按 11 秒计费，少计约 USD 0.07；修复方案待确认。
 
 ### 3.3 已通过或已确认
 
@@ -132,6 +132,7 @@ A3 返回的是资源池和渠道声明的真实模型 ID。2026-11-25 已将 21
 | OpenResty / 图片长请求超时 | 网关运维 | **已完成（2026-11-25）**：testapi/papi 代理超时 600 秒；4K 公网 109.5s 返回 200 |
 | 图片 / 视频 MIME 归一 | 网关研发 | **P0 已修复**：视频 GET / HEAD / Range 与 Gemini 图片按实际字节归一化；Harness 复测确认响应 MIME 与文件头一致 |
 | B1 / B3 媒体单位字段 | 网关研发 + Harness | `usage_unit` / `billing_basis` 能表达 `second` / `per_call` / `image`，或双方确认保留 `token` 限制 |
+| 参考秒计费 | 网关研发 + 供应商 | **已用真实任务确认少计**：5 秒生成 + 5.055 秒参考，网关按 10 秒结算 USD 0.70，按供应商 11 计费秒应为 USD 0.77；修复方案待确认，不能只标 estimated |
 | 统一错误体与 A5 | 网关研发 + Harness | JWT、scope、任务插件错误体口径一致；A5 `count_tokens` 交付范围明确 |
 | 共同文档 V2.3 修订 | 双方 | Run ID、池路由、媒体接口、错误体、分页和 A5 口径一致 |
 | 最终公网 / 内网入口 | 双方运维 | Base URL、DNS、安全组、证书续期和回退方式确认 |

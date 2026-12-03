@@ -817,11 +817,22 @@ TA 零结算修复、PAI C 组实际秒改价、完整表达式对 Harness 开�
 - 备份：`/opt/new-api/seedance-flash720-cleanup-20261203/backup-channels-abilities-20261203T085627Z.sql`。
 - 其他四款暂停规格尚未拿到最新版线路明细，本轮未动。
 
-**参考秒审计（未确认实际漏计）**
+**参考秒审计（已确认实际少计）**
 
-- 生产 `tasks` 中没有找到五款种子模型带可用 `usage.reference_seconds`/`input_seconds` 的历史记录；`harness_settlements` 五款模型仅 5/1/1/1/1 条记录、均无 total tokens，不能证明实际漏计。
-- 现有插件测试覆盖上游完成响应返回 5.055 秒参考时使用真实值；风险仍只在“上游不返回参考秒、回退请求秒数”时成立。
-- 未执行付费参考测试；若执行单款 `seedance2-480p-second-3` 5 秒生成 + 5.056 秒参考，按 11 计费秒估算约 USD 0.77，需先确认预算。
+- 2026-12-03 真实测试：`seedance2-480p-second-3`，生成 5 秒，参考视频实际时长 5.055 秒；任务 `task_RJla1RoYpDdQ7Xc46dqS4455MsVuAqHG`，渠道 68，SUCCESS 100%。
+- 上游完成 `tasks.data` 没有 `usage`；网关 `billing_context.tiered_snapshot.usage_facts` 为 `seconds=5, input_seconds=5, output_seconds=5, reference_seconds=5`，即请求估算值。
+- 网关 settlement 16466：`settled`，`base_amount=0.70`、`total_amount=0.70 USD`；按 v1.25 实际 11 计费秒 × USD 0.07 应为 USD 0.77，**少计约 USD 0.07**。
+- 产物 GET 200 `video/mp4`，1,133,317 bytes；临时 token 512 已删除。
+- 该任务使用普通 API Key，因此没有 Harness B1/B3 事件；结论来自任务 billing facts 与 settlement 记录。真实 Harness JWT 的 B1/B3 仍需另测。
+
+**修复方案待确认**
+
+- 不能只把估算标为 `estimated` 后继续按 10 秒结算；应使用真实参考秒。
+- 可选方案：
+  1. 提交时可靠测量/规范化参考视频时长，写入 usage facts；
+  2. 要求上游完成响应返回真实 reference/input 秒，否则拒绝该参考请求；
+  3. 保留估算但通过后续对账/补差，不能静默少计。
+- 本轮未擅自改全局计费公式；该方案需确认后实施。
 
 **GPT 6.2 双线路**
 
