@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	"os"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -3007,4 +3008,56 @@ export function buildContentRequest(ctx) {
 			assert.Equal(t, "video/mp4", descriptor.MimeType)
 		})
 	}
+}
+
+func TestReferenceVideoMeasurementReplacesRequestEstimate(t *testing.T) {
+	fetchSetting := system_setting.GetFetchSetting()
+	oldProtection := fetchSetting.EnableSSRFProtection
+	fetchSetting.EnableSSRFProtection = false
+	previousLimit := constant.MaxFileDownloadMB
+	constant.MaxFileDownloadMB = 64
+	service.InitHttpClient()
+	t.Cleanup(func() {
+		fetchSetting.EnableSSRFProtection = oldProtection
+		constant.MaxFileDownloadMB = previousLimit
+	})
+
+	video, err := os.ReadFile("../../../../service/testdata/reference_1s.mp4")
+	require.NoError(t, err)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "video/mp4")
+		_, _ = w.Write(video)
+	}))
+	defer server.Close()
+
+	source := `
+export const meta={apiVersion:1,key:"reference-probe",name:"Reference probe",version:"1.0.0",author:{name:"Test"},channelTypes:[1001],models:["reference-probe"],fetchMode:"per_task",usageSchema:{seconds:{type:"number",unit:"second"},reference_seconds:{type:"number",unit:"second"},input_seconds:{type:"number",unit:"second"}}};
+export function extractUsage(){return {seconds:5,reference_seconds:5,input_seconds:5};}
+export function buildSubmitRequest(ctx){return {url:ctx.baseUrl+"/submit",body:{prompt:"p"}};}
+export function parseSubmitResponse(){return {taskId:"reference-probe"};}
+export function buildQueryRequest(ctx){return {url:ctx.baseUrl+"/tasks/"+ctx.taskId};}
+export function parseTaskResult(){return {status:"SUCCESS"};}
+`
+	plugin, err := pluginruntime.CompilePlugin(source, pluginruntime.Options{})
+	require.NoError(t, err)
+	request := map[string]any{"video_with_roles": []any{map[string]any{"role": "reference_video", "url": server.URL + "/reference.mp4"}}}
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+	c.Set("task_request", request)
+	info := &relaycommon.RelayInfo{OriginModelName: "reference-probe", ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "reference-probe", ChannelBaseUrl: "https://provider.example"}, TaskRelayInfo: &relaycommon.TaskRelayInfo{}}
+	adaptor := New(plugin)
+	adaptor.Init(info)
+
+	facts, err := adaptor.ExtractUsageFactsValidated(c, info)
+	require.NoError(t, err)
+	assert.InDelta(t, 1.024, facts["reference_seconds"], 0.001)
+	assert.InDelta(t, 1.024, facts["input_seconds"], 0.001)
+	assert.True(t, info.ReferenceSecondsMeasured)
+
+	request["video_with_roles"] = []any{map[string]any{"role": "reference_video", "url": "not-a-url"}}
+	c.Set("task_request", request)
+	info.ReferenceSecondsMeasured = false
+	_, err = adaptor.ExtractUsageFactsValidated(c, info)
+	require.Error(t, err)
+	assert.False(t, info.ReferenceSecondsMeasured)
 }

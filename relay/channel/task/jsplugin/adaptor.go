@@ -282,7 +282,60 @@ func (a *TaskAdaptor) ExtractUsageFactsValidated(c *gin.Context, info *relaycomm
 	if err != nil {
 		return nil, err
 	}
+	if err := measureReferenceVideoFacts(c, info, validated); err != nil {
+		return nil, err
+	}
 	return validated, nil
+}
+
+func measureReferenceVideoFacts(c *gin.Context, info *relaycommon.RelayInfo, facts map[string]any) error {
+	if c == nil || c.Request == nil || info == nil || len(facts) == 0 {
+		return nil
+	}
+	referenceSeconds, ok := usageNumber(facts["reference_seconds"])
+	if !ok || referenceSeconds <= 0 {
+		return nil
+	}
+	urls := referenceVideoURLs(c)
+	if len(urls) == 0 {
+		return fmt.Errorf("reference video duration is unavailable")
+	}
+	measured, err := service.MeasureReferenceVideoSeconds(c.Request.Context(), urls)
+	if err != nil {
+		return err
+	}
+	facts["reference_seconds"] = measured
+	facts["input_seconds"] = measured
+	info.ReferenceSecondsMeasured = true
+	return nil
+}
+
+func referenceVideoURLs(c *gin.Context) []string {
+	value, exists := c.Get("task_request")
+	if !exists {
+		return nil
+	}
+	body, ok := value.(map[string]any)
+	if !ok {
+		return nil
+	}
+	items, ok := body["video_with_roles"].([]any)
+	if !ok {
+		return nil
+	}
+	urls := make([]string, 0, len(items))
+	for _, item := range items {
+		object, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		role, _ := object["role"].(string)
+		rawURL, _ := object["url"].(string)
+		if role == "reference_video" && strings.TrimSpace(rawURL) != "" {
+			urls = append(urls, strings.TrimSpace(rawURL))
+		}
+	}
+	return urls
 }
 
 func (a *TaskAdaptor) AdjustBillingOnSubmit(info *relaycommon.RelayInfo, taskData []byte) map[string]float64 {

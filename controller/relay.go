@@ -660,6 +660,9 @@ func taskMediaFacts(relayInfo *relaycommon.RelayInfo, taskData []byte) string {
 			source := relaycommon.MediaFactSourceRequest
 			if parsed, err := decimal.NewFromString(quantity); err == nil && parsed.IsPositive() {
 				source = relaycommon.MediaFactSourceEstimated
+				if relayInfo.ReferenceSecondsMeasured {
+					source = relaycommon.MediaFactSourceObserved
+				}
 			}
 			_ = relayInfo.MediaFacts.SetQuantity(
 				relaycommon.MediaFactNameReferenceSeconds,

@@ -895,6 +895,22 @@ func TestTaskMediaFactsPreservesReferenceZeroAndSource(t *testing.T) {
 	assert.Equal(t, relaycommon.MediaFactSourceEstimated, reference.Source,
 		"a submit-side reference duration is a plugin estimate, not a measured request value")
 
+	measured := &relaycommon.RelayInfo{
+		MediaLedgerEnabled:       true,
+		RequestURLPath:           "/v1/videos",
+		ReferenceSecondsMeasured: true,
+		TieredBillingSnapshot: &billingexpr.BillingSnapshot{UsageFacts: map[string]any{
+			"seconds":           10,
+			"reference_seconds": 2,
+		}},
+	}
+	raw = taskMediaFacts(measured, []byte(`{"seconds":10}`))
+	reference = findFact(t, raw, relaycommon.MediaFactNameReferenceSeconds)
+	require.NotNil(t, reference.Quantity)
+	assert.Equal(t, "2", *reference.Quantity)
+	assert.Equal(t, relaycommon.MediaFactSourceObserved, reference.Source,
+		"server-measured reference duration is an observed fact")
+
 	explicitZero := &relaycommon.RelayInfo{
 		MediaLedgerEnabled: true,
 		RequestURLPath:     "/v1/videos",

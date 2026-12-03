@@ -187,6 +187,10 @@ type RelayInfo struct {
 	// from. It stays empty while the switch is off, which leaves the ledger
 	// byte-for-byte identical to the previous release.
 	MediaFacts MediaFacts
+	// ReferenceSecondsMeasured is set when the submitted reference video
+	// duration was measured by the gateway. It distinguishes an observed
+	// duration from the plugin's request-side estimate in B1.
+	ReferenceSecondsMeasured bool
 	// ImageRequestCount is the effective quantity sent on the current attempt;
 	// ImageQuotaBeforeGroup is the frozen legacy estimate before request ratios.
 	ImageRequestCount     int

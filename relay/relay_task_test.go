@@ -24,6 +24,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -1131,4 +1132,53 @@ export function extractUsage() { return {seconds:2}; }
 			assert.Equal(t, tc.expressions["retry-b::declared-model"], info.TieredBillingSnapshot.ExprString)
 		})
 	}
+}
+
+func TestRelayTaskSubmitRejectsUnmeasurableReferenceBeforeReservation(t *testing.T) {
+	fetchSetting := system_setting.GetFetchSetting()
+	oldProtection := fetchSetting.EnableSSRFProtection
+	fetchSetting.EnableSSRFProtection = false
+	previousLimit := constant.MaxFileDownloadMB
+	constant.MaxFileDownloadMB = 64
+	service.InitHttpClient()
+	t.Cleanup(func() {
+		fetchSetting.EnableSSRFProtection = oldProtection
+		constant.MaxFileDownloadMB = previousLimit
+	})
+
+	saveBillingConfig(t)
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"billing_setting.billing_mode": `{"declared-model":"tiered_expr"}`,
+		"billing_setting.billing_expr": `{"declared-model":"tier(\"ref\", u(\"reference_seconds\") + u(\"seconds\"))"}`,
+	}))
+
+	const source = `
+export const meta={apiVersion:1,key:"reference-reject",name:"Reference reject",version:"1.0.0",author:{name:"Test"},models:["declared-model"],fetchMode:"per_task",usageSchema:{seconds:{type:"number",unit:"second"},reference_seconds:{type:"number",unit:"second"}}};
+export function extractUsage(){return {seconds:5,reference_seconds:5};}
+export function buildSubmitRequest(ctx){return {url:ctx.baseUrl+"/submit",body:{prompt:"p"},action:"text_to_video"};}
+export function parseSubmitResponse(){return {taskId:"never-submitted"};}
+export function buildQueryRequest(){return {url:ctx.baseUrl+"/query"};}
+export function parseTaskResult(){return {status:"SUCCESS"};}
+`
+	c, info := newTaskSubmitContext(t, "declared-model", "")
+	c.Set("task_request", map[string]any{
+		"prompt": "p",
+		"video_with_roles": []any{
+			map[string]any{"role": "reference_video", "url": "not-a-url"},
+		},
+	})
+	c.Set("group", "default")
+	info.UserGroup, info.UsingGroup = "default", "default"
+	info.OriginModelName = "declared-model"
+	billing := &imageReservation{limit: 1 << 30}
+	info.Billing = billing
+	pinMappingOrderPlugin(t, c, source)
+
+	result, taskErr := RelayTaskSubmit(c, info)
+	require.Nil(t, result)
+	require.NotNil(t, taskErr)
+	assert.Equal(t, "plugin_usage_invalid", taskErr.Code)
+	assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
+	assert.Zero(t, billing.held, "a reference that cannot be measured must not reserve quota")
+	assert.Nil(t, info.TieredBillingSnapshot)
 }
