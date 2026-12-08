@@ -30,6 +30,36 @@ func TestSupportRolePermissions(t *testing.T) {
 	if !RoleHasPermission(RoleSupportUser, PermissionAgentBalanceAdjust) {
 		t.Fatalf("support role should adjust agent rebate balance")
 	}
+	if !RoleHasPermission(RoleSupportUser, PermissionErrorLogRead) {
+		t.Fatalf("support role should read error logs")
+	}
+	if !RoleHasPermission(RoleAdminUser, PermissionErrorLogRead) {
+		t.Fatalf("admin role should read error logs")
+	}
+	if !RoleHasPermission(RoleRootUser, PermissionErrorLogRead) {
+		t.Fatalf("root role should read error logs")
+	}
+	if !RoleHasPermission(RoleSupportUser, PermissionErrorLogHandle) {
+		t.Fatalf("support role should handle error logs")
+	}
+	if !RoleHasPermission(RoleAdminUser, PermissionErrorLogHandle) {
+		t.Fatalf("admin role should handle error logs")
+	}
+	if !RoleHasPermission(RoleRootUser, PermissionErrorLogHandle) {
+		t.Fatalf("root role should handle error logs")
+	}
+	if RoleHasPermission(RoleCommonUser, PermissionErrorLogHandle) {
+		t.Fatalf("common role should not handle error logs")
+	}
+	if RoleHasPermission(RoleGuestUser, PermissionErrorLogHandle) {
+		t.Fatalf("guest role should not handle error logs")
+	}
+	if RoleHasPermission(RoleCommonUser, PermissionErrorLogRead) {
+		t.Fatalf("common role should not read error logs")
+	}
+	if RoleHasPermission(RoleGuestUser, PermissionErrorLogRead) {
+		t.Fatalf("guest role should not read error logs")
+	}
 	if RoleHasPermission(RoleSupportUser, "admin.full_access") {
 		t.Fatalf("support role should not receive unknown permissions")
 	}

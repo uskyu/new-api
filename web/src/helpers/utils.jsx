@@ -47,6 +47,8 @@ export const PERMISSIONS = {
   AGENT_BALANCE_ADJUST: 'agent.balance.adjust',
   SUPPORT_REPLY: 'support.reply',
   SUPPORT_MANAGE: 'support.manage',
+  ERROR_LOG_READ: 'log.error.read',
+  ERROR_LOG_HANDLE: 'log.error.handle',
 };
 
 const rolePermissions = {
@@ -60,6 +62,8 @@ const rolePermissions = {
     [PERMISSIONS.AGENT_BALANCE_ADJUST]: true,
     [PERMISSIONS.SUPPORT_REPLY]: true,
     [PERMISSIONS.SUPPORT_MANAGE]: true,
+    [PERMISSIONS.ERROR_LOG_READ]: true,
+    [PERMISSIONS.ERROR_LOG_HANDLE]: true,
   },
   [USER_ROLES.ADMIN]: {
     [PERMISSIONS.REDEMPTION_READ]: true,
@@ -72,6 +76,8 @@ const rolePermissions = {
     [PERMISSIONS.AGENT_BALANCE_ADJUST]: true,
     [PERMISSIONS.SUPPORT_REPLY]: true,
     [PERMISSIONS.SUPPORT_MANAGE]: true,
+    [PERMISSIONS.ERROR_LOG_READ]: true,
+    [PERMISSIONS.ERROR_LOG_HANDLE]: true,
   },
   [USER_ROLES.ROOT]: {
     [PERMISSIONS.REDEMPTION_READ]: true,
@@ -84,6 +90,8 @@ const rolePermissions = {
     [PERMISSIONS.AGENT_BALANCE_ADJUST]: true,
     [PERMISSIONS.SUPPORT_REPLY]: true,
     [PERMISSIONS.SUPPORT_MANAGE]: true,
+    [PERMISSIONS.ERROR_LOG_READ]: true,
+    [PERMISSIONS.ERROR_LOG_HANDLE]: true,
   },
 };
 

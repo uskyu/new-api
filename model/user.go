@@ -58,11 +58,35 @@ type SupportManagedUser struct {
 	Id                 int    `json:"id"`
 	Username           string `json:"username"`
 	DisplayName        string `json:"display_name"`
+	Email              string `json:"email"`
+	Status             int    `json:"status"`
+	Group              string `json:"group"`
 	Quota              int    `json:"quota"`
 	UsedQuota          int    `json:"used_quota"`
+	RequestCount       int    `json:"request_count"`
+	CreatedAt          int64  `json:"created_at"`
+	LastAPIActivityAt  int64  `json:"last_api_activity_at"`
+	Remark             string `json:"remark"`
 	InviterId          int    `json:"inviter_id"`
 	InviterUsername    string `json:"inviter_username"`
 	InviterDisplayName string `json:"inviter_display_name"`
+}
+
+// supportManagedUserGroupColumn returns the quoted group column name. It
+// falls back to the current database flag when commonGroupCol has not been
+// initialized yet (for example in tests).
+func supportManagedUserGroupColumn() string {
+	if commonGroupCol != "" {
+		return commonGroupCol
+	}
+	if common.UsingPostgreSQL {
+		return `"group"`
+	}
+	return "`group`"
+}
+
+func supportManagedUserSelectColumns() string {
+	return "users.id, users.username, users.display_name, users.email, users.status, users.quota, users.used_quota, users.request_count, users." + supportManagedUserGroupColumn() + ", users.created_at, users.last_api_activity_at, users.remark, users.inviter_id, COALESCE(inviter.username, '') AS inviter_username, COALESCE(inviter.display_name, '') AS inviter_display_name"
 }
 
 func (user *User) ToBaseUser() *UserBase {
@@ -152,6 +176,7 @@ func generateDefaultSidebarConfigForRole(userRole int) string {
 			"user":       true,
 			"agent":      true,
 			"setting":    false,
+			"error_logs": true,
 		}
 	} else if userRole == common.RoleAdminUser {
 		// 管理员可以访问管理员区域，但不能访问系统设置
@@ -162,6 +187,7 @@ func generateDefaultSidebarConfigForRole(userRole int) string {
 			"redemption": true,
 			"user":       true,
 			"setting":    false, // 管理员不能访问系统设置
+			"error_logs": true,
 		}
 	} else if userRole == common.RoleRootUser {
 		// 超级管理员可以访问所有功能
@@ -172,6 +198,7 @@ func generateDefaultSidebarConfigForRole(userRole int) string {
 			"redemption": true,
 			"user":       true,
 			"setting":    true,
+			"error_logs": true,
 		}
 	}
 	// 普通用户不包含admin区域
@@ -335,7 +362,7 @@ func GetSupportManageUsers(pageInfo *common.PageInfo) (users []*SupportManagedUs
 		tx.Rollback()
 		return nil, 0, err
 	}
-	if err = query.Select("users.id, users.username, users.display_name, users.quota, users.used_quota, users.inviter_id, COALESCE(inviter.username, '') AS inviter_username, COALESCE(inviter.display_name, '') AS inviter_display_name").Order("users.id desc").Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Scan(&users).Error; err != nil {
+	if err = query.Select(supportManagedUserSelectColumns()).Order("users.id desc").Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Scan(&users).Error; err != nil {
 		tx.Rollback()
 		return nil, 0, err
 	}
@@ -378,7 +405,7 @@ func SearchSupportManageUsers(keyword string, startIdx int, num int) ([]*Support
 		tx.Rollback()
 		return nil, 0, err
 	}
-	if err := query.Select("users.id, users.username, users.display_name, users.quota, users.used_quota, users.inviter_id, COALESCE(inviter.username, '') AS inviter_username, COALESCE(inviter.display_name, '') AS inviter_display_name").Order("users.id desc").Limit(num).Offset(startIdx).Scan(&users).Error; err != nil {
+	if err := query.Select(supportManagedUserSelectColumns()).Order("users.id desc").Limit(num).Offset(startIdx).Scan(&users).Error; err != nil {
 		tx.Rollback()
 		return nil, 0, err
 	}
@@ -395,7 +422,7 @@ func GetSupportManageUserById(id int) (*SupportManagedUser, error) {
 	user := SupportManagedUser{}
 	err := DB.Model(&User{}).
 		Joins("LEFT JOIN users AS inviter ON inviter.id = users.inviter_id").
-		Select("users.id, users.username, users.display_name, users.quota, users.used_quota, users.inviter_id, COALESCE(inviter.username, '') AS inviter_username, COALESCE(inviter.display_name, '') AS inviter_display_name").
+		Select(supportManagedUserSelectColumns()).
 		Where("users.id = ? AND users.role = ?", id, common.RoleCommonUser).
 		First(&user).Error
 	return &user, err

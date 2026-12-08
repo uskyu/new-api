@@ -90,6 +90,8 @@ func CoreSchemaModels() []interface{} {
 		&SupportConversation{},
 		&SupportMessage{},
 		&SupportMessageAttachment{},
+		&ErrorUserHandlingState{},
+		&ErrorUserHandlingHistory{},
 	}
 }
 

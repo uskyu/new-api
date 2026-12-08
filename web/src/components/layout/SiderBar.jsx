@@ -59,6 +59,7 @@ const routerMap = {
   playground: '/console/playground',
   personal: '/console/personal',
   support: '/console/support',
+  error_logs: '/console/error-logs',
 };
 
 const SiderBar = ({ onNavigate = () => {} }) => {
@@ -220,6 +221,12 @@ const SiderBar = ({ onNavigate = () => {} }) => {
         itemKey: 'support',
         to: '/console/support',
         className: can(PERMISSIONS.SUPPORT_REPLY) ? '' : 'tableHiddle',
+      },
+      {
+        text: t('错误处理'),
+        itemKey: 'error_logs',
+        to: '/error-logs',
+        className: can(PERMISSIONS.ERROR_LOG_READ) ? '' : 'tableHiddle',
       },
       {
         text: t('系统设置'),

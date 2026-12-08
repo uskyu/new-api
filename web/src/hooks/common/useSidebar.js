@@ -64,6 +64,7 @@ export const DEFAULT_ADMIN_CONFIG = {
     marketplace_permission: true,
     setting: true,
     support: true,
+    error_logs: true,
   },
 };
 
@@ -152,7 +153,8 @@ export const useSidebar = () => {
         if (
           capabilities[PERMISSIONS.REDEMPTION_READ] ||
           capabilities[PERMISSIONS.USER_QUOTA_DECREASE] ||
-          capabilities[PERMISSIONS.AGENT_DOWNLINE_ASSIGN]
+          capabilities[PERMISSIONS.AGENT_DOWNLINE_ASSIGN] ||
+          capabilities[PERMISSIONS.ERROR_LOG_READ]
         ) {
           config = {
             ...config,
@@ -167,6 +169,9 @@ export const useSidebar = () => {
                 : {}),
               ...(capabilities[PERMISSIONS.AGENT_DOWNLINE_ASSIGN]
                 ? { agent: true }
+                : {}),
+              ...(capabilities[PERMISSIONS.ERROR_LOG_READ]
+                ? { error_logs: true }
                 : {}),
             },
           };

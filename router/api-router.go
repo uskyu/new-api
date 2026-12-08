@@ -342,8 +342,11 @@ func SetApiRouter(router *gin.Engine) {
 			supportRoute.GET("/users", controller.GetSupportUsers)
 			supportRoute.GET("/users/search", controller.SearchSupportUsers)
 			supportRoute.GET("/users/:id", controller.GetSupportUser)
+			supportRoute.GET("/users/:id/redemptions", controller.GetSupportUserRedemptionBills)
 			supportRoute.POST("/users/:id/quota/adjust", controller.SupportAdjustUserQuota)
 			supportRoute.POST("/users/:id/quota/decrease", controller.SupportDecreaseUserQuota)
+			supportRoute.POST("/error-users/:user_id/handle", middleware.PermissionAuth(common.PermissionErrorLogHandle), controller.HandleErrorUser)
+			supportRoute.GET("/error-users/:user_id/handling", middleware.PermissionAuth(common.PermissionErrorLogRead), controller.GetErrorUserHandling)
 		}
 		apiRouter.GET("/support/appearance", controller.GetSupportChatAppearance)
 		supportChatRoute := apiRouter.Group("/support")
@@ -383,6 +386,8 @@ func SetApiRouter(router *gin.Engine) {
 		logRoute.GET("/search", middleware.AdminAuth(), controller.SearchAllLogs)
 		logRoute.GET("/self", middleware.UserAuth(), controller.GetUserLogs)
 		logRoute.GET("/self/search", middleware.UserAuth(), middleware.SearchRateLimit(), controller.SearchUserLogs)
+		logRoute.GET("/errors", middleware.PermissionAuth(common.PermissionErrorLogRead), controller.GetErrorLogs)
+		logRoute.GET("/errors/grouped", middleware.PermissionAuth(common.PermissionErrorLogRead), controller.GetGroupedErrorLogs)
 
 		dataRoute := apiRouter.Group("/data")
 		dataRoute.GET("/", middleware.AdminAuth(), controller.GetAllQuotaDates)

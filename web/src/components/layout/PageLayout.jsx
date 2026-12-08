@@ -56,6 +56,7 @@ const PageLayout = () => {
     '/console/ai-ecommerce-template',
     '/console/channel',
     '/console/log',
+    '/console/error-logs',
     '/console/redemption',
     '/console/user',
     '/console/token',

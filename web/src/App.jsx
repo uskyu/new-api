@@ -82,6 +82,7 @@ const AIImageLogs = lazy(() => import('./pages/AIImageLogs'));
 const AIVideoLogs = lazy(() => import('./pages/AIVideoLogs'));
 const Analytics = lazy(() => import('./pages/Analytics'));
 const QuickLogin = lazy(() => import('./pages/QuickLogin'));
+const ErrorLogs = lazy(() => import('./pages/ErrorLogs'));
 
 function DynamicOAuth2Callback() {
   const { provider } = useParams();
@@ -287,6 +288,16 @@ function App() {
           element={
             <PermissionRoute permission={PERMISSIONS.SUPPORT_REPLY}>
               <Support />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path='/console/error-logs'
+          element={
+            <PermissionRoute permission={PERMISSIONS.ERROR_LOG_READ}>
+              <Suspense fallback={<Loading></Loading>} key={location.pathname}>
+                <ErrorLogs />
+              </Suspense>
             </PermissionRoute>
           }
         />

@@ -52,3 +52,22 @@ func GetUserRedemptionBillsByAdmin(c *gin.Context) {
 	bills, total, err := model.GetAllRedemptionBillsByUser(userId, c.Query("keyword"), pageInfo)
 	respondRedemptionBills(c, bills, total, pageInfo, err)
 }
+
+// GetSupportUserRedemptionBills returns the used redemption codes of an
+// ordinary user for the support workbench, with the full code visible.
+func GetSupportUserRedemptionBills(c *gin.Context) {
+	userId, err := strconv.Atoi(c.Param("id"))
+	if err != nil || userId <= 0 {
+		common.ApiErrorMsg(c, "无效的用户 ID")
+		return
+	}
+	// Only ordinary users are managed by the support workbench.
+	if _, err = model.GetSupportManageUserById(userId); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+
+	pageInfo := common.GetPageQuery(c)
+	bills, total, err := model.GetAllRedemptionBillsByUserWithFullCode(userId, c.Query("keyword"), pageInfo)
+	respondRedemptionBills(c, bills, total, pageInfo, err)
+}

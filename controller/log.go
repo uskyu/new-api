@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -30,6 +31,111 @@ func GetAllLogs(c *gin.Context) {
 	pageInfo.SetItems(logs)
 	common.ApiSuccess(c, pageInfo)
 	return
+}
+
+// errorLogQueryParams are the shared filters for the error log list and
+// grouped-by-user endpoints.
+type errorLogQueryParams struct {
+	StartTimestamp int64
+	EndTimestamp   int64
+	Username       string
+	TokenName      string
+	ModelName      string
+	Channel        int
+	Group          string
+	RequestId      string
+	Keyword        string
+	UserId         int
+}
+
+// parseErrorLogQuery parses error log filters. UserId defaults to -1 (no
+// filter); an explicit user_id=0 filters system errors, so the presence of the
+// query parameter must not be confused with an absent value.
+func parseErrorLogQuery(c *gin.Context) (*errorLogQueryParams, error) {
+	params := &errorLogQueryParams{UserId: -1}
+	params.StartTimestamp, _ = strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
+	params.EndTimestamp, _ = strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
+	params.Username = c.Query("username")
+	params.TokenName = c.Query("token_name")
+	params.ModelName = c.Query("model_name")
+	params.Channel, _ = strconv.Atoi(c.Query("channel"))
+	params.Group = c.Query("group")
+	params.RequestId = c.Query("request_id")
+	params.Keyword = c.Query("keyword")
+	if rawUserId := c.Query("user_id"); rawUserId != "" {
+		userId, err := strconv.Atoi(rawUserId)
+		if err != nil || userId < 0 {
+			return nil, errors.New("无效的用户 ID")
+		}
+		params.UserId = userId
+	}
+	return params, nil
+}
+
+// GetErrorLogs lists error logs for the support workbench. The log type is
+// always LogTypeError and the request "type" parameter is intentionally ignored.
+func GetErrorLogs(c *gin.Context) {
+	pageInfo := common.GetPageQuery(c)
+	params, err := parseErrorLogQuery(c)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	logs, total, err := model.GetErrorLogs(params.StartTimestamp, params.EndTimestamp, params.ModelName, params.Username, params.TokenName, params.UserId, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), params.Channel, params.Group, params.RequestId, params.Keyword)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if c.GetInt("role") == common.RoleSupportUser {
+		sanitizeErrorLogsForSupport(logs)
+	}
+	pageInfo.SetTotal(int(total))
+	pageInfo.SetItems(logs)
+	common.ApiSuccess(c, pageInfo)
+	return
+}
+
+// GetGroupedErrorLogs lists error logs grouped by user for the support
+// workbench. total is the number of matching user groups.
+func GetGroupedErrorLogs(c *gin.Context) {
+	pageInfo := common.GetPageQuery(c)
+	params, err := parseErrorLogQuery(c)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	groups, total, err := model.GetGroupedErrorLogs(params.StartTimestamp, params.EndTimestamp, params.ModelName, params.Username, params.TokenName, params.UserId, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), params.Channel, params.Group, params.RequestId, params.Keyword)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	pageInfo.SetTotal(int(total))
+	pageInfo.SetItems(groups)
+	common.ApiSuccess(c, pageInfo)
+	return
+}
+
+var supportErrorLogOtherFields = []string{"error_type", "error_code", "status_code", "request_path"}
+
+// sanitizeErrorLogsForSupport removes backend-only fields from error logs that
+// are visible to the support role.
+func sanitizeErrorLogsForSupport(logs []*model.Log) {
+	for _, log := range logs {
+		log.Ip = ""
+		log.ChannelId = 0
+		log.ChannelName = ""
+
+		otherMap, err := common.StrToMap(log.Other)
+		filtered := make(map[string]interface{}, len(supportErrorLogOtherFields))
+		if err == nil {
+			for _, field := range supportErrorLogOtherFields {
+				if value, ok := otherMap[field]; ok {
+					filtered[field] = value
+				}
+			}
+		}
+		log.Other = common.MapToJsonStr(filtered)
+	}
 }
 
 func GetUserLogs(c *gin.Context) {

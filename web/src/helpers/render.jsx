@@ -79,6 +79,7 @@ import {
   CalendarClock,
   Eye,
   Video,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   SiAtlassian,
@@ -160,6 +161,8 @@ export function getLucideIcon(key, selected = false) {
       return <Server {...commonProps} color={iconColor} />;
     case 'subscription':
       return <CalendarClock {...commonProps} color={iconColor} />;
+    case 'error_logs':
+      return <AlertTriangle {...commonProps} color={iconColor} />;
     case 'setting':
       return <Settings {...commonProps} color={iconColor} />;
     default:

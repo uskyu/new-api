@@ -81,6 +81,35 @@ func TestRedemptionBillQuerySQLite(t *testing.T) {
 	runRedemptionBillQueryTest(t, TestDBDialectSQLite)
 }
 
+func TestRedemptionBillFullCodeByUser(t *testing.T) {
+	setupAgentTestDB(t, TestDBDialectSQLite)
+
+	suffix := common.GetRandomString(6)
+	user := createAgentTestUser(t, "fullcode_target_"+suffix, "FCT"+suffix)
+	otherUser := createAgentTestUser(t, "fullcode_other_"+suffix, "FCO"+suffix)
+	now := common.GetTimestamp()
+	targetKey := common.GetRandomString(32)
+	otherKey := common.GetRandomString(32)
+	unusedKey := common.GetRandomString(32)
+
+	redemptions := []Redemption{
+		{Key: targetKey, Name: "target-" + suffix, Quota: 100, Status: common.RedemptionCodeStatusUsed, UsedUserId: user.Id, RedeemedTime: now},
+		{Key: otherKey, Name: "other-" + suffix, Quota: 200, Status: common.RedemptionCodeStatusUsed, UsedUserId: otherUser.Id, RedeemedTime: now},
+		{Key: unusedKey, Name: "unused-" + suffix, Quota: 300, Status: common.RedemptionCodeStatusEnabled, UsedUserId: user.Id},
+	}
+	require.NoError(t, DB.Create(&redemptions).Error)
+
+	pageInfo := &common.PageInfo{Page: 1, PageSize: 10}
+	bills, total, err := GetAllRedemptionBillsByUserWithFullCode(user.Id, "", pageInfo)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, total)
+	require.Len(t, bills, 1)
+	require.Equal(t, targetKey, bills[0].Code)
+	require.Equal(t, user.Id, bills[0].UserId)
+	require.NotEqual(t, otherKey, bills[0].Code)
+	require.NotEqual(t, unusedKey, bills[0].Code)
+}
+
 func TestRedemptionBillQueryMySQL(t *testing.T) {
 	if os.Getenv("TEST_MYSQL_DSN") == "" {
 		t.Skip("TEST_MYSQL_DSN is not set")

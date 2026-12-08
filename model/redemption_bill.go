@@ -25,13 +25,10 @@ func maskRedemptionBillCode(code string) string {
 }
 
 func redemptionNamePrefix(keyword string) string {
-	keyword = strings.ReplaceAll(keyword, "!", "!!")
-	keyword = strings.ReplaceAll(keyword, "%", "!%")
-	keyword = strings.ReplaceAll(keyword, "_", "!_")
-	return keyword + "%"
+	return escapeLikeLiteral(keyword) + "%"
 }
 
-func queryRedemptionBills(userId int, cutoff int64, keyword string, pageInfo *common.PageInfo) (bills []*RedemptionBill, total int64, err error) {
+func queryRedemptionBills(userId int, cutoff int64, keyword string, pageInfo *common.PageInfo, maskCode bool) (bills []*RedemptionBill, total int64, err error) {
 	tx := DB.Begin()
 	if tx.Error != nil {
 		return nil, 0, tx.Error
@@ -81,11 +78,15 @@ func queryRedemptionBills(userId int, cutoff int64, keyword string, pageInfo *co
 
 	bills = make([]*RedemptionBill, 0, len(rows))
 	for _, row := range rows {
+		code := row.Key
+		if maskCode {
+			code = maskRedemptionBillCode(row.Key)
+		}
 		bills = append(bills, &RedemptionBill{
 			Id:           row.Id,
 			UserId:       row.UsedUserId,
 			Name:         row.Name,
-			Code:         maskRedemptionBillCode(row.Key),
+			Code:         code,
 			Quota:        row.Quota,
 			RedeemedTime: row.RedeemedTime,
 		})
@@ -94,13 +95,20 @@ func queryRedemptionBills(userId int, cutoff int64, keyword string, pageInfo *co
 }
 
 func GetRecentUserRedemptionBills(userId int, keyword string, pageInfo *common.PageInfo) ([]*RedemptionBill, int64, error) {
-	return queryRedemptionBills(userId, topUpQueryCutoff(), keyword, pageInfo)
+	return queryRedemptionBills(userId, topUpQueryCutoff(), keyword, pageInfo, true)
 }
 
 func GetAllRedemptionBills(keyword string, pageInfo *common.PageInfo) ([]*RedemptionBill, int64, error) {
-	return queryRedemptionBills(0, 0, keyword, pageInfo)
+	return queryRedemptionBills(0, 0, keyword, pageInfo, true)
 }
 
 func GetAllRedemptionBillsByUser(userId int, keyword string, pageInfo *common.PageInfo) ([]*RedemptionBill, int64, error) {
-	return queryRedemptionBills(userId, 0, keyword, pageInfo)
+	return queryRedemptionBills(userId, 0, keyword, pageInfo, true)
+}
+
+// GetAllRedemptionBillsByUserWithFullCode returns used redemption bills for a
+// single user without masking the code. Callers must validate that the target
+// user is allowed to be inspected (role common user) before calling it.
+func GetAllRedemptionBillsByUserWithFullCode(userId int, keyword string, pageInfo *common.PageInfo) ([]*RedemptionBill, int64, error) {
+	return queryRedemptionBills(userId, 0, keyword, pageInfo, false)
 }

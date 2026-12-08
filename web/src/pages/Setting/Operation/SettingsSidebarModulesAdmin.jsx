@@ -78,6 +78,7 @@ export default function SettingsSidebarModulesAdmin(props) {
       marketplace_permission: true,
       setting: true,
       support: true,
+      error_logs: true,
     },
   });
 
@@ -150,6 +151,7 @@ export default function SettingsSidebarModulesAdmin(props) {
         marketplace_permission: true,
         setting: true,
         support: true,
+        error_logs: true,
       },
     };
     setSidebarModulesAdmin(defaultModules);
@@ -249,6 +251,7 @@ export default function SettingsSidebarModulesAdmin(props) {
             marketplace_permission: true,
             setting: true,
             support: true,
+            error_logs: true,
           },
         };
         setSidebarModulesAdmin(defaultModules);
@@ -377,6 +380,11 @@ export default function SettingsSidebarModulesAdmin(props) {
           key: 'support',
           title: t('客服工作台'),
           description: t('客服会话'),
+        },
+        {
+          key: 'error_logs',
+          title: t('错误处理'),
+          description: t('按用户归类的错误日志与用户/卡密查询'),
         },
         {
           key: 'setting',

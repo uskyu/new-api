@@ -18,12 +18,15 @@ func ensureAgentTestTables(t *testing.T) {
 	require.NotNil(t, db)
 	require.NoError(t, db.AutoMigrate(&User{}, &TopUp{}, &AgentRebateGroup{}, &AgentProfile{}, &AgentPromoLink{}, &AgentRebateRecord{}, &AgentRedemptionRebateRecord{}, &Redemption{}))
 	require.NoError(t, db.AutoMigrate(&AgentRebateAdjustment{}, &AgentRelationship{}, &AgentUpgradeRequest{}, &AgentWithdrawAccount{}, &AgentWithdrawRequest{}, &AgentBalanceLedger{}, &Log{}))
+	require.NoError(t, db.AutoMigrate(&ErrorUserHandlingState{}, &ErrorUserHandlingHistory{}))
 	t.Cleanup(func() {
 		if db == nil {
 			return
 		}
 		session := db.Session(&gorm.Session{AllowGlobalUpdate: true})
 		_ = session.Delete(&Log{}).Error
+		_ = session.Delete(&ErrorUserHandlingHistory{}).Error
+		_ = session.Delete(&ErrorUserHandlingState{}).Error
 		_ = session.Delete(&AgentBalanceLedger{}).Error
 		_ = session.Delete(&AgentWithdrawRequest{}).Error
 		_ = session.Delete(&AgentWithdrawAccount{}).Error

@@ -32,6 +32,16 @@ func applyExplicitLogTextFilter(tx *gorm.DB, column string, value string) (*gorm
 	return tx.Where(column+" = ?", value), nil
 }
 
+// escapeLikeLiteral escapes LIKE wildcards so user input is matched literally.
+// "!" is used as the ESCAPE character because it works consistently on
+// SQLite, MySQL and PostgreSQL.
+func escapeLikeLiteral(value string) string {
+	value = strings.ReplaceAll(value, "!", "!!")
+	value = strings.ReplaceAll(value, "%", "!%")
+	value = strings.ReplaceAll(value, "_", "!_")
+	return value
+}
+
 type Log struct {
 	Id                int    `json:"id" gorm:"index:idx_created_at_id,priority:1;index:idx_user_id_id,priority:2"`
 	UserId            int    `json:"user_id" gorm:"index;index:idx_user_id_id,priority:1"`
@@ -308,6 +318,15 @@ func GetAllLogs(logType int, startTimestamp int64, endTimestamp int64, modelName
 		return nil, 0, err
 	}
 
+	if err = fillLogChannelNames(logs); err != nil {
+		return logs, total, err
+	}
+
+	return logs, total, err
+}
+
+// fillLogChannelNames resolves channel_id to channel_name for log rows.
+func fillLogChannelNames(logs []*Log) error {
 	channelIds := types.NewSet[int]()
 	for _, log := range logs {
 		if log.ChannelId != 0 {
@@ -315,43 +334,160 @@ func GetAllLogs(logType int, startTimestamp int64, endTimestamp int64, modelName
 		}
 	}
 
-	if channelIds.Len() > 0 {
-		var channels []struct {
-			Id   int    `gorm:"column:id"`
-			Name string `gorm:"column:name"`
-		}
-		if common.MemoryCacheEnabled {
-			// Cache get channel
-			for _, channelId := range channelIds.Items() {
-				if cacheChannel, err := CacheGetChannel(channelId); err == nil {
-					channels = append(channels, struct {
-						Id   int    `gorm:"column:id"`
-						Name string `gorm:"column:name"`
-					}{
-						Id:   channelId,
-						Name: cacheChannel.Name,
-					})
-				}
-			}
-		} else {
-			// Bulk query channels from DB
-			if err = DB.Table("channels").Select("id, name").Where("id IN ?", channelIds.Items()).Find(&channels).Error; err != nil {
-				return logs, total, err
-			}
-		}
-		channelMap := make(map[int]string, len(channels))
-		for _, channel := range channels {
-			channelMap[channel.Id] = channel.Name
-		}
-		for i := range logs {
-			logs[i].ChannelName = channelMap[logs[i].ChannelId]
-		}
+	if channelIds.Len() == 0 {
+		return nil
 	}
 
-	return logs, total, err
+	var channels []struct {
+		Id   int    `gorm:"column:id"`
+		Name string `gorm:"column:name"`
+	}
+	if common.MemoryCacheEnabled {
+		// Cache get channel
+		for _, channelId := range channelIds.Items() {
+			if cacheChannel, err := CacheGetChannel(channelId); err == nil {
+				channels = append(channels, struct {
+					Id   int    `gorm:"column:id"`
+					Name string `gorm:"column:name"`
+				}{
+					Id:   channelId,
+					Name: cacheChannel.Name,
+				})
+			}
+		}
+	} else {
+		// Bulk query channels from DB
+		if err := DB.Table("channels").Select("id, name").Where("id IN ?", channelIds.Items()).Find(&channels).Error; err != nil {
+			return err
+		}
+	}
+	channelMap := make(map[int]string, len(channels))
+	for _, channel := range channels {
+		channelMap[channel.Id] = channel.Name
+	}
+	for i := range logs {
+		logs[i].ChannelName = channelMap[logs[i].ChannelId]
+	}
+	return nil
 }
 
 const logSearchCountLimit = 10000
+
+// applyErrorLogFilters builds the shared filter chain for error log queries.
+// userId >= 0 filters by the target user; -1 means no user filter.
+func applyErrorLogFilters(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, channel int, group string, requestId string, keyword string) (*gorm.DB, error) {
+	tx := LOG_DB.Model(&Log{}).Where("logs.type = ?", LogTypeError)
+
+	var err error
+	if tx, err = applyExplicitLogTextFilter(tx, "logs.model_name", modelName); err != nil {
+		return nil, err
+	}
+	if tx, err = applyExplicitLogTextFilter(tx, "logs.username", username); err != nil {
+		return nil, err
+	}
+	if tokenName != "" {
+		tx = tx.Where("logs.token_name = ?", tokenName)
+	}
+	if userId >= 0 {
+		tx = tx.Where("logs.user_id = ?", userId)
+	}
+	if requestId != "" {
+		tx = tx.Where("logs.request_id = ?", requestId)
+	}
+	if startTimestamp != 0 {
+		tx = tx.Where("logs.created_at >= ?", startTimestamp)
+	}
+	if endTimestamp != 0 {
+		tx = tx.Where("logs.created_at <= ?", endTimestamp)
+	}
+	if channel != 0 {
+		tx = tx.Where("logs.channel_id = ?", channel)
+	}
+	if group != "" {
+		tx = tx.Where("logs."+logGroupCol+" = ?", group)
+	}
+	if keyword = strings.TrimSpace(keyword); keyword != "" {
+		pattern := "%" + escapeLikeLiteral(keyword) + "%"
+		tx = tx.Where(
+			"(logs.username LIKE ? ESCAPE '!' OR logs.model_name LIKE ? ESCAPE '!' OR logs.request_id LIKE ? ESCAPE '!' OR logs.content LIKE ? ESCAPE '!')",
+			pattern, pattern, pattern, pattern,
+		)
+	}
+	return tx, nil
+}
+
+// GetErrorLogs returns error logs only. The log type is always forced to
+// LogTypeError regardless of caller input.
+func GetErrorLogs(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, startIdx int, num int, channel int, group string, requestId string, keyword string) (logs []*Log, total int64, err error) {
+	tx, err := applyErrorLogFilters(startTimestamp, endTimestamp, modelName, username, tokenName, userId, channel, group, requestId, keyword)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	err = tx.Count(&total).Error
+	if err != nil {
+		return nil, 0, err
+	}
+	err = tx.Order("logs.created_at DESC, logs.id DESC").Limit(num).Offset(startIdx).Find(&logs).Error
+	if err != nil {
+		return nil, 0, err
+	}
+
+	if err = fillLogChannelNames(logs); err != nil {
+		return logs, total, err
+	}
+	return logs, total, nil
+}
+
+type ErrorLogGroup struct {
+	UserId               int    `json:"user_id" gorm:"column:user_id"`
+	Username             string `json:"username" gorm:"column:username"`
+	ErrorCount           int64  `json:"error_count" gorm:"column:error_count"`
+	LastErrorAt          int64  `json:"last_error_at" gorm:"column:last_error_at"`
+	FirstErrorAt         int64  `json:"first_error_at" gorm:"column:first_error_at"`
+	Status               string `json:"status" gorm:"-"`
+	LastHandledAt        int64  `json:"last_handled_at" gorm:"-"`
+	LastHandlerId        int    `json:"last_handler_id" gorm:"-"`
+	LastHandlerName      string `json:"last_handler_name" gorm:"-"`
+	HandledErrorCount    int64  `json:"handled_error_count" gorm:"-"`
+	HandledLatestErrorAt int64  `json:"handled_latest_error_at" gorm:"-"`
+}
+
+const errorLogGroupColumns = "logs.user_id AS user_id, MAX(logs.username) AS username"
+
+// GetGroupedErrorLogs aggregates error logs by user. Groups are keyed only by
+// user_id, while username is the maximum username seen in the group. total is
+// the number of matching user groups, not the number of error log rows.
+func GetGroupedErrorLogs(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, startIdx int, num int, channel int, group string, requestId string, keyword string) (groups []*ErrorLogGroup, total int64, err error) {
+	tx, err := applyErrorLogFilters(startTimestamp, endTimestamp, modelName, username, tokenName, userId, channel, group, requestId, keyword)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	countQuery := tx.Select("logs.user_id").Group("logs.user_id")
+	var count struct {
+		Count int64 `gorm:"column:count"`
+	}
+	err = LOG_DB.Table("(?) AS grouped_error_logs", countQuery).Select("COUNT(*) AS count").Scan(&count).Error
+	if err != nil {
+		return nil, 0, err
+	}
+	total = count.Count
+
+	err = tx.Select(errorLogGroupColumns + ", COUNT(*) AS error_count, MAX(logs.created_at) AS last_error_at, MIN(logs.created_at) AS first_error_at").
+		Group("logs.user_id").
+		Order("last_error_at DESC, user_id ASC").
+		Limit(num).
+		Offset(startIdx).
+		Scan(&groups).Error
+	if err != nil {
+		return nil, 0, err
+	}
+	if err = fillErrorLogGroupHandling(groups); err != nil {
+		return nil, 0, err
+	}
+	return groups, total, nil
+}
 
 func GetUserLogs(userId int, logType int, startTimestamp int64, endTimestamp int64, modelName string, tokenName string, startIdx int, num int, group string, requestId string) (logs []*Log, total int64, err error) {
 	var tx *gorm.DB

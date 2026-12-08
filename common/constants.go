@@ -176,6 +176,8 @@ const (
 	PermissionAgentBalanceAdjust    = "agent.balance.adjust"
 	PermissionSupportReply          = "support.reply"
 	PermissionSupportManage         = "support.manage"
+	PermissionErrorLogRead          = "log.error.read"
+	PermissionErrorLogHandle        = "log.error.handle"
 )
 
 var RolePermissions = map[int]map[string]bool{
@@ -189,6 +191,8 @@ var RolePermissions = map[int]map[string]bool{
 		PermissionAgentBalanceAdjust:    true,
 		PermissionSupportReply:          true,
 		PermissionSupportManage:         true,
+		PermissionErrorLogRead:          true,
+		PermissionErrorLogHandle:        true,
 	},
 	RoleAdminUser: {
 		PermissionRedemptionRead:        true,
@@ -201,6 +205,8 @@ var RolePermissions = map[int]map[string]bool{
 		PermissionAgentBalanceAdjust:    true,
 		PermissionSupportReply:          true,
 		PermissionSupportManage:         true,
+		PermissionErrorLogRead:          true,
+		PermissionErrorLogHandle:        true,
 	},
 	RoleRootUser: {
 		PermissionRedemptionRead:        true,
@@ -213,6 +219,8 @@ var RolePermissions = map[int]map[string]bool{
 		PermissionAgentBalanceAdjust:    true,
 		PermissionSupportReply:          true,
 		PermissionSupportManage:         true,
+		PermissionErrorLogRead:          true,
+		PermissionErrorLogHandle:        true,
 	},
 }
 
