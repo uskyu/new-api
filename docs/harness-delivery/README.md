@@ -1,10 +1,10 @@
 # Harness 网关接口交付包
 
-**版本**：V1.7（2026-12-09 修订）\
+**版本**：V1.8（2026-12-09 修订）\
 **测试 Base URL**：`https://testapi.soloai.chat`\
-**对应网关版本**：`harness-api-20261209-43ff81c`（2026-12-09 生产；480P 逻辑 ID 金丝雀；P1-A2 媒体账本已补齐逻辑入口；GW-001/002/003/007/008/009 整改已部署；真实上游模型请求因供应商账户额度不足暂未完成）\
+**对应网关版本**：`harness-api-20261209-8f3223f`（2026-12-09 生产；480P 逻辑 ID 金丝雀；GW-001/002/003/007/008/009 整改已部署；DeepSeek/GPT-6.2 真实请求已通过，GPT Responses 上限为上游未遵守）\
 **A3 目录版本**：2026-11-27 实测 `catalog_version=v12`；2026-11-30 金丝雀新增 2 个 480P 逻辑 ID（video 口径 51）；2026-12-03 隔离 C03 暂停型号后 video 口径 50、Plan 16、总数 106；实际 `catalog_version` 与 HTTP 目录以 Harness 真实 JWT 复测为准\
-**B4 接口版本**：`interface_version=v2`（与本文档 V1.7 不是同一版本号）\
+**B4 接口版本**：`interface_version=v2`（与本文档 V1.8 不是同一版本号）\
 **本次主交付**：[联调反馈差异与处理指引 V1.0（DOCX）](./releases/Harness_联调反馈差异与处理指引_V1.0_2026-11-23.docx) —— 只讲差异、处理动作和复测标准；完整手册为参考\
 **2026-11-27 增量**：[V2.3 复测问题修复与证据报告](./15-v23-retest-remediation-20261127.md) —— TVC 8 次请求的预扣/退款凭证、22+7 停用清单、P0 修复范围\
 **首次交付日期**：2026-10-25
@@ -74,7 +74,7 @@
 | 项 | 当前值 |
 | --- | --- |
 | HTTPS Base URL | `https://testapi.soloai.chat` |
-| 网关版本 | `harness-api-20261209-43ff81c`（2026-12-09 生产；GW-001/002/003/007/008/009 整改已部署；P1-A2 白名单补齐逻辑入口；A3 目录与真实 B1/B3 仍待 Harness JWT 复测） |
+| 网关版本 | `harness-api-20261209-8f3223f`（2026-12-09 生产；GW 整改已部署；DeepSeek/GPT-6.2 真实请求已通过；A3 与真实 B1/B3 待 Harness JWT 复测） |
 | A3 | `GET /v1/models`；2026-11-27 实测 `catalog_version=v12`（chat 30 / video 49 / image 10 / plan 17）；2026-11-30 后 video 口径 51；2026-12-02/03 已隔离停用 Plan 720P 与 C03 暂停 Flash 720P，生产 Ability 口径 video 50 / plan 16 / 总数 106；实际 A3 HTTP、`catalog_version` 与 ETag 以 Harness JWT 复测为准 |
 | B4 | `GET /internal/v1/gateway/health`，`interface_version=v2` |
 | Harness 内网访问 | 同 VPC 内当前域名解析到 `10.245.222.6`，HTTPS 443 正常 |
