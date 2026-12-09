@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -46,6 +47,9 @@ type errorLogQueryParams struct {
 	RequestId      string
 	Keyword        string
 	UserId         int
+	Status         string
+	ErrorType      string
+	StatusCode     int
 }
 
 // parseErrorLogQuery parses error log filters. UserId defaults to -1 (no
@@ -69,6 +73,30 @@ func parseErrorLogQuery(c *gin.Context) (*errorLogQueryParams, error) {
 		}
 		params.UserId = userId
 	}
+	params.Status = strings.TrimSpace(c.Query("status"))
+	if params.Status != "" {
+		switch params.Status {
+		case "pending", "reopened", "completed":
+		default:
+			return nil, errors.New("无效的处理状态")
+		}
+	}
+	params.ErrorType = strings.TrimSpace(c.Query("error_type"))
+	if params.ErrorType != "" {
+		switch params.ErrorType {
+		case "new_api_error", "openai_error", "claude_error", "midjourney_error", "gemini_error", "rerank_error", "upstream_error":
+		default:
+			return nil, errors.New("无效的错误类型")
+		}
+	}
+	rawStatusCode := strings.TrimSpace(c.Query("status_code"))
+	if rawStatusCode != "" {
+		statusCode, err := strconv.Atoi(rawStatusCode)
+		if err != nil || statusCode < 100 || statusCode > 599 {
+			return nil, errors.New("无效的 HTTP 状态码")
+		}
+		params.StatusCode = statusCode
+	}
 	return params, nil
 }
 
@@ -81,7 +109,7 @@ func GetErrorLogs(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	logs, total, err := model.GetErrorLogs(params.StartTimestamp, params.EndTimestamp, params.ModelName, params.Username, params.TokenName, params.UserId, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), params.Channel, params.Group, params.RequestId, params.Keyword)
+	logs, total, err := model.GetErrorLogs(params.StartTimestamp, params.EndTimestamp, params.ModelName, params.Username, params.TokenName, params.UserId, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), params.Channel, params.Group, params.RequestId, params.Keyword, params.ErrorType, params.StatusCode)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -104,7 +132,7 @@ func GetGroupedErrorLogs(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	groups, total, err := model.GetGroupedErrorLogs(params.StartTimestamp, params.EndTimestamp, params.ModelName, params.Username, params.TokenName, params.UserId, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), params.Channel, params.Group, params.RequestId, params.Keyword)
+	groups, total, err := model.GetGroupedErrorLogs(params.StartTimestamp, params.EndTimestamp, params.ModelName, params.Username, params.TokenName, params.UserId, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), params.Channel, params.Group, params.RequestId, params.Keyword, params.Status, params.ErrorType, params.StatusCode)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -113,6 +141,28 @@ func GetGroupedErrorLogs(c *gin.Context) {
 	pageInfo.SetItems(groups)
 	common.ApiSuccess(c, pageInfo)
 	return
+}
+
+// GetErrorLogsGroupedByError lists error logs grouped by error signature. The
+// status filter is accepted for compatibility with the other error endpoints
+// but ignored here; grouping covers all matching error signatures.
+func GetErrorLogsGroupedByError(c *gin.Context) {
+	pageInfo := common.GetPageQuery(c)
+	params, err := parseErrorLogQuery(c)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	groups, total, truncated, err := model.GetErrorLogsGroupedByError(params.StartTimestamp, params.EndTimestamp, params.ModelName, params.Username, params.TokenName, params.UserId, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), params.Channel, params.Group, params.RequestId, params.Keyword, params.ErrorType, params.StatusCode)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{
+		"items":     groups,
+		"total":     total,
+		"truncated": truncated,
+	})
 }
 
 var supportErrorLogOtherFields = []string{"error_type", "error_code", "status_code", "request_path"}

@@ -23,12 +23,16 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   DatePicker,
   Divider,
   Empty,
   Input,
   Modal,
   Pagination,
+  Radio,
+  RadioGroup,
+  Select,
   Spin,
   Tag,
   TextArea,
@@ -38,6 +42,7 @@ import {
   ArrowLeft,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Copy,
   Search,
 } from 'lucide-react';
@@ -59,9 +64,41 @@ import { useIsMobile } from '../../hooks/common/useIsMobile';
 const { Text } = Typography;
 
 const GROUP_PAGE_SIZE = 20;
+const ERROR_GROUP_PAGE_SIZE = 20;
 const EXPANDED_ERROR_LIMIT = 100;
 const REDEMPTION_PAGE_SIZE = 50;
 const DEFAULT_RANGE_DAYS = 7;
+
+const ERROR_STATUS_OPTIONS = [
+  { value: '', label: '全部状态' },
+  { value: 'pending', label: '待处理' },
+  { value: 'reopened', label: '有新错误' },
+  { value: 'completed', label: '已完成' },
+];
+
+const ERROR_TYPE_OPTIONS = [
+  { value: '', label: '全部类型' },
+  { value: 'upstream_error', label: '上游错误' },
+  { value: 'openai_error', label: 'OpenAI 错误' },
+  { value: 'claude_error', label: 'Claude 错误' },
+  { value: 'gemini_error', label: 'Gemini 错误' },
+  { value: 'new_api_error', label: '网关错误' },
+  { value: 'midjourney_error', label: 'Midjourney 错误' },
+  { value: 'rerank_error', label: '重排错误' },
+];
+
+const STATUS_CODE_OPTIONS = [
+  '',
+  '400',
+  '401',
+  '403',
+  '404',
+  '429',
+  '500',
+  '502',
+  '503',
+  '504',
+];
 
 const resolveErrorMessage = (error, fallback) => {
   const responseMessage = error?.response?.data?.message;
@@ -88,6 +125,9 @@ const createDefaultDraft = () => ({
   model_name: '',
   request_id: '',
   keyword: '',
+  status: '',
+  error_type: '',
+  status_code: '',
 });
 
 const toTimestamp = (value) => {
@@ -121,7 +161,15 @@ const buildQuery = (draft) => {
   if (endTimestamp !== null) {
     query.end_timestamp = endTimestamp;
   }
-  ['username', 'model_name', 'request_id', 'keyword'].forEach((field) => {
+  [
+    'username',
+    'model_name',
+    'request_id',
+    'keyword',
+    'status',
+    'error_type',
+    'status_code',
+  ].forEach((field) => {
     const value = String(draft[field] || '').trim();
     if (value) {
       query[field] = value;
@@ -250,6 +298,70 @@ const normalizeGroupItem = (item) => {
   };
 };
 
+const normalizeErrorGroupUserItem = (item) => {
+  const rawStatus = String(item?.status || '').toLowerCase();
+  const status =
+    rawStatus === 'completed' || rawStatus === 'reopened'
+      ? rawStatus
+      : 'pending';
+  return {
+    userId: Number(item?.user_id ?? item?.userId ?? 0) || 0,
+    username: String(item?.username ?? item?.user_name ?? '').trim(),
+    errorCount: Number(item?.error_count ?? item?.errorCount ?? 0) || 0,
+    firstErrorAt: item?.first_error_at ?? item?.firstErrorAt ?? 0,
+    lastErrorAt: item?.last_error_at ?? item?.lastErrorAt ?? 0,
+    status,
+    lastHandledAt:
+      Number(item?.last_handled_at ?? item?.lastHandledAt ?? 0) || 0,
+    lastHandlerName: String(
+      item?.last_handler_name ?? item?.lastHandlerName ?? '',
+    ).trim(),
+  };
+};
+
+const normalizeErrorGroupItem = (item) => {
+  const requestPaths = item?.request_paths ?? item?.requestPaths;
+  const statusCode = pickMetaValue(item?.status_code ?? item?.statusCode);
+  return {
+    signature: String(item?.signature || '').trim(),
+    errorType: String(item?.error_type ?? item?.errorType ?? '').trim(),
+    errorCode: String(item?.error_code ?? item?.errorCode ?? '').trim(),
+    statusCode: Number(statusCode) > 0 ? statusCode : '',
+    errorCount: Number(item?.error_count ?? item?.errorCount ?? 0) || 0,
+    userCount: Number(item?.user_count ?? item?.userCount ?? 0) || 0,
+    firstErrorAt: item?.first_error_at ?? item?.firstErrorAt ?? 0,
+    lastErrorAt: item?.last_error_at ?? item?.lastErrorAt ?? 0,
+    models: Array.isArray(item?.models)
+      ? item.models.map((model) => String(model))
+      : [],
+    requestPaths: Array.isArray(requestPaths)
+      ? requestPaths.map((path) => String(path))
+      : [],
+    sampleContent: String(item?.sample_content ?? item?.sampleContent ?? ''),
+    users: Array.isArray(item?.users)
+      ? item.users.map(normalizeErrorGroupUserItem)
+      : [],
+    usersTruncated: Boolean(item?.users_truncated ?? item?.usersTruncated),
+  };
+};
+
+const getErrorGroupKey = (group) =>
+  group
+    ? group.signature ||
+      [group.errorType, group.errorCode, group.statusCode].join('-')
+    : '';
+
+const getErrorGroupUserKey = (groupUser) =>
+  groupUser ? `${groupUser.userId}-${groupUser.username || ''}` : '';
+
+const getErrorTypeLabel = (errorType, t) => {
+  const option = ERROR_TYPE_OPTIONS.find((item) => item.value === errorType);
+  if (option) {
+    return t(option.label);
+  }
+  return errorType || t('未知错误');
+};
+
 const normalizeHandlingState = (state) => {
   if (!state || typeof state !== 'object') {
     return null;
@@ -364,7 +476,7 @@ const renderGroupHandlingInfo = (group, t) => {
     metaText = [handlerName, formatCompactDateTime(group.lastHandledAt)]
       .filter(Boolean)
       .join(' · ');
-  } else if (group.lastHandledAt > 0) {
+  } else if (group.status === 'reopened' || group.lastHandledAt > 0) {
     statusTag = (
       <Tag color='orange' size='small'>
         {t('有新错误')}
@@ -397,10 +509,19 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
   const [draft, setDraft] = useState(createDefaultDraft);
   const [query, setQuery] = useState(() => buildQuery(createDefaultDraft()));
   const [refreshToken, setRefreshToken] = useState(0);
+  const [groupMode, setGroupMode] = useState('user');
   const [groupPage, setGroupPage] = useState(1);
   const [groups, setGroups] = useState([]);
   const [groupTotal, setGroupTotal] = useState(0);
   const [groupsLoading, setGroupsLoading] = useState(false);
+
+  const [errorGroups, setErrorGroups] = useState([]);
+  const [errorGroupTotal, setErrorGroupTotal] = useState(0);
+  const [errorGroupsLoading, setErrorGroupsLoading] = useState(false);
+  const [errorGroupPage, setErrorGroupPage] = useState(1);
+  const [errorGroupsTruncated, setErrorGroupsTruncated] = useState(false);
+  const [expandedErrorGroupKey, setExpandedErrorGroupKey] = useState('');
+  const [selectedErrorGroupUser, setSelectedErrorGroupUser] = useState(null);
 
   const [expandedGroup, setExpandedGroup] = useState(null);
   const [expandedErrors, setExpandedErrors] = useState([]);
@@ -424,18 +545,66 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
   const [handleNote, setHandleNote] = useState('');
   const [handleSubmitting, setHandleSubmitting] = useState(false);
 
+  const [selectedUserIds, setSelectedUserIds] = useState([]);
+  const [batchModalVisible, setBatchModalVisible] = useState(false);
+  const [batchNote, setBatchNote] = useState('');
+  const [batchSubmitting, setBatchSubmitting] = useState(false);
+
   const groupRequestRef = useRef(0);
+  const errorGroupRequestRef = useRef(0);
   const handlingUserRef = useRef(0);
+  const splitContainerRef = useRef(null);
+  const [leftPaneWidth, setLeftPaneWidth] = useState(() => {
+    try {
+      const saved = Number(
+        localStorage.getItem('support_error_workbench_left_width'),
+      );
+      if (Number.isFinite(saved) && saved >= 320) {
+        return saved;
+      }
+    } catch {
+      // ignore storage access failures
+    }
+    return 440;
+  });
+  const [isResizing, setIsResizing] = useState(false);
+  const [isSplitterHovered, setIsSplitterHovered] = useState(false);
+  const [filtersCollapsed, setFiltersCollapsed] = useState(() => {
+    try {
+      return (
+        localStorage.getItem('support_error_workbench_filters_collapsed') !==
+        '0'
+      );
+    } catch {
+      return true;
+    }
+  });
 
   const selectedErrorUserId = Number(selectedError?.user_id) || 0;
+  const selectedErrorGroupUserId = selectedErrorGroupUser
+    ? Number(selectedErrorGroupUser.userId) || 0
+    : 0;
   const expandedUserId = expandedGroup?.userId || 0;
-  const activeUserId = selectedError ? selectedErrorUserId : expandedUserId;
+  const activeUserId = selectedError
+    ? selectedErrorUserId
+    : selectedErrorGroupUser
+      ? selectedErrorGroupUserId
+      : expandedUserId;
   const canHandleErrorLog = can(PERMISSIONS.ERROR_LOG_HANDLE);
+  const selectablePageGroups = groups.filter((group) => group.userId > 0);
+  const selectedPageCount = selectablePageGroups.filter((group) =>
+    selectedUserIds.includes(group.userId),
+  ).length;
+  const allPageGroupsSelected =
+    selectablePageGroups.length > 0 &&
+    selectedPageCount === selectablePageGroups.length;
   const activeGroup =
-    groups.find((group) => group.userId === activeUserId) ||
-    (expandedGroup && expandedGroup.userId === activeUserId
-      ? expandedGroup
-      : null);
+    groupMode === 'error' && selectedErrorGroupUser
+      ? selectedErrorGroupUser
+      : groups.find((group) => group.userId === activeUserId) ||
+        (expandedGroup && expandedGroup.userId === activeUserId
+          ? expandedGroup
+          : null);
   const sortedHandlingHistory = [...handlingHistory].sort(
     (left, right) => right.handledAt - left.handledAt,
   );
@@ -456,17 +625,136 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
   const groupHandlingStatus =
     activeGroup?.status === 'completed'
       ? 'completed'
-      : lastHandledAt > 0 || sortedHandlingHistory.length > 0
+      : activeGroup?.status === 'reopened' ||
+          lastHandledAt > 0 ||
+          sortedHandlingHistory.length > 0
         ? 'pending_with_history'
         : 'pending';
   const hasBeenHandled =
     groupHandlingStatus === 'completed' ||
     lastHandledAt > 0 ||
     sortedHandlingHistory.length > 0;
+  const activeFilterCount =
+    (Array.isArray(draft.dateRange) && draft.dateRange.length === 2 ? 1 : 0) +
+    [
+      draft.username,
+      draft.model_name,
+      draft.request_id,
+      draft.keyword,
+      groupMode === 'user' ? draft.status : '',
+      draft.error_type,
+      draft.status_code,
+    ].filter((value) => String(value ?? '').trim() !== '').length;
 
   const updateDraft = (field, value) => {
     setDraft((previous) => ({ ...previous, [field]: value }));
   };
+
+  const toggleFiltersCollapsed = () => {
+    setFiltersCollapsed((previous) => {
+      const next = !previous;
+      try {
+        localStorage.setItem(
+          'support_error_workbench_filters_collapsed',
+          next ? '1' : '0',
+        );
+      } catch {
+        // ignore storage access failures
+      }
+      return next;
+    });
+  };
+
+  const getMaxLeftPaneWidth = () => {
+    const container = splitContainerRef.current;
+    if (!container) {
+      return 720;
+    }
+    return Math.max(340, container.clientWidth - 320);
+  };
+
+  const applyLeftPaneWidth = (width) => {
+    const nextWidth = Math.min(Math.max(width, 340), getMaxLeftPaneWidth());
+    setLeftPaneWidth(nextWidth);
+    return nextWidth;
+  };
+
+  const persistLeftPaneWidth = (width) => {
+    try {
+      localStorage.setItem(
+        'support_error_workbench_left_width',
+        String(Math.round(width)),
+      );
+    } catch {
+      // ignore storage access failures
+    }
+  };
+
+  const handleSplitterPointerDown = (event) => {
+    if (isMobile) {
+      return;
+    }
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = leftPaneWidth;
+    let currentWidth = startWidth;
+    setIsResizing(true);
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'col-resize';
+
+    const handlePointerMove = (moveEvent) => {
+      currentWidth = applyLeftPaneWidth(
+        startWidth + moveEvent.clientX - startX,
+      );
+    };
+    const handlePointerUp = () => {
+      setIsResizing(false);
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+      persistLeftPaneWidth(currentWidth);
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+  };
+
+  const handleSplitterKeyDown = (event) => {
+    if (isMobile) {
+      return;
+    }
+    let delta = 0;
+    if (event.key === 'ArrowLeft') {
+      delta = -24;
+    } else if (event.key === 'ArrowRight') {
+      delta = 24;
+    } else if (event.key === 'Home') {
+      delta = 340 - leftPaneWidth;
+    } else if (event.key === 'End') {
+      delta = getMaxLeftPaneWidth() - leftPaneWidth;
+    }
+    if (delta === 0) {
+      return;
+    }
+    event.preventDefault();
+    persistLeftPaneWidth(applyLeftPaneWidth(leftPaneWidth + delta));
+  };
+
+  const resetLeftPaneWidth = () => {
+    persistLeftPaneWidth(applyLeftPaneWidth(440));
+  };
+
+  useEffect(() => {
+    const handleWindowResize = () => {
+      const maxWidth = getMaxLeftPaneWidth();
+      setLeftPaneWidth((previous) =>
+        Math.min(Math.max(previous, 340), maxWidth),
+      );
+    };
+    window.addEventListener('resize', handleWindowResize);
+    return () => window.removeEventListener('resize', handleWindowResize);
+  }, []);
 
   const clearExpansion = () => {
     setExpandedGroup(null);
@@ -474,14 +762,35 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
     setExpandedErrorsLoading(false);
     setExpandedErrorsError('');
     setSelectedError(null);
+    setExpandedErrorGroupKey('');
+    setSelectedErrorGroupUser(null);
     setHandleModalVisible(false);
     setHandleNote('');
   };
 
+  const handleGroupModeChange = (nextMode) => {
+    const mode = nextMode === 'error' ? 'error' : 'user';
+    if (mode === groupMode) {
+      return;
+    }
+    clearExpansion();
+    setSelectedUserIds([]);
+    setBatchModalVisible(false);
+    setBatchNote('');
+    setGroupMode(mode);
+    if (mode === 'error') {
+      setErrorGroupPage(1);
+    } else {
+      setGroupPage(1);
+    }
+  };
+
   const handleSearch = () => {
     setGroupPage(1);
+    setErrorGroupPage(1);
     setQuery(buildQuery(draft));
     setRefreshToken((value) => value + 1);
+    setSelectedUserIds([]);
     clearExpansion();
   };
 
@@ -489,14 +798,45 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
     const defaults = createDefaultDraft();
     setDraft(defaults);
     setGroupPage(1);
+    setErrorGroupPage(1);
     setQuery(buildQuery(defaults));
     setRefreshToken((value) => value + 1);
+    setSelectedUserIds([]);
     clearExpansion();
   };
 
   const handleGroupPageChange = (nextPage) => {
     setGroupPage(nextPage);
+    setSelectedUserIds([]);
     clearExpansion();
+  };
+
+  const handleErrorGroupPageChange = (nextPage) => {
+    setErrorGroupPage(nextPage);
+    clearExpansion();
+  };
+
+  const toggleGroupSelection = (userId, checked) => {
+    if (userId <= 0) {
+      return;
+    }
+    setSelectedUserIds((previous) => {
+      if (checked) {
+        return previous.includes(userId) ? previous : [...previous, userId];
+      }
+      return previous.filter((id) => id !== userId);
+    });
+  };
+
+  const toggleSelectPage = (checked) => {
+    const pageUserIds = selectablePageGroups.map((group) => group.userId);
+    setSelectedUserIds((previous) => {
+      if (checked) {
+        return Array.from(new Set([...previous, ...pageUserIds]));
+      }
+      const pageUserIdSet = new Set(pageUserIds);
+      return previous.filter((id) => !pageUserIdSet.has(id));
+    });
   };
 
   const handleToggleGroup = (group) => {
@@ -508,6 +848,60 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
     setSelectedError(null);
     setExpandedErrors([]);
     setExpandedErrorsError('');
+  };
+
+  const handleToggleErrorGroup = (groupKey) => {
+    if (expandedErrorGroupKey === groupKey) {
+      setExpandedErrorGroupKey('');
+      setSelectedErrorGroupUser(null);
+      return;
+    }
+    setExpandedErrorGroupKey(groupKey);
+    setSelectedErrorGroupUser(null);
+  };
+
+  const handleViewAllUserErrors = (groupUser) => {
+    const nextDraft = {
+      ...draft,
+      username: groupUser.userId > 0 ? groupUser.username : '',
+      model_name: '',
+      request_id: '',
+      keyword: '',
+      error_type: '',
+      status_code: '',
+      status: '',
+    };
+    setDraft(nextDraft);
+    setQuery(buildQuery(nextDraft));
+    setGroupPage(1);
+    setRefreshToken((value) => value + 1);
+    clearExpansion();
+    setSelectedUserIds([]);
+    setGroupMode('user');
+  };
+
+  const handleViewSimilarErrors = () => {
+    if (!selectedError) {
+      return;
+    }
+    const meta = getErrorMeta(selectedError.other);
+    const nextDraft = {
+      ...draft,
+      username: '',
+      model_name: '',
+      request_id: '',
+      keyword: '',
+      status: '',
+      error_type: meta.errorType,
+      status_code: meta.statusCode,
+    };
+    setDraft(nextDraft);
+    setQuery(buildQuery(nextDraft));
+    setGroupMode('error');
+    setErrorGroupPage(1);
+    setRefreshToken((value) => value + 1);
+    clearExpansion();
+    setSelectedUserIds([]);
   };
 
   const handleCopyValue = useCallback(
@@ -567,6 +961,64 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
     }
   };
 
+  const openBatchModal = () => {
+    if (!canHandleErrorLog || selectedUserIds.length === 0 || batchSubmitting) {
+      return;
+    }
+    setBatchNote('');
+    setBatchModalVisible(true);
+  };
+
+  const closeBatchModal = () => {
+    if (batchSubmitting) {
+      return;
+    }
+    setBatchModalVisible(false);
+    setBatchNote('');
+  };
+
+  const handleBatchMarkHandled = async () => {
+    if (!canHandleErrorLog || selectedUserIds.length === 0 || batchSubmitting) {
+      return;
+    }
+    setBatchSubmitting(true);
+    try {
+      const res = await API.post(
+        '/api/support/error-users/batch-handle',
+        { user_ids: selectedUserIds, note: batchNote.trim() },
+        { skipErrorHandler: true },
+      );
+      if (!res.data?.success) {
+        throw new Error(res.data?.message || t('批量标记完成失败'));
+      }
+      let operatorName = '';
+      try {
+        const rawUser = localStorage.getItem('user');
+        if (rawUser) {
+          operatorName = String(JSON.parse(rawUser)?.username || '').trim();
+        }
+      } catch {
+        operatorName = '';
+      }
+      showSuccess(
+        operatorName
+          ? t('已批量标记完成，操作人：{{username}}', {
+              username: operatorName,
+            })
+          : t('已批量标记完成'),
+      );
+      setBatchModalVisible(false);
+      setBatchNote('');
+      setSelectedUserIds([]);
+      setRefreshToken((value) => value + 1);
+      setHandlingRefreshToken((value) => value + 1);
+    } catch (error) {
+      showError(resolveErrorMessage(error, t('批量标记完成失败')));
+    } finally {
+      setBatchSubmitting(false);
+    }
+  };
+
   useEffect(() => {
     const requestId = groupRequestRef.current + 1;
     groupRequestRef.current = requestId;
@@ -595,10 +1047,14 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
             : [];
         const items = rawItems.map(normalizeGroupItem);
         setGroups(items);
+        setSelectedUserIds((previous) =>
+          previous.filter((id) => items.some((group) => group.userId === id)),
+        );
         setGroupTotal(Number(data.total ?? items.length));
       } catch (error) {
         if (requestId === groupRequestRef.current) {
           setGroups([]);
+          setSelectedUserIds([]);
           setGroupTotal(0);
           showError(resolveErrorMessage(error, t('加载错误日志分组失败')));
         }
@@ -615,6 +1071,62 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
       }
     };
   }, [groupPage, query, refreshToken, t]);
+
+  useEffect(() => {
+    if (groupMode !== 'error') {
+      return undefined;
+    }
+    const requestId = errorGroupRequestRef.current + 1;
+    errorGroupRequestRef.current = requestId;
+    setErrorGroupsLoading(true);
+    const loadErrorGroups = async () => {
+      try {
+        const params = {
+          p: errorGroupPage,
+          page_size: ERROR_GROUP_PAGE_SIZE,
+          ...query,
+        };
+        delete params.status;
+        const res = await API.get('/api/log/errors/by-error', {
+          params,
+          skipErrorHandler: true,
+        });
+        if (requestId !== errorGroupRequestRef.current) {
+          return;
+        }
+        if (!res.data?.success) {
+          throw new Error(res.data?.message || t('加载错误日志分组失败'));
+        }
+        const data = res.data?.data || {};
+        const rawItems = Array.isArray(data)
+          ? data
+          : Array.isArray(data.items)
+            ? data.items
+            : [];
+        const items = rawItems.map(normalizeErrorGroupItem);
+        setErrorGroups(items);
+        setErrorGroupTotal(Number(data.total ?? items.length));
+        setErrorGroupsTruncated(Boolean(data.truncated));
+      } catch (error) {
+        if (requestId === errorGroupRequestRef.current) {
+          setErrorGroups([]);
+          setErrorGroupTotal(0);
+          setErrorGroupsTruncated(false);
+          showError(resolveErrorMessage(error, t('加载错误日志分组失败')));
+        }
+      } finally {
+        if (requestId === errorGroupRequestRef.current) {
+          setErrorGroupsLoading(false);
+        }
+      }
+    };
+    loadErrorGroups();
+    return () => {
+      if (errorGroupRequestRef.current === requestId) {
+        errorGroupRequestRef.current += 1;
+      }
+    };
+  }, [groupMode, errorGroupPage, query, refreshToken, t]);
 
   useEffect(() => {
     if (!expandedGroup) {
@@ -902,6 +1414,184 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
     });
   };
 
+  const renderErrorGroupUsers = (group) => {
+    if (group.users.length === 0) {
+      return (
+        <div className='px-4 py-3'>
+          <Text type='secondary' size='small'>
+            {t('该错误暂无关联用户')}
+          </Text>
+        </div>
+      );
+    }
+    return group.users.map((groupUser, index) => {
+      const userKey = getErrorGroupUserKey(groupUser);
+      const selected =
+        selectedErrorGroupUser != null &&
+        getErrorGroupUserKey(selectedErrorGroupUser) === userKey;
+      const name =
+        groupUser.userId > 0
+          ? groupUser.username || `#${groupUser.userId}`
+          : t('系统错误');
+      return (
+        <div
+          key={`${userKey}-${index}`}
+          role='button'
+          tabIndex={0}
+          aria-pressed={selected}
+          onClick={() => setSelectedErrorGroupUser(groupUser)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              setSelectedErrorGroupUser(groupUser);
+            }
+          }}
+          style={{
+            padding: '10px 12px 10px 28px',
+            borderBottom: '1px solid var(--semi-color-border)',
+            cursor: 'pointer',
+            background: selected
+              ? 'var(--semi-color-primary-light-default)'
+              : 'var(--semi-color-fill-0)',
+            outline: 'none',
+          }}
+        >
+          <div className='flex items-center justify-between gap-2'>
+            <span className='truncate text-sm font-medium min-w-0'>{name}</span>
+            <span
+              className='text-xs flex-shrink-0'
+              style={{ color: 'var(--semi-color-text-2)' }}
+            >
+              {formatDateTime(groupUser.lastErrorAt)}
+            </span>
+          </div>
+          <div className='flex items-center gap-2 flex-wrap mt-1'>
+            <Text type='tertiary' size='small'>
+              {t('{{count}} 条错误', { count: groupUser.errorCount })}
+            </Text>
+            {renderGroupHandlingInfo(groupUser, t)}
+          </div>
+          <div className='mt-1'>
+            <Button
+              size='small'
+              type='tertiary'
+              theme='borderless'
+              onClick={(event) => {
+                event.stopPropagation();
+                handleViewAllUserErrors(groupUser);
+              }}
+              onKeyDown={(event) => event.stopPropagation()}
+            >
+              {t('查看该用户全部错误')}
+            </Button>
+          </div>
+        </div>
+      );
+    });
+  };
+
+  const renderErrorGroupList = () => {
+    if (errorGroupsLoading && errorGroups.length === 0) {
+      return (
+        <div className='flex justify-center py-10'>
+          <Spin />
+        </div>
+      );
+    }
+    if (errorGroups.length === 0) {
+      return (
+        <div className='flex justify-center py-10 px-4'>
+          <Empty title={t('暂无错误记录')} />
+        </div>
+      );
+    }
+    return errorGroups.map((group, index) => {
+      const groupKey = getErrorGroupKey(group) || `error-group-${index}`;
+      const expanded = expandedErrorGroupKey === groupKey;
+      return (
+        <React.Fragment key={groupKey}>
+          <div
+            role='button'
+            tabIndex={0}
+            aria-expanded={expanded}
+            onClick={() => handleToggleErrorGroup(groupKey)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                handleToggleErrorGroup(groupKey);
+              }
+            }}
+            style={{
+              padding: '12px',
+              borderBottom: '1px solid var(--semi-color-border)',
+              cursor: 'pointer',
+              background: expanded ? 'var(--semi-color-fill-0)' : 'transparent',
+              outline: 'none',
+            }}
+          >
+            <div className='flex items-center justify-between gap-2'>
+              <div className='flex items-center gap-2 min-w-0'>
+                {expanded ? (
+                  <ChevronDown
+                    size={14}
+                    style={{ flexShrink: 0, color: 'var(--semi-color-text-2)' }}
+                  />
+                ) : (
+                  <ChevronRight
+                    size={14}
+                    style={{ flexShrink: 0, color: 'var(--semi-color-text-2)' }}
+                  />
+                )}
+                <div className='min-w-0'>
+                  <div className='truncate font-medium'>
+                    {getErrorTypeLabel(group.errorType, t)}
+                  </div>
+                  <div
+                    className='truncate text-xs mt-1'
+                    style={{ color: 'var(--semi-color-text-2)' }}
+                  >
+                    {t('{{userCount}} 个用户 · {{errorCount}} 条错误', {
+                      userCount: group.userCount,
+                      errorCount: group.errorCount,
+                    })}
+                  </div>
+                </div>
+              </div>
+              <div className='flex flex-col items-end gap-1 flex-shrink-0'>
+                <span
+                  className='text-xs'
+                  style={{ color: 'var(--semi-color-text-2)' }}
+                >
+                  {formatDateTime(group.lastErrorAt)}
+                </span>
+                <Badge count={group.errorCount} overflowCount={99} />
+              </div>
+            </div>
+            {(group.statusCode || group.errorCode) && (
+              <div className='flex items-center gap-1 flex-wrap mt-1'>
+                {group.statusCode && (
+                  <Tag
+                    size='small'
+                    shape='circle'
+                    color={group.statusCode.startsWith('4') ? 'orange' : 'red'}
+                  >
+                    {t('状态码')} {group.statusCode}
+                  </Tag>
+                )}
+                {group.errorCode && (
+                  <Tag size='small' shape='circle' color='orange'>
+                    {group.errorCode}
+                  </Tag>
+                )}
+              </div>
+            )}
+          </div>
+          {expanded && renderErrorGroupUsers(group)}
+        </React.Fragment>
+      );
+    });
+  };
+
   const renderGroupList = () => {
     if (groupsLoading && groups.length === 0) {
       return (
@@ -921,6 +1611,7 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
       const expanded =
         expandedGroup != null &&
         getGroupKey(expandedGroup) === getGroupKey(group);
+      const isCompleted = group.status === 'completed';
       const name =
         group.username ||
         (group.userId > 0 ? `#${group.userId}` : t('未知用户'));
@@ -941,12 +1632,35 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
               padding: '12px',
               borderBottom: '1px solid var(--semi-color-border)',
               cursor: 'pointer',
-              background: expanded ? 'var(--semi-color-fill-0)' : 'transparent',
+              background: isCompleted
+                ? expanded
+                  ? 'rgba(0, 180, 42, 0.10)'
+                  : 'rgba(0, 180, 42, 0.06)'
+                : expanded
+                  ? 'var(--semi-color-fill-0)'
+                  : 'transparent',
+              boxShadow: isCompleted
+                ? 'inset 3px 0 0 var(--semi-color-success)'
+                : 'none',
               outline: 'none',
             }}
           >
             <div className='flex items-center justify-between gap-2'>
               <div className='flex items-center gap-2 min-w-0'>
+                <span
+                  className='flex items-center flex-shrink-0'
+                  onClick={(event) => event.stopPropagation()}
+                  onKeyDown={(event) => event.stopPropagation()}
+                >
+                  <Checkbox
+                    checked={selectedUserIds.includes(group.userId)}
+                    disabled={group.userId <= 0}
+                    onChange={(event) =>
+                      toggleGroupSelection(group.userId, event.target.checked)
+                    }
+                    aria-label={t('选择用户')}
+                  />
+                </span>
                 {expanded ? (
                   <ChevronDown
                     size={14}
@@ -1341,9 +2055,19 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
             {t('返回列表')}
           </Button>
         )}
-        <Text strong style={{ fontSize: 16 }}>
-          {t('错误详情')}
-        </Text>
+        <div className='flex items-center justify-between gap-2 flex-wrap'>
+          <Text strong style={{ fontSize: 16 }}>
+            {t('错误详情')}
+          </Text>
+          <Button
+            size='small'
+            type='primary'
+            theme='light'
+            onClick={handleViewSimilarErrors}
+          >
+            {t('查看同类错误')}
+          </Button>
+        </div>
         <Divider margin='10px 0' />
         <DetailRow label={t('时间')}>
           {selectedError.created_at
@@ -1416,13 +2140,28 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
 
   const renderUserOnlyDetail = () => (
     <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 16 }}>
+      {isMobile && groupMode === 'error' && (
+        <Button
+          size='small'
+          type='tertiary'
+          theme='borderless'
+          icon={<ArrowLeft size={16} />}
+          aria-label={t('返回列表')}
+          onClick={() => setSelectedErrorGroupUser(null)}
+          style={{ marginBottom: 8 }}
+        >
+          {t('返回列表')}
+        </Button>
+      )}
       <div className='flex items-center justify-between gap-2 flex-wrap'>
         <Text strong style={{ fontSize: 16 }}>
           {t('用户信息')}
         </Text>
-        <Text type='tertiary' size='small'>
-          {t('请选择该用户的错误查看详情')}
-        </Text>
+        {groupMode === 'user' && (
+          <Text type='tertiary' size='small'>
+            {t('请选择该用户的错误查看详情')}
+          </Text>
+        )}
       </div>
       <Divider margin='10px 0' />
       {renderUserInfo(activeUserId, t('无法查看用户信息'))}
@@ -1439,7 +2178,7 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
     if (selectedError) {
       return renderErrorDetail();
     }
-    if (expandedGroup) {
+    if (selectedErrorGroupUser || expandedGroup) {
       return renderUserOnlyDetail();
     }
     return (
@@ -1454,18 +2193,23 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
 
   return (
     <div
+      ref={splitContainerRef}
       style={{
         display: 'flex',
-        gap: 12,
+        gap: isMobile ? 12 : 8,
         height,
         minHeight: 420,
       }}
     >
-      {(!isMobile || !selectedError) && (
+      {(!isMobile ||
+        !(
+          selectedError ||
+          (groupMode === 'error' && selectedErrorGroupUser)
+        )) && (
         <Card
           className='flex-shrink-0'
           style={{
-            width: isMobile ? '100%' : 380,
+            width: isMobile ? '100%' : leftPaneWidth,
             height: '100%',
             minWidth: 0,
           }}
@@ -1487,87 +2231,240 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
               <div className='flex items-center gap-1 min-w-0'>
                 <Text strong>{t('错误列表')}</Text>
                 <Text type='tertiary' size='small'>
-                  {t('按用户归类')}
+                  {groupMode === 'user' ? t('按用户归类') : t('按错误归类')}
                 </Text>
               </div>
               <div className='flex items-center gap-1'>
-                {groupsLoading && groups.length > 0 && <Spin size='small' />}
+                {groupMode === 'user'
+                  ? groupsLoading && groups.length > 0 && <Spin size='small' />
+                  : errorGroupsLoading &&
+                    errorGroups.length > 0 && <Spin size='small' />}
                 <Text type='tertiary' size='small'>
-                  {groupTotal}
+                  {groupMode === 'user' ? groupTotal : errorGroupTotal}
                 </Text>
               </div>
             </div>
-            <div className='flex flex-col gap-2'>
-              <DatePicker
-                type='dateTimeRange'
-                format='yyyy-MM-dd HH:mm'
-                value={draft.dateRange}
-                onChange={(value) =>
-                  updateDraft(
-                    'dateRange',
-                    Array.isArray(value) && value.length === 2 ? value : null,
+            <div className='mb-2'>
+              <RadioGroup
+                type='button'
+                buttonSize='small'
+                value={groupMode}
+                onChange={(event) => handleGroupModeChange(event.target.value)}
+              >
+                <Radio value='user'>{t('按用户')}</Radio>
+                <Radio value='error'>{t('按错误')}</Radio>
+              </RadioGroup>
+            </div>
+            <div className='flex items-center justify-between gap-2 mb-2'>
+              <Text type='tertiary' size='small'>
+                {t('筛选条件')}
+                {filtersCollapsed && activeFilterCount > 0
+                  ? ` · ${t('已启用 {{count}} 项', { count: activeFilterCount })}`
+                  : ''}
+              </Text>
+              <Button
+                size='small'
+                type='tertiary'
+                theme='borderless'
+                icon={
+                  filtersCollapsed ? (
+                    <ChevronDown size={14} />
+                  ) : (
+                    <ChevronUp size={14} />
                   )
                 }
-                placeholder={[t('开始时间'), t('结束时间')]}
-                showClear
-                size='small'
-                style={{ width: '100%' }}
-              />
-              <div className='grid grid-cols-2 gap-2'>
-                <Input
-                  size='small'
-                  value={draft.username}
-                  onChange={(value) => updateDraft('username', value)}
-                  onEnterPress={handleSearch}
-                  placeholder={t('用户名')}
+                onClick={toggleFiltersCollapsed}
+              >
+                {filtersCollapsed ? t('展开筛选') : t('收起筛选')}
+              </Button>
+            </div>
+            {!filtersCollapsed && (
+              <div className='flex flex-col gap-2'>
+                <DatePicker
+                  type='dateTimeRange'
+                  format='yyyy-MM-dd HH:mm'
+                  value={draft.dateRange}
+                  onChange={(value) =>
+                    updateDraft(
+                      'dateRange',
+                      Array.isArray(value) && value.length === 2 ? value : null,
+                    )
+                  }
+                  placeholder={[t('开始时间'), t('结束时间')]}
                   showClear
-                />
-                <Input
                   size='small'
-                  value={draft.model_name}
-                  onChange={(value) => updateDraft('model_name', value)}
-                  onEnterPress={handleSearch}
-                  placeholder={t('模型')}
-                  showClear
+                  style={{ width: '100%' }}
                 />
-                <Input
-                  size='small'
-                  value={draft.request_id}
-                  onChange={(value) => updateDraft('request_id', value)}
-                  onEnterPress={handleSearch}
-                  placeholder={t('Request ID')}
-                  showClear
-                />
-                <Input
-                  size='small'
-                  value={draft.keyword}
-                  onChange={(value) => updateDraft('keyword', value)}
-                  onEnterPress={handleSearch}
-                  placeholder={t('关键词')}
-                  showClear
-                />
+                <div className='grid grid-cols-2 gap-2'>
+                  <Input
+                    size='small'
+                    value={draft.username}
+                    onChange={(value) => updateDraft('username', value)}
+                    onEnterPress={handleSearch}
+                    placeholder={t('用户名')}
+                    showClear
+                  />
+                  <Input
+                    size='small'
+                    value={draft.model_name}
+                    onChange={(value) => updateDraft('model_name', value)}
+                    onEnterPress={handleSearch}
+                    placeholder={t('模型')}
+                    showClear
+                  />
+                  <Input
+                    size='small'
+                    value={draft.request_id}
+                    onChange={(value) => updateDraft('request_id', value)}
+                    onEnterPress={handleSearch}
+                    placeholder={t('Request ID')}
+                    showClear
+                  />
+                  <Input
+                    size='small'
+                    value={draft.keyword}
+                    onChange={(value) => updateDraft('keyword', value)}
+                    onEnterPress={handleSearch}
+                    placeholder={t('关键词')}
+                    showClear
+                  />
+                </div>
+                <div className='grid grid-cols-2 gap-2'>
+                  {groupMode === 'user' && (
+                    <Select
+                      size='small'
+                      value={draft.status}
+                      onChange={(value) => updateDraft('status', value ?? '')}
+                      style={{ width: '100%' }}
+                    >
+                      {ERROR_STATUS_OPTIONS.map((option) => (
+                        <Select.Option
+                          key={option.value || 'all'}
+                          value={option.value}
+                        >
+                          {t(option.label)}
+                        </Select.Option>
+                      ))}
+                    </Select>
+                  )}
+                  <Select
+                    size='small'
+                    value={draft.error_type}
+                    onChange={(value) => updateDraft('error_type', value ?? '')}
+                    style={{ width: '100%' }}
+                  >
+                    {ERROR_TYPE_OPTIONS.map((option) => (
+                      <Select.Option
+                        key={option.value || 'all'}
+                        value={option.value}
+                      >
+                        {t(option.label)}
+                      </Select.Option>
+                    ))}
+                  </Select>
+                  <div className={groupMode === 'user' ? 'col-span-2' : ''}>
+                    <Select
+                      size='small'
+                      value={draft.status_code}
+                      onChange={(value) =>
+                        updateDraft('status_code', value ?? '')
+                      }
+                      style={{ width: '100%' }}
+                    >
+                      {STATUS_CODE_OPTIONS.map((value) => (
+                        <Select.Option key={value || 'all'} value={value}>
+                          {value || t('全部状态码')}
+                        </Select.Option>
+                      ))}
+                    </Select>
+                  </div>
+                </div>
+                <div className='flex justify-end gap-2'>
+                  <Button
+                    size='small'
+                    type='primary'
+                    theme='solid'
+                    icon={<Search size={14} />}
+                    loading={
+                      groupMode === 'user' ? groupsLoading : errorGroupsLoading
+                    }
+                    onClick={handleSearch}
+                  >
+                    {t('查询')}
+                  </Button>
+                  <Button size='small' onClick={handleReset}>
+                    {t('重置')}
+                  </Button>
+                </div>
               </div>
-              <div className='flex justify-end gap-2'>
+            )}
+          </div>
+
+          {groupMode === 'user' && (
+            <div
+              className='flex items-center justify-between gap-2 flex-wrap'
+              style={{
+                padding: '8px 12px',
+                borderBottom: '1px solid var(--semi-color-border)',
+              }}
+            >
+              <div className='flex items-center gap-2 min-w-0'>
+                <Checkbox
+                  checked={allPageGroupsSelected}
+                  indeterminate={
+                    selectedPageCount > 0 && !allPageGroupsSelected
+                  }
+                  disabled={selectablePageGroups.length === 0}
+                  onChange={(event) => toggleSelectPage(event.target.checked)}
+                >
+                  {t('全选当前页')}
+                </Checkbox>
+                <Text type='tertiary' size='small'>
+                  {t('已选 {{count}} 个用户', {
+                    count: selectedUserIds.length,
+                  })}
+                </Text>
+              </div>
+              <div className='flex items-center gap-1 flex-wrap'>
                 <Button
                   size='small'
                   type='primary'
-                  theme='solid'
-                  icon={<Search size={14} />}
-                  loading={groupsLoading}
-                  onClick={handleSearch}
+                  theme='light'
+                  disabled={!canHandleErrorLog || selectedUserIds.length === 0}
+                  onClick={openBatchModal}
                 >
-                  {t('查询')}
+                  {t('批量标记完成')}
                 </Button>
-                <Button size='small' onClick={handleReset}>
-                  {t('重置')}
+                <Button
+                  size='small'
+                  disabled={selectedUserIds.length === 0}
+                  onClick={() => setSelectedUserIds([])}
+                >
+                  {t('取消选择')}
                 </Button>
               </div>
             </div>
+          )}
+
+          {groupMode === 'error' && errorGroupsTruncated && (
+            <div
+              style={{
+                padding: '8px 12px',
+                borderBottom: '1px solid var(--semi-color-border)',
+                background: 'rgba(255, 141, 0, 0.10)',
+              }}
+            >
+              <Text type='warning' size='small'>
+                {t('结果超过统计上限，仅展示最近部分错误')}
+              </Text>
+            </div>
+          )}
+
+          <div style={{ flex: 1, overflowY: 'auto' }}>
+            {groupMode === 'user' ? renderGroupList() : renderErrorGroupList()}
           </div>
 
-          <div style={{ flex: 1, overflowY: 'auto' }}>{renderGroupList()}</div>
-
-          {groupTotal > 0 && (
+          {groupMode === 'user' && groupTotal > 0 && (
             <div
               style={{
                 padding: '8px 12px',
@@ -1584,10 +2481,110 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
               />
             </div>
           )}
+
+          {groupMode === 'error' && errorGroupTotal > 0 && (
+            <div
+              style={{
+                padding: '8px 12px',
+                borderTop: '1px solid var(--semi-color-border)',
+              }}
+            >
+              <Pagination
+                currentPage={errorGroupPage}
+                pageSize={ERROR_GROUP_PAGE_SIZE}
+                total={errorGroupTotal}
+                size='small'
+                showTotal={!isMobile}
+                onPageChange={handleErrorGroupPageChange}
+              />
+            </div>
+          )}
         </Card>
       )}
 
-      {(!isMobile || selectedError) && (
+      {!isMobile && (
+        <div
+          role='separator'
+          aria-orientation='vertical'
+          aria-label={t('拖动调整左右宽度')}
+          aria-valuemin={340}
+          aria-valuemax={Math.round(getMaxLeftPaneWidth())}
+          aria-valuenow={Math.round(leftPaneWidth)}
+          tabIndex={0}
+          title={t('拖动调整左右宽度')}
+          onPointerDown={handleSplitterPointerDown}
+          onKeyDown={handleSplitterKeyDown}
+          onDoubleClick={resetLeftPaneWidth}
+          onMouseEnter={() => setIsSplitterHovered(true)}
+          onMouseLeave={() => setIsSplitterHovered(false)}
+          style={{
+            flex: '0 0 10px',
+            alignSelf: 'stretch',
+            position: 'relative',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'col-resize',
+            outline: 'none',
+            touchAction: 'none',
+            userSelect: 'none',
+          }}
+        >
+          <div
+            style={{
+              width: 3,
+              height: '100%',
+              borderRadius: 999,
+              background:
+                isResizing || isSplitterHovered
+                  ? 'var(--semi-color-primary)'
+                  : 'var(--semi-color-border)',
+              transition: 'background 0.15s ease',
+            }}
+          />
+          <span
+            aria-hidden='true'
+            style={{
+              position: 'absolute',
+              top: '50%',
+              left: '50%',
+              transform: 'translate(-50%, -50%)',
+              width: 8,
+              height: 30,
+              borderRadius: 4,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 3,
+              background:
+                isResizing || isSplitterHovered
+                  ? 'var(--semi-color-primary)'
+                  : 'var(--semi-color-fill-2)',
+              transition: 'background 0.15s ease',
+            }}
+          >
+            {[0, 1, 2].map((dot) => (
+              <span
+                key={dot}
+                style={{
+                  width: 3,
+                  height: 3,
+                  borderRadius: '50%',
+                  background:
+                    isResizing || isSplitterHovered
+                      ? '#fff'
+                      : 'var(--semi-color-text-2)',
+                }}
+              />
+            ))}
+          </span>
+        </div>
+      )}
+
+      {(!isMobile ||
+        selectedError ||
+        (groupMode === 'error' && selectedErrorGroupUser)) && (
         <Card
           style={{ flex: 1, minWidth: 0, height: '100%' }}
           bodyStyle={{
@@ -1624,6 +2621,34 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
             placeholder={t('可选备注')}
             autosize={{ minRows: 3, maxRows: 5 }}
             disabled={handleSubmitting}
+          />
+        </div>
+      </Modal>
+
+      <Modal
+        title={t('批量标记完成')}
+        visible={batchModalVisible}
+        onCancel={closeBatchModal}
+        onOk={handleBatchMarkHandled}
+        okText={t('批量标记完成')}
+        cancelText={t('取消')}
+        confirmLoading={batchSubmitting}
+        maskClosable={!batchSubmitting}
+        closable={!batchSubmitting}
+        width={isMobile ? '100%' : 480}
+      >
+        <div className='flex flex-col gap-2'>
+          <Text type='secondary' size='small'>
+            {t('已选 {{count}} 个用户，操作人将记录为当前账号', {
+              count: selectedUserIds.length,
+            })}
+          </Text>
+          <TextArea
+            value={batchNote}
+            onChange={setBatchNote}
+            placeholder={t('可选备注')}
+            autosize={{ minRows: 3, maxRows: 5 }}
+            disabled={batchSubmitting}
           />
         </div>
       </Modal>

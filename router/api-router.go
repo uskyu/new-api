@@ -345,6 +345,7 @@ func SetApiRouter(router *gin.Engine) {
 			supportRoute.GET("/users/:id/redemptions", controller.GetSupportUserRedemptionBills)
 			supportRoute.POST("/users/:id/quota/adjust", controller.SupportAdjustUserQuota)
 			supportRoute.POST("/users/:id/quota/decrease", controller.SupportDecreaseUserQuota)
+			supportRoute.POST("/error-users/batch-handle", middleware.PermissionAuth(common.PermissionErrorLogHandle), controller.BatchHandleErrorUsers)
 			supportRoute.POST("/error-users/:user_id/handle", middleware.PermissionAuth(common.PermissionErrorLogHandle), controller.HandleErrorUser)
 			supportRoute.GET("/error-users/:user_id/handling", middleware.PermissionAuth(common.PermissionErrorLogRead), controller.GetErrorUserHandling)
 		}
@@ -388,6 +389,7 @@ func SetApiRouter(router *gin.Engine) {
 		logRoute.GET("/self/search", middleware.UserAuth(), middleware.SearchRateLimit(), controller.SearchUserLogs)
 		logRoute.GET("/errors", middleware.PermissionAuth(common.PermissionErrorLogRead), controller.GetErrorLogs)
 		logRoute.GET("/errors/grouped", middleware.PermissionAuth(common.PermissionErrorLogRead), controller.GetGroupedErrorLogs)
+		logRoute.GET("/errors/by-error", middleware.PermissionAuth(common.PermissionErrorLogRead), controller.GetErrorLogsGroupedByError)
 
 		dataRoute := apiRouter.Group("/data")
 		dataRoute.GET("/", middleware.AdminAuth(), controller.GetAllQuotaDates)

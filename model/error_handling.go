@@ -70,42 +70,8 @@ func MarkErrorUserHandled(userId int, handlerId int, handlerName string, note st
 	}
 
 	now := common.GetTimestamp()
-	state := &ErrorUserHandlingState{
-		UserId:                   userId,
-		LastHandledAt:            now,
-		LastHandlerId:            handlerId,
-		LastHandlerName:          handlerName,
-		LastHandledErrorCount:    errorCount,
-		LastHandledLatestErrorAt: latestErrorAt,
-		CreatedAt:                now,
-		UpdatedAt:                now,
-	}
-	history := &ErrorUserHandlingHistory{
-		UserId:        userId,
-		HandlerId:     handlerId,
-		HandlerName:   handlerName,
-		HandledAt:     now,
-		ErrorCount:    errorCount,
-		LatestErrorAt: latestErrorAt,
-		Note:          note,
-		CreatedAt:     now,
-	}
-
 	err = DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.OnConflict{
-			Columns: []clause.Column{{Name: "user_id"}},
-			DoUpdates: clause.Assignments(map[string]interface{}{
-				"last_handled_at":              now,
-				"last_handler_id":              handlerId,
-				"last_handler_name":            handlerName,
-				"last_handled_error_count":     errorCount,
-				"last_handled_latest_error_at": latestErrorAt,
-				"updated_at":                   now,
-			}),
-		}).Create(state).Error; err != nil {
-			return err
-		}
-		return tx.Create(history).Error
+		return writeErrorUserHandlingRecords(tx, userId, handlerId, handlerName, note, errorCount, latestErrorAt, now)
 	})
 	if err != nil {
 		return nil, err
@@ -116,6 +82,95 @@ func MarkErrorUserHandled(userId int, handlerId int, handlerName string, note st
 		return nil, err
 	}
 	return &result, nil
+}
+
+// writeErrorUserHandlingRecords upserts the latest state and appends one
+// history row for a single user handling action.
+func writeErrorUserHandlingRecords(tx *gorm.DB, userId int, handlerId int, handlerName string, note string, errorCount int64, latestErrorAt int64, handledAt int64) error {
+	state := &ErrorUserHandlingState{
+		UserId:                   userId,
+		LastHandledAt:            handledAt,
+		LastHandlerId:            handlerId,
+		LastHandlerName:          handlerName,
+		LastHandledErrorCount:    errorCount,
+		LastHandledLatestErrorAt: latestErrorAt,
+		CreatedAt:                handledAt,
+		UpdatedAt:                handledAt,
+	}
+	history := &ErrorUserHandlingHistory{
+		UserId:        userId,
+		HandlerId:     handlerId,
+		HandlerName:   handlerName,
+		HandledAt:     handledAt,
+		ErrorCount:    errorCount,
+		LatestErrorAt: latestErrorAt,
+		Note:          note,
+		CreatedAt:     handledAt,
+	}
+
+	if err := tx.Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "user_id"}},
+		DoUpdates: clause.Assignments(map[string]any{
+			"last_handled_at":              handledAt,
+			"last_handler_id":              handlerId,
+			"last_handler_name":            handlerName,
+			"last_handled_error_count":     errorCount,
+			"last_handled_latest_error_at": latestErrorAt,
+			"updated_at":                   handledAt,
+		}),
+	}).Create(state).Error; err != nil {
+		return err
+	}
+	return tx.Create(history).Error
+}
+
+// MarkErrorUsersHandled marks the current error sets of multiple users as
+// handled in one all-or-nothing operation. Aggregates are read before the
+// transaction starts, so a user without errors leaves every user untouched.
+func MarkErrorUsersHandled(userIds []int, handlerId int, handlerName string, note string) ([]int, error) {
+	uniqueUserIds := make([]int, 0, len(userIds))
+	seen := make(map[int]struct{}, len(userIds))
+	for _, userId := range userIds {
+		if userId <= 0 {
+			return nil, errors.New("无效的用户 ID")
+		}
+		if _, ok := seen[userId]; ok {
+			continue
+		}
+		seen[userId] = struct{}{}
+		uniqueUserIds = append(uniqueUserIds, userId)
+	}
+	if len(uniqueUserIds) == 0 {
+		return nil, errors.New("用户列表不能为空")
+	}
+
+	errorCounts := make([]int64, 0, len(uniqueUserIds))
+	latestErrorAts := make([]int64, 0, len(uniqueUserIds))
+	for _, userId := range uniqueUserIds {
+		errorCount, latestErrorAt, err := getErrorLogAggregate(userId)
+		if err != nil {
+			return nil, err
+		}
+		if errorCount == 0 {
+			return nil, errors.New("该用户没有错误日志")
+		}
+		errorCounts = append(errorCounts, errorCount)
+		latestErrorAts = append(latestErrorAts, latestErrorAt)
+	}
+
+	now := common.GetTimestamp()
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		for i, userId := range uniqueUserIds {
+			if err := writeErrorUserHandlingRecords(tx, userId, handlerId, handlerName, note, errorCounts[i], latestErrorAts[i], now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return uniqueUserIds, nil
 }
 
 // GetErrorUserHandlingState returns nil when the user has never been handled.

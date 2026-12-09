@@ -1,9 +1,12 @@
 package model
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -375,7 +378,8 @@ const logSearchCountLimit = 10000
 
 // applyErrorLogFilters builds the shared filter chain for error log queries.
 // userId >= 0 filters by the target user; -1 means no user filter.
-func applyErrorLogFilters(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, channel int, group string, requestId string, keyword string) (*gorm.DB, error) {
+// errorType and statusCode are matched against the JSON text in logs.other.
+func applyErrorLogFilters(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, channel int, group string, requestId string, keyword string, errorType string, statusCode int) (*gorm.DB, error) {
 	tx := LOG_DB.Model(&Log{}).Where("logs.type = ?", LogTypeError)
 
 	var err error
@@ -413,13 +417,23 @@ func applyErrorLogFilters(startTimestamp int64, endTimestamp int64, modelName st
 			pattern, pattern, pattern, pattern,
 		)
 	}
+	// error_type and status_code live in the JSON text stored in logs.other.
+	// The values are whitelisted by the controller, so a plain LIKE pattern is
+	// safe and avoids database-specific JSON functions (the log database may be
+	// ClickHouse).
+	if errorType != "" {
+		tx = tx.Where("logs.other LIKE ?", fmt.Sprintf("%%\"error_type\":\"%s\"%%", errorType))
+	}
+	if statusCode != 0 {
+		tx = tx.Where("logs.other LIKE ?", fmt.Sprintf("%%\"status_code\":%d%%", statusCode))
+	}
 	return tx, nil
 }
 
 // GetErrorLogs returns error logs only. The log type is always forced to
 // LogTypeError regardless of caller input.
-func GetErrorLogs(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, startIdx int, num int, channel int, group string, requestId string, keyword string) (logs []*Log, total int64, err error) {
-	tx, err := applyErrorLogFilters(startTimestamp, endTimestamp, modelName, username, tokenName, userId, channel, group, requestId, keyword)
+func GetErrorLogs(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, startIdx int, num int, channel int, group string, requestId string, keyword string, errorType string, statusCode int) (logs []*Log, total int64, err error) {
+	tx, err := applyErrorLogFilters(startTimestamp, endTimestamp, modelName, username, tokenName, userId, channel, group, requestId, keyword, errorType, statusCode)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -458,10 +472,74 @@ const errorLogGroupColumns = "logs.user_id AS user_id, MAX(logs.username) AS use
 // GetGroupedErrorLogs aggregates error logs by user. Groups are keyed only by
 // user_id, while username is the maximum username seen in the group. total is
 // the number of matching user groups, not the number of error log rows.
-func GetGroupedErrorLogs(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, startIdx int, num int, channel int, group string, requestId string, keyword string) (groups []*ErrorLogGroup, total int64, err error) {
-	tx, err := applyErrorLogFilters(startTimestamp, endTimestamp, modelName, username, tokenName, userId, channel, group, requestId, keyword)
+func GetGroupedErrorLogs(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, startIdx int, num int, channel int, group string, requestId string, keyword string, status string, errorType string, statusCode int) (groups []*ErrorLogGroup, total int64, err error) {
+	tx, err := applyErrorLogFilters(startTimestamp, endTimestamp, modelName, username, tokenName, userId, channel, group, requestId, keyword, errorType, statusCode)
 	if err != nil {
 		return nil, 0, err
+	}
+
+	if status != "" {
+		// Error logs live in LOG_DB while handling state lives in the main DB.
+		// The log database may be independent from the main database (and may
+		// even be ClickHouse), so a SQL JOIN across the two is not portable.
+		// This is a two-stage filter instead: aggregate the latest error time
+		// per user with every filter already applied in tx, load the matching
+		// handling states from the main DB in batches, then decide in memory
+		// which user groups belong to the requested status.
+		var userLastErrors []struct {
+			UserId      int   `gorm:"column:user_id"`
+			LastErrorAt int64 `gorm:"column:last_error_at"`
+		}
+		err = tx.Select("logs.user_id AS user_id, MAX(logs.created_at) AS last_error_at").
+			Group("logs.user_id").
+			Scan(&userLastErrors).Error
+		if err != nil {
+			return nil, 0, err
+		}
+
+		// Keep the main-database IN lists below SQLite's parameter limit.
+		const stateBatchSize = 500
+		matchedUserIds := make([]int, 0, len(userLastErrors))
+		for start := 0; start < len(userLastErrors); start += stateBatchSize {
+			end := min(start+stateBatchSize, len(userLastErrors))
+			batch := userLastErrors[start:end]
+			userIds := make([]int, 0, len(batch))
+			for _, aggregate := range batch {
+				if aggregate.UserId > 0 {
+					userIds = append(userIds, aggregate.UserId)
+				}
+			}
+
+			states := make([]*ErrorUserHandlingState, 0, len(userIds))
+			if len(userIds) > 0 {
+				if err = DB.Where("user_id IN ?", userIds).Find(&states).Error; err != nil {
+					return nil, 0, err
+				}
+			}
+			stateMap := make(map[int]*ErrorUserHandlingState, len(states))
+			for _, state := range states {
+				stateMap[state.UserId] = state
+			}
+
+			for _, aggregate := range batch {
+				// user_id=0 system errors can never be marked handled, so they
+				// only satisfy the pending status.
+				state := stateMap[aggregate.UserId]
+				switch {
+				case status == ErrorHandlingStatusPending && state == nil:
+					matchedUserIds = append(matchedUserIds, aggregate.UserId)
+				case status == ErrorHandlingStatusCompleted && state != nil && aggregate.LastErrorAt <= state.LastHandledAt:
+					matchedUserIds = append(matchedUserIds, aggregate.UserId)
+				case status == "reopened" && state != nil && aggregate.LastErrorAt > state.LastHandledAt:
+					matchedUserIds = append(matchedUserIds, aggregate.UserId)
+				}
+			}
+		}
+
+		if len(matchedUserIds) == 0 {
+			return make([]*ErrorLogGroup, 0), 0, nil
+		}
+		tx = tx.Where("logs.user_id IN ?", matchedUserIds)
 	}
 
 	countQuery := tx.Select("logs.user_id").Group("logs.user_id")
@@ -487,6 +565,267 @@ func GetGroupedErrorLogs(startTimestamp int64, endTimestamp int64, modelName str
 		return nil, 0, err
 	}
 	return groups, total, nil
+}
+
+const (
+	errorLogGroupScanLimit       = 20000
+	errorLogGroupUserLimit       = 100
+	errorLogGroupValueLimit      = 10
+	errorLogGroupStateBatchSize  = 500
+	errorLogGroupSampleRuneLimit = 300
+	errorLogSignatureSeparator   = "\x1f"
+
+	errorHandlingStatusReopened = "reopened"
+)
+
+// ErrorLogErrorGroupUser is one user's error aggregate inside an error group.
+type ErrorLogErrorGroupUser struct {
+	UserId          int    `json:"user_id"`
+	Username        string `json:"username"`
+	ErrorCount      int64  `json:"error_count"`
+	FirstErrorAt    int64  `json:"first_error_at"`
+	LastErrorAt     int64  `json:"last_error_at"`
+	Status          string `json:"status"`
+	LastHandledAt   int64  `json:"last_handled_at"`
+	LastHandlerName string `json:"last_handler_name"`
+}
+
+// ErrorLogErrorGroup is one error signature aggregate. Signature combines
+// error_type, error_code and status_code with the unit separator rune.
+type ErrorLogErrorGroup struct {
+	Signature      string                    `json:"signature"`
+	ErrorType      string                    `json:"error_type"`
+	ErrorCode      string                    `json:"error_code"`
+	StatusCode     int                       `json:"status_code"`
+	ErrorCount     int64                     `json:"error_count"`
+	UserCount      int                       `json:"user_count"`
+	FirstErrorAt   int64                     `json:"first_error_at"`
+	LastErrorAt    int64                     `json:"last_error_at"`
+	Models         []string                  `json:"models"`
+	RequestPaths   []string                  `json:"request_paths"`
+	SampleContent  string                    `json:"sample_content"`
+	Users          []*ErrorLogErrorGroupUser `json:"users"`
+	UsersTruncated bool                      `json:"users_truncated"`
+}
+
+type errorLogGroupRow struct {
+	UserId    int    `gorm:"column:user_id"`
+	Username  string `gorm:"column:username"`
+	CreatedAt int64  `gorm:"column:created_at"`
+	ModelName string `gorm:"column:model_name"`
+	Content   string `gorm:"column:content"`
+	Other     string `gorm:"column:other"`
+}
+
+// GetErrorLogsGroupedByError aggregates error logs by error signature in Go.
+// Grouping cannot be pushed down to SQL because error_type, error_code and
+// status_code live in the JSON text column logs.other, and the log database may
+// be independent or ClickHouse. Only the most recent 20000 matching logs are
+// scanned; truncated reports whether older rows were dropped.
+func GetErrorLogsGroupedByError(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, startIdx int, num int, channel int, group string, requestId string, keyword string, errorType string, statusCode int) (groups []*ErrorLogErrorGroup, total int64, truncated bool, err error) {
+	tx, err := applyErrorLogFilters(startTimestamp, endTimestamp, modelName, username, tokenName, userId, channel, group, requestId, keyword, errorType, statusCode)
+	if err != nil {
+		return nil, 0, false, err
+	}
+
+	var rows []errorLogGroupRow
+	err = tx.Select("logs.user_id, logs.username, logs.created_at, logs.model_name, logs.content, logs.other").
+		Order("logs.created_at DESC, logs.id DESC").
+		Limit(errorLogGroupScanLimit + 1).
+		Find(&rows).Error
+	if err != nil {
+		return nil, 0, false, err
+	}
+	if len(rows) > errorLogGroupScanLimit {
+		truncated = true
+		rows = rows[:errorLogGroupScanLimit]
+	}
+
+	groupMap := make(map[string]*ErrorLogErrorGroup)
+	groupUsers := make(map[string]map[int]*ErrorLogErrorGroupUser)
+	for _, row := range rows {
+		otherMap, parseErr := common.StrToMap(row.Other)
+		if parseErr != nil {
+			otherMap = nil
+		}
+
+		logErrorType := "unknown"
+		if value, ok := otherMap["error_type"].(string); ok && value != "" {
+			logErrorType = value
+		}
+		logErrorCode := ""
+		if value, ok := otherMap["error_code"].(string); ok {
+			logErrorCode = value
+		}
+		logStatusCode := 0
+		switch value := otherMap["status_code"].(type) {
+		case float64:
+			logStatusCode = int(value)
+		case int:
+			logStatusCode = value
+		case string:
+			logStatusCode, _ = strconv.Atoi(value)
+		}
+		signature := logErrorType + errorLogSignatureSeparator + logErrorCode + errorLogSignatureSeparator + strconv.Itoa(logStatusCode)
+
+		group := groupMap[signature]
+		if group == nil {
+			sampleContent := row.Content
+			if runes := []rune(sampleContent); len(runes) > errorLogGroupSampleRuneLimit {
+				sampleContent = string(runes[:errorLogGroupSampleRuneLimit])
+			}
+			group = &ErrorLogErrorGroup{
+				Signature:     signature,
+				ErrorType:     logErrorType,
+				ErrorCode:     logErrorCode,
+				StatusCode:    logStatusCode,
+				FirstErrorAt:  row.CreatedAt,
+				LastErrorAt:   row.CreatedAt,
+				Models:        make([]string, 0, 1),
+				RequestPaths:  make([]string, 0, 1),
+				SampleContent: sampleContent,
+				Users:         make([]*ErrorLogErrorGroupUser, 0, 1),
+			}
+			groupMap[signature] = group
+			groupUsers[signature] = make(map[int]*ErrorLogErrorGroupUser)
+		}
+		group.ErrorCount++
+		if row.CreatedAt > group.LastErrorAt {
+			group.LastErrorAt = row.CreatedAt
+		}
+		if row.CreatedAt < group.FirstErrorAt {
+			group.FirstErrorAt = row.CreatedAt
+		}
+		if row.ModelName != "" && len(group.Models) < errorLogGroupValueLimit && !slices.Contains(group.Models, row.ModelName) {
+			group.Models = append(group.Models, row.ModelName)
+		}
+		if requestPath, ok := otherMap["request_path"].(string); ok && requestPath != "" && len(group.RequestPaths) < errorLogGroupValueLimit && !slices.Contains(group.RequestPaths, requestPath) {
+			group.RequestPaths = append(group.RequestPaths, requestPath)
+		}
+
+		users := groupUsers[signature]
+		user := users[row.UserId]
+		if user == nil {
+			user = &ErrorLogErrorGroupUser{
+				UserId:       row.UserId,
+				Username:     row.Username,
+				FirstErrorAt: row.CreatedAt,
+				LastErrorAt:  row.CreatedAt,
+				Status:       ErrorHandlingStatusPending,
+			}
+			users[row.UserId] = user
+		}
+		user.ErrorCount++
+		if row.CreatedAt > user.LastErrorAt {
+			user.LastErrorAt = row.CreatedAt
+		}
+		if row.CreatedAt < user.FirstErrorAt {
+			user.FirstErrorAt = row.CreatedAt
+		}
+		if user.Username == "" && row.Username != "" {
+			user.Username = row.Username
+		}
+	}
+
+	groups = make([]*ErrorLogErrorGroup, 0, len(groupMap))
+	for signature, group := range groupMap {
+		users := groupUsers[signature]
+		for _, user := range users {
+			group.Users = append(group.Users, user)
+		}
+		slices.SortFunc(group.Users, func(a, b *ErrorLogErrorGroupUser) int {
+			if a.LastErrorAt != b.LastErrorAt {
+				return cmp.Compare(b.LastErrorAt, a.LastErrorAt)
+			}
+			return cmp.Compare(a.UserId, b.UserId)
+		})
+		group.UserCount = len(group.Users)
+		if len(group.Users) > errorLogGroupUserLimit {
+			group.Users = group.Users[:errorLogGroupUserLimit]
+			group.UsersTruncated = true
+		}
+		groups = append(groups, group)
+	}
+	slices.SortFunc(groups, func(a, b *ErrorLogErrorGroup) int {
+		if a.LastErrorAt != b.LastErrorAt {
+			return cmp.Compare(b.LastErrorAt, a.LastErrorAt)
+		}
+		if a.ErrorCount != b.ErrorCount {
+			return cmp.Compare(b.ErrorCount, a.ErrorCount)
+		}
+		return strings.Compare(a.Signature, b.Signature)
+	})
+
+	total = int64(len(groups))
+	if startIdx < 0 {
+		startIdx = 0
+	}
+	if startIdx < len(groups) && num > 0 {
+		groups = groups[startIdx:min(startIdx+num, len(groups))]
+	} else {
+		groups = make([]*ErrorLogErrorGroup, 0)
+	}
+
+	if err = fillErrorLogErrorGroupUserHandling(groups); err != nil {
+		return nil, 0, false, err
+	}
+	return groups, total, truncated, nil
+}
+
+// fillErrorLogErrorGroupUserHandling fills handling state for the users of the
+// groups on the current page. Users without a state, and user_id=0 system
+// errors, stay pending. Errors newer than the last handling are reopened.
+func fillErrorLogErrorGroupUserHandling(groups []*ErrorLogErrorGroup) error {
+	userIds := make([]int, 0)
+	seenUserIds := make(map[int]struct{})
+	for _, group := range groups {
+		for _, user := range group.Users {
+			user.Status = ErrorHandlingStatusPending
+			if user.UserId <= 0 {
+				continue
+			}
+			if _, ok := seenUserIds[user.UserId]; ok {
+				continue
+			}
+			seenUserIds[user.UserId] = struct{}{}
+			userIds = append(userIds, user.UserId)
+		}
+	}
+	if len(userIds) == 0 {
+		return nil
+	}
+
+	stateMap := make(map[int]*ErrorUserHandlingState, len(userIds))
+	for start := 0; start < len(userIds); start += errorLogGroupStateBatchSize {
+		end := min(start+errorLogGroupStateBatchSize, len(userIds))
+		var states []*ErrorUserHandlingState
+		if err := DB.Where("user_id IN ?", userIds[start:end]).Find(&states).Error; err != nil {
+			return err
+		}
+		for _, state := range states {
+			stateMap[state.UserId] = state
+		}
+	}
+
+	for _, group := range groups {
+		for _, user := range group.Users {
+			if user.UserId <= 0 {
+				continue
+			}
+			state := stateMap[user.UserId]
+			if state == nil {
+				continue
+			}
+			user.LastHandledAt = state.LastHandledAt
+			user.LastHandlerName = state.LastHandlerName
+			if user.LastErrorAt <= state.LastHandledAt {
+				user.Status = ErrorHandlingStatusCompleted
+			} else {
+				user.Status = errorHandlingStatusReopened
+			}
+		}
+	}
+	return nil
 }
 
 func GetUserLogs(userId int, logType int, startTimestamp int64, endTimestamp int64, modelName string, tokenName string, startIdx int, num int, group string, requestId string) (logs []*Log, total int64, err error) {

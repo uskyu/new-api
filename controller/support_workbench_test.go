@@ -396,6 +396,121 @@ func TestGroupedErrorLogsPermissionAndUserFilters(t *testing.T) {
 	require.Equal(t, false, response["success"])
 }
 
+func TestErrorLogsGroupedByErrorPermissionAndFields(t *testing.T) {
+	db := setupTopupControllerTestDB(t)
+
+	suffix := common.GetRandomString(6)
+	supportUser := seedTopupControllerUser(t, db, "by_error_support_"+suffix)
+	require.NoError(t, db.Model(supportUser).Update("role", common.RoleSupportUser).Error)
+	commonUser := seedTopupControllerUser(t, db, "by_error_common_"+suffix)
+	adminUser := seedTopupControllerUser(t, db, "by_error_admin_"+suffix)
+	require.NoError(t, db.Model(adminUser).Update("role", common.RoleAdminUser).Error)
+
+	now := common.GetTimestamp()
+	rateOther := common.MapToJsonStr(map[string]interface{}{
+		"error_type":   "upstream_error",
+		"error_code":   "rate_limit_exceeded",
+		"status_code":  429,
+		"request_path": "/v1/chat/completions",
+		"admin_info":   map[string]interface{}{"channel_affinity": map[string]interface{}{"cache_key": "affinity-secret"}},
+		"channel_id":   9001,
+		"channel_name": "sensitive-channel-" + suffix,
+	})
+	systemOther := common.MapToJsonStr(map[string]interface{}{
+		"error_type":   "new_api_error",
+		"error_code":   "system_error",
+		"status_code":  500,
+		"request_path": "/v1/internal",
+	})
+	logs := []*model.Log{
+		{UserId: commonUser.Id, Username: commonUser.Username, CreatedAt: now - 100, Type: model.LogTypeError, Content: "common rate old", ModelName: "gpt-4o", Ip: "203.0.113.10", Other: rateOther},
+		{UserId: commonUser.Id, Username: commonUser.Username, CreatedAt: now - 50, Type: model.LogTypeError, Content: "common rate new", ModelName: "gpt-4o", Ip: "203.0.113.10", Other: rateOther},
+		{UserId: 0, Username: "", CreatedAt: now - 20, Type: model.LogTypeError, Content: "system failure", ModelName: "system", Other: systemOther},
+		{UserId: commonUser.Id, Username: commonUser.Username, CreatedAt: now, Type: model.LogTypeConsume, Content: "consume log should not be grouped", ModelName: "gpt-4o", Other: rateOther},
+	}
+	require.NoError(t, db.Create(&logs).Error)
+
+	router := newSupportWorkbenchTestRouter(t, "/api/log/errors/by-error", common.PermissionErrorLogRead, GetErrorLogsGroupedByError)
+
+	// Support users can read grouped error signatures. The status parameter is
+	// accepted but must not filter the aggregate.
+	response := decodeSupportWorkbenchResponse(t, performSupportWorkbenchGET(
+		t, router, "/api/log/errors/by-error?p=1&page_size=10&status=completed", common.RoleSupportUser, supportUser.Id,
+	))
+	require.Equal(t, true, response["success"])
+	data := response["data"].(map[string]any)
+	require.EqualValues(t, 2, data["total"])
+	require.Equal(t, false, data["truncated"])
+	items := data["items"].([]any)
+	require.Len(t, items, 2)
+
+	systemGroup := items[0].(map[string]any)
+	require.Equal(t, "new_api_error\x1fsystem_error\x1f500", systemGroup["signature"])
+	require.Equal(t, "new_api_error", systemGroup["error_type"])
+	require.Equal(t, "system_error", systemGroup["error_code"])
+	require.EqualValues(t, 500, systemGroup["status_code"])
+	require.EqualValues(t, 1, systemGroup["error_count"])
+	require.EqualValues(t, 1, systemGroup["user_count"])
+	require.EqualValues(t, now-20, systemGroup["last_error_at"])
+	require.Equal(t, []any{"system"}, systemGroup["models"])
+	require.Equal(t, []any{"/v1/internal"}, systemGroup["request_paths"])
+	require.Equal(t, false, systemGroup["users_truncated"])
+	_, hasRawOther := systemGroup["other"]
+	require.False(t, hasRawOther)
+	systemUsers := systemGroup["users"].([]any)
+	require.Len(t, systemUsers, 1)
+	systemUser := systemUsers[0].(map[string]any)
+	require.EqualValues(t, 0, systemUser["user_id"])
+	require.Equal(t, "", systemUser["username"])
+	require.Equal(t, model.ErrorHandlingStatusPending, systemUser["status"])
+	require.EqualValues(t, 0, systemUser["last_handled_at"])
+	require.Equal(t, "", systemUser["last_handler_name"])
+
+	rateGroup := items[1].(map[string]any)
+	require.Equal(t, "upstream_error\x1frate_limit_exceeded\x1f429", rateGroup["signature"])
+	require.EqualValues(t, 2, rateGroup["error_count"])
+	require.EqualValues(t, 1, rateGroup["user_count"])
+	require.EqualValues(t, now-100, rateGroup["first_error_at"])
+	require.EqualValues(t, now-50, rateGroup["last_error_at"])
+	require.Equal(t, "common rate new", rateGroup["sample_content"])
+	require.Equal(t, []any{"gpt-4o"}, rateGroup["models"])
+	require.Equal(t, []any{"/v1/chat/completions"}, rateGroup["request_paths"])
+	require.Equal(t, false, rateGroup["users_truncated"])
+	rateUsers := rateGroup["users"].([]any)
+	require.Len(t, rateUsers, 1)
+	rateUser := rateUsers[0].(map[string]any)
+	require.EqualValues(t, commonUser.Id, rateUser["user_id"])
+	require.Equal(t, commonUser.Username, rateUser["username"])
+	require.EqualValues(t, 2, rateUser["error_count"])
+	require.Equal(t, model.ErrorHandlingStatusPending, rateUser["status"])
+
+	responseBytes, err := common.Marshal(response)
+	require.NoError(t, err)
+	body := string(responseBytes)
+	require.NotContains(t, body, "affinity-secret")
+	require.NotContains(t, body, "admin_info")
+	require.NotContains(t, body, "203.0.113.10")
+	require.NotContains(t, body, "sensitive-channel-"+suffix)
+
+	// Administrators can read the same aggregate.
+	response = decodeSupportWorkbenchResponse(t, performSupportWorkbenchGET(
+		t, router, "/api/log/errors/by-error?p=1&page_size=10", common.RoleAdminUser, adminUser.Id,
+	))
+	require.Equal(t, true, response["success"])
+
+	// Ordinary users and guests cannot access the endpoint.
+	response = decodeSupportWorkbenchResponse(t, performSupportWorkbenchGET(
+		t, router, "/api/log/errors/by-error?p=1&page_size=10", common.RoleCommonUser, commonUser.Id,
+	))
+	require.Equal(t, false, response["success"])
+
+	guestRecorder := httptest.NewRecorder()
+	router.ServeHTTP(guestRecorder, httptest.NewRequest(http.MethodGet, "/api/log/errors/by-error?p=1&page_size=10", nil))
+	require.Equal(t, http.StatusUnauthorized, guestRecorder.Code)
+	guestResponse := decodeSupportWorkbenchResponse(t, guestRecorder)
+	require.Equal(t, false, guestResponse["success"])
+}
+
 func TestSidebarConfigIncludesErrorLogs(t *testing.T) {
 	permissions := calculateUserPermissions(common.RoleSupportUser)
 	sidebar := permissions["sidebar_modules"].(map[string]interface{})
@@ -525,6 +640,105 @@ func TestErrorUserHandlingPermissionsAndHistory(t *testing.T) {
 	require.EqualValues(t, 2, targetGroup["handled_error_count"])
 	require.NotNil(t, systemGroup)
 	require.Equal(t, model.ErrorHandlingStatusPending, systemGroup["status"])
+}
+
+func TestBatchHandleErrorUsersValidationAndPermissions(t *testing.T) {
+	db := setupTopupControllerTestDB(t)
+
+	suffix := common.GetRandomString(6)
+	supportUser := seedTopupControllerUser(t, db, "batch_support_"+suffix)
+	require.NoError(t, db.Model(supportUser).Update("role", common.RoleSupportUser).Error)
+	adminUser := seedTopupControllerUser(t, db, "batch_admin_"+suffix)
+	require.NoError(t, db.Model(adminUser).Update("role", common.RoleAdminUser).Error)
+	commonUser := seedTopupControllerUser(t, db, "batch_common_"+suffix)
+	targetA := seedTopupControllerUser(t, db, "batch_target_a_"+suffix)
+	targetB := seedTopupControllerUser(t, db, "batch_target_b_"+suffix)
+
+	now := common.GetTimestamp()
+	logs := []*model.Log{
+		{UserId: targetA.Id, Username: targetA.Username, CreatedAt: now - 10, Type: model.LogTypeError, Content: "batch target a error"},
+		{UserId: targetB.Id, Username: targetB.Username, CreatedAt: now - 5, Type: model.LogTypeError, Content: "batch target b error"},
+	}
+	require.NoError(t, db.Create(&logs).Error)
+
+	router := newSupportWorkbenchTestRouterWithMethod(t, http.MethodPost, "/api/support/error-users/batch-handle", common.PermissionErrorLogHandle, BatchHandleErrorUsers)
+	path := "/api/support/error-users/batch-handle"
+
+	// Support users can handle multiple users; duplicate IDs are collapsed.
+	response := decodeSupportWorkbenchResponse(t, performSupportWorkbenchRequest(
+		t, router, http.MethodPost, path, common.RoleSupportUser, supportUser.Id, supportUser.Username,
+		map[string]any{"user_ids": []int{targetA.Id, targetA.Id, targetB.Id}, "note": "batch note"},
+	))
+	require.Equal(t, true, response["success"])
+	data := response["data"].(map[string]any)
+	require.EqualValues(t, 2, data["handled_count"])
+	userIds := data["user_ids"].([]any)
+	require.Len(t, userIds, 2)
+	require.EqualValues(t, targetA.Id, userIds[0])
+	require.EqualValues(t, targetB.Id, userIds[1])
+
+	state, err := model.GetErrorUserHandlingState(targetA.Id)
+	require.NoError(t, err)
+	require.NotNil(t, state)
+	require.Equal(t, supportUser.Id, state.LastHandlerId)
+	require.Equal(t, supportUser.Username, state.LastHandlerName)
+
+	// Administrators can repeat the batch handling.
+	response = decodeSupportWorkbenchResponse(t, performSupportWorkbenchRequest(
+		t, router, http.MethodPost, path, common.RoleAdminUser, adminUser.Id, adminUser.Username,
+		map[string]any{"user_ids": []int{targetA.Id, targetB.Id}, "note": "admin batch note"},
+	))
+	require.Equal(t, true, response["success"])
+	state, err = model.GetErrorUserHandlingState(targetA.Id)
+	require.NoError(t, err)
+	require.Equal(t, adminUser.Id, state.LastHandlerId)
+	require.Equal(t, adminUser.Username, state.LastHandlerName)
+
+	history, total, err := model.GetErrorUserHandlingHistory(targetB.Id, 0, 50)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, total)
+	require.Len(t, history, 2)
+	require.Equal(t, "admin batch note", history[0].Note)
+
+	// Ordinary users cannot access the endpoint.
+	response = decodeSupportWorkbenchResponse(t, performSupportWorkbenchRequest(
+		t, router, http.MethodPost, path, common.RoleCommonUser, commonUser.Id, commonUser.Username,
+		map[string]any{"user_ids": []int{targetA.Id}},
+	))
+	require.Equal(t, false, response["success"])
+
+	// Guests cannot access the endpoint.
+	guestRecorder := httptest.NewRecorder()
+	guestRequest := httptest.NewRequest(http.MethodPost, path, bytes.NewReader([]byte(`{"user_ids":[1]}`)))
+	guestRequest.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(guestRecorder, guestRequest)
+	require.Equal(t, http.StatusUnauthorized, guestRecorder.Code)
+	guestResponse := decodeSupportWorkbenchResponse(t, guestRecorder)
+	require.Equal(t, false, guestResponse["success"])
+
+	tooManyUserIds := make([]int, 101)
+	for i := range tooManyUserIds {
+		tooManyUserIds[i] = 1000 + i
+	}
+	validationCases := []struct {
+		name    string
+		payload any
+	}{
+		{name: "empty user ids", payload: map[string]any{"user_ids": []int{}}},
+		{name: "missing user ids", payload: map[string]any{}},
+		{name: "user id zero", payload: map[string]any{"user_ids": []int{0}}},
+		{name: "negative user id", payload: map[string]any{"user_ids": []int{-1}}},
+		{name: "invalid user ids type", payload: map[string]any{"user_ids": "not-an-array"}},
+		{name: "too many user ids", payload: map[string]any{"user_ids": tooManyUserIds}},
+	}
+	for _, tc := range validationCases {
+		t.Run(tc.name, func(t *testing.T) {
+			response := decodeSupportWorkbenchResponse(t, performSupportWorkbenchRequest(
+				t, router, http.MethodPost, path, common.RoleSupportUser, supportUser.Id, supportUser.Username, tc.payload,
+			))
+			require.Equal(t, false, response["success"])
+		})
+	}
 }
 
 func mapKeys(values map[string]interface{}) []string {

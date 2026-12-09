@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Modal,
   RadioGroup,
@@ -90,21 +90,37 @@ export default function CCSwitchModal({
   const [app, setApp] = useState('claude');
   const [name, setName] = useState(APP_CONFIGS.claude.defaultName);
   const [models, setModels] = useState({});
+  const installCheckTimerRef = useRef(null);
 
   const currentConfig = APP_CONFIGS[app];
 
   useEffect(() => {
     if (visible) {
-      setModels({});
+      setModels(modelOptions[0]?.value ? { model: modelOptions[0].value } : {});
       setApp('claude');
       setName(APP_CONFIGS.claude.defaultName);
     }
   }, [visible]);
 
+  // Prefill once the model list arrives, without overriding a user selection.
+  useEffect(() => {
+    if (visible && !models.model && modelOptions.length > 0) {
+      setModels({ model: modelOptions[0].value });
+    }
+  }, [visible, models.model, modelOptions]);
+
+  useEffect(() => {
+    return () => {
+      if (installCheckTimerRef.current) {
+        window.clearTimeout(installCheckTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleAppChange = (val) => {
     setApp(val);
     setName(APP_CONFIGS[val].defaultName);
-    setModels({});
+    setModels(modelOptions[0]?.value ? { model: modelOptions[0].value } : {});
   };
 
   const handleModelChange = (field, value) => {
@@ -116,9 +132,24 @@ export default function CCSwitchModal({
       Toast.warning(t('请选择主模型'));
       return;
     }
-    const url = buildCCSwitchURL(app, name, models, 'sk-' + tokenKey);
-    window.open(url, '_blank');
+    const apiKey = tokenKey?.startsWith('sk-') ? tokenKey : `sk-${tokenKey}`;
+    const url = buildCCSwitchURL(app, name, models, apiKey);
+    try {
+      window.open(url, '_self');
+    } catch (error) {
+      Toast.error(t('打开 CC Switch 失败，请先安装后再试'));
+      return;
+    }
     onClose();
+    if (installCheckTimerRef.current) {
+      window.clearTimeout(installCheckTimerRef.current);
+    }
+    installCheckTimerRef.current = window.setTimeout(() => {
+      installCheckTimerRef.current = null;
+      if (document.hasFocus()) {
+        Toast.warning(t('未检测到 CC Switch，请先安装后再试'));
+      }
+    }, 1500);
   };
 
   const fieldLabelStyle = useMemo(
@@ -132,7 +163,7 @@ export default function CCSwitchModal({
 
   return (
     <Modal
-      title={t('填入 CC Switch')}
+      title={t('导入到 CC Switch')}
       visible={visible}
       onCancel={onClose}
       onOk={handleSubmit}
@@ -142,6 +173,27 @@ export default function CCSwitchModal({
       width={480}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div
+          style={{
+            padding: '8px 12px',
+            borderRadius: 'var(--semi-border-radius-small)',
+            backgroundColor: 'var(--semi-color-fill-0)',
+            fontSize: 13,
+            lineHeight: 1.6,
+            color: 'var(--semi-color-text-1)',
+          }}
+        >
+          {t('需要先安装 CC Switch，导入时会自动唤起。')}
+          <a
+            href='https://github.com/farion1231/cc-switch/releases'
+            target='_blank'
+            rel='noreferrer'
+            style={{ marginLeft: 8, color: 'var(--semi-color-link)' }}
+          >
+            {t('下载 CC Switch')}
+          </a>
+        </div>
+
         <div>
           <div style={fieldLabelStyle}>{t('应用')}</div>
           <RadioGroup

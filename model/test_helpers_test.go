@@ -27,6 +27,8 @@ func setupAgentTestDB(t *testing.T, dialect TestDBDialect) *gorm.DB {
 	prevSQLite := common.UsingSQLite
 	prevMySQL := common.UsingMySQL
 	prevPostgres := common.UsingPostgreSQL
+	prevDB := DB
+	prevLogDB := LOG_DB
 	t.Cleanup(func() {
 		common.UsingSQLite = prevSQLite
 		common.UsingMySQL = prevMySQL
@@ -42,8 +44,8 @@ func setupAgentTestDB(t *testing.T, dialect TestDBDialect) *gorm.DB {
 		if err == nil {
 			_ = sqlDB.Close()
 		}
-		DB = nil
-		LOG_DB = nil
+		DB = prevDB
+		LOG_DB = prevLogDB
 	})
 	return db
 }

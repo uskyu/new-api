@@ -45,6 +45,7 @@ import {
   IconCopy,
   IconEyeOpened,
   IconEyeClosed,
+  IconUpload,
 } from '@douyinfe/semi-icons';
 
 // progress color helper
@@ -373,6 +374,15 @@ const renderOperations = (
 
   return (
     <Space wrap>
+      <Button
+        size='small'
+        type='primary'
+        theme='light'
+        icon={<IconUpload />}
+        onClick={() => onOpenLink('CC Switch', 'ccswitch', record)}
+      >
+        {t('导入 CCS')}
+      </Button>
       <SplitButtonGroup
         className='overflow-hidden'
         aria-label={t('项目操作按钮组')}
