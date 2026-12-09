@@ -499,6 +499,13 @@ func isLegacyMaxTokensChatModel(modelName string) bool {
 		strings.HasPrefix(normalized, "moonshot-")
 }
 
+// UsesLegacyChatTokenLimitFields reports whether the upstream model or
+// channel dialect accepts max_tokens and not max_completion_tokens. It is
+// shared by the structured Chat converter and the pass-through body rewriter.
+func UsesLegacyChatTokenLimitFields(modelName string, dialect ChatTokenLimitDialect) bool {
+	return dialect == ChatTokenLimitDialectLegacyMaxTokens || isLegacyMaxTokensChatModel(modelName)
+}
+
 // NormalizeChatTokenLimitFields rewrites the output-limit fields in place for
 // an upstream Chat dialect. Known max_tokens-only model families are converted
 // regardless of the channel dialect; a native legacy channel sets the dialect
@@ -510,7 +517,7 @@ func NormalizeChatTokenLimitFields(request *GeneralOpenAIRequest, dialect ChatTo
 	if request == nil {
 		return
 	}
-	if dialect != ChatTokenLimitDialectLegacyMaxTokens && !isLegacyMaxTokensChatModel(request.Model) {
+	if !UsesLegacyChatTokenLimitFields(request.Model, dialect) {
 		return
 	}
 	if request.MaxCompletionTokens == nil {

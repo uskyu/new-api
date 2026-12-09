@@ -363,3 +363,59 @@ func TestApplySystemPromptIfNeededSkipsToolLoadingMessages(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizePassThroughChatTokenBody(t *testing.T) {
+	tests := []struct {
+		name       string
+		model      string
+		apiType    int
+		body       string
+		wantChange bool
+		wantField  string
+	}{
+		{
+			name: "deepseek completion becomes max tokens", model: "deepseek-flash", apiType: constant.APITypeOpenAI,
+			body: `{"model":"deepseek-flash","max_completion_tokens":8,"stream":false}`, wantChange: true,
+			wantField: `"max_tokens":8`,
+		},
+		{
+			name: "non zero completion overrides max tokens", model: "kimi-k3", apiType: constant.APITypeOpenAI,
+			body: `{"model":"kimi-k3","max_tokens":2,"max_completion_tokens":8}`, wantChange: true,
+			wantField: `"max_tokens":8`,
+		},
+		{
+			name: "explicit zero keeps existing max tokens", model: "deepseek-flash", apiType: constant.APITypeOpenAI,
+			body: `{"model":"deepseek-flash","max_tokens":3,"max_completion_tokens":0}`, wantChange: true,
+			wantField: `"max_tokens":3`,
+		},
+		{
+			name: "native deepseek channel forces legacy", model: "gpt-6.2-sol", apiType: constant.APITypeDeepSeek,
+			body: `{"model":"gpt-6.2-sol","max_completion_tokens":8}`, wantChange: true,
+			wantField: `"max_tokens":8`,
+		},
+		{
+			name: "gpt model unchanged", model: "gpt-6.2-sol", apiType: constant.APITypeOpenAI,
+			body: `{"model":"gpt-6.2-sol","max_completion_tokens":8}`, wantChange: false,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			info := &relaycommon.RelayInfo{
+				ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: test.model},
+			}
+			info.ApiType = test.apiType
+			raw := []byte(test.body)
+			normalized, changed, err := normalizePassThroughChatTokenBody(raw, info)
+			require.NoError(t, err)
+			assert.Equal(t, test.wantChange, changed)
+			if !changed {
+				assert.JSONEq(t, test.body, string(normalized))
+				return
+			}
+			var fields map[string]any
+			require.NoError(t, common.Unmarshal(normalized, &fields))
+			assert.NotContains(t, fields, "max_completion_tokens")
+			assert.Contains(t, string(normalized), test.wantField)
+		})
+	}
+}

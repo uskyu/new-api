@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -31,6 +32,46 @@ func chatTokenLimitDialect(info *relaycommon.RelayInfo) dto.ChatTokenLimitDialec
 		return dto.ChatTokenLimitDialectLegacyMaxTokens
 	}
 	return dto.ChatTokenLimitDialectStandard
+}
+
+// normalizePassThroughChatTokenBody rewrites only the output-limit fields of a
+// pass-through Chat JSON body. Pass-through otherwise preserves the client's
+// body byte-for-byte; a max_tokens-only upstream would ignore
+// max_completion_tokens, so that one field pair must be normalized even when
+// conversion is disabled. Unknown fields and malformed bodies are left
+// untouched for the upstream to validate.
+func normalizePassThroughChatTokenBody(raw []byte, info *relaycommon.RelayInfo) ([]byte, bool, error) {
+	if info == nil || !dto.UsesLegacyChatTokenLimitFields(info.UpstreamModelName, chatTokenLimitDialect(info)) {
+		return raw, false, nil
+	}
+	var body map[string]json.RawMessage
+	if err := common.Unmarshal(raw, &body); err != nil {
+		return raw, false, nil
+	}
+	completion, exists := body["max_completion_tokens"]
+	if !exists {
+		return raw, false, nil
+	}
+	var value *float64
+	if err := common.Unmarshal(completion, &value); err != nil {
+		return raw, false, nil
+	}
+	if value == nil {
+		delete(body, "max_completion_tokens")
+	} else if *value > 0 {
+		body["max_tokens"] = completion
+		delete(body, "max_completion_tokens")
+	} else if _, hasMaxTokens := body["max_tokens"]; !hasMaxTokens {
+		body["max_tokens"] = completion
+		delete(body, "max_completion_tokens")
+	} else {
+		delete(body, "max_completion_tokens")
+	}
+	normalized, err := common.Marshal(body)
+	if err != nil {
+		return raw, false, err
+	}
+	return normalized, true, nil
 }
 
 func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
@@ -119,6 +160,25 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 			}
 		}
 		requestBody = common.NewReplayableBodyReader(storage)
+		if info.RelayMode == relayconstant.RelayModeChatCompletions {
+			// Pass-through normally preserves the client's JSON exactly, but a
+			// max_tokens-only upstream would ignore max_completion_tokens.
+			raw, readErr := storage.Bytes()
+			if readErr == nil {
+				normalized, changed, normalizeErr := normalizePassThroughChatTokenBody(raw, info)
+				if normalizeErr != nil {
+					logger.LogWarn(c, common.LogText("failed to normalize pass-through chat token fields: %s", normalizeErr.Error()))
+				} else if changed {
+					replacement, storageErr := common.CreateBodyStorage(normalized)
+					if storageErr != nil {
+						logger.LogWarn(c, common.LogText("failed to store normalized pass-through chat body: %s", storageErr.Error()))
+					} else {
+						defer replacement.Close()
+						requestBody = common.NewReplayableBodyReader(replacement)
+					}
+				}
+			}
+		}
 	} else {
 		convertedRequest, err := adaptor.ConvertOpenAIRequest(c, info, request)
 		if err != nil {
