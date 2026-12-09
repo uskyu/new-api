@@ -48,6 +48,7 @@ func TestHarnessP0ModelCallE2E(t *testing.T) {
 		&model.HarnessSettlement{},
 		&model.UserSubscription{},
 		&model.Log{},
+		&model.ModelCallCapability{},
 	))
 	model.InitOptionMap()
 
@@ -342,4 +343,24 @@ func TestHarnessVideoSubmissionLocalRejectionContract(t *testing.T) {
 	var taskCount int64
 	require.NoError(t, model.DB.Model(&model.Task{}).Count(&taskCount).Error)
 	assert.Zero(t, taskCount, "every local rejection must stop before a task is created")
+}
+
+// TestHarnessModelCapabilityRoutesDisableCacheBeforeAuth pins the middleware
+// order: the no-store headers must already be present when RootAuth rejects an
+// unauthenticated request with 401, otherwise a proxy could cache the
+// capability registry's auth response.
+func TestHarnessModelCapabilityRoutesDisableCacheBeforeAuth(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	engine.Use(middleware.RequestId())
+	SetApiRouter(engine)
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/api/harness/model-capabilities", nil)
+	engine.ServeHTTP(recorder, request)
+
+	require.Equal(t, http.StatusUnauthorized, recorder.Code)
+	assert.Contains(t, recorder.Header().Get("Cache-Control"), "no-store")
+	assert.Equal(t, "no-cache", recorder.Header().Get("Pragma"))
+	assert.Equal(t, "0", recorder.Header().Get("Expires"))
 }

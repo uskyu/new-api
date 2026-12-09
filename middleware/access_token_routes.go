@@ -199,6 +199,16 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	// the ops scope: whoever may read usage logs may read the ledger behind them.
 	"GET /api/harness/ledger/": accessTokenScopeRule("log:read"),
 
+	// router/api-router.go: /api/harness/model-capabilities. The capability
+	// registry is operator-owned system metadata, so it rides the system
+	// settings scope rather than the ledger's log-read scope.
+	"GET /api/harness/model-capabilities":         accessTokenScopeRule("option:read"),
+	"POST /api/harness/model-capabilities":        accessTokenScopeRule("option:write"),
+	"PUT /api/harness/model-capabilities/:id":     accessTokenScopeRule("option:write"),
+	"DELETE /api/harness/model-capabilities/:id":  accessTokenScopeRule("option:write"),
+	"POST /api/harness/model-capabilities/import": accessTokenScopeRule("option:write"),
+	"POST /api/harness/model-capabilities/seed":   accessTokenScopeRule("option:write"),
+
 	// router/api-router.go: /api/plugin/task
 	"GET /api/plugin/task":                           accessTokenScopeRule("plugin:read"),
 	"POST /api/plugin/task":                          accessTokenScopeRule("plugin:write"),

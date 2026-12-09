@@ -60,8 +60,17 @@ export function checkIsActive(
   mainNav = false
 ): boolean {
   const hrefWithoutQuery = href.split('?')[0]
+  const normalizedHrefPath = normalizeHref(hrefWithoutQuery)
 
-  if (item.activeUrls?.some((url) => urlToString(url) === hrefWithoutQuery)) {
+  if (
+    item.activeUrls?.some((url) => {
+      const activeUrl = urlToString(url)
+      if (!activeUrl) return false
+      const activeUrlWithoutQuery = activeUrl.split('?')[0]
+      if (activeUrl.includes('?')) return href === activeUrl
+      return normalizeHref(activeUrlWithoutQuery) === normalizedHrefPath
+    })
+  ) {
     return true
   }
 
@@ -87,10 +96,10 @@ export function checkIsActive(
         }
         return false
       })
-    )
+    ) {
       return true
+    }
   }
-
   // For regular link items, check the item's URL
   if (!item.url) return false
 
@@ -102,9 +111,11 @@ export function checkIsActive(
 
   const itemUrlWithoutQuery = itemUrl.split('?')[0]
   const itemUrlHasQuery = itemUrl.includes('?')
+  const normalizedItemPath = normalizeHref(itemUrlWithoutQuery)
 
-  // If both URLs have the same base path
-  if (hrefWithoutQuery === itemUrlWithoutQuery) {
+  // Compare normalized pathnames so a trailing slash on either side still
+  // highlights the entry, while query-bearing item URLs keep exact matching.
+  if (normalizedItemPath === normalizedHrefPath) {
     // If item.url has no query params, pathname match is enough (current URL may have query params)
     if (!itemUrlHasQuery) return true
     // If item.url has query params, they must match exactly

@@ -28,6 +28,8 @@ const ASPECT_RATIOS = ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16", "adaptive"];
 // The supplier manual gives explicit size aliases for 720p only. Other tiers
 // are selected by the model ID, so do not infer arbitrary pixel mappings.
 const SIZE_RESOLUTIONS = { "1280x720": "720p", "720x1280": "720p" };
+// Gemini Omni derives its upstream size from the public aspect ratio on 720p.
+const GEMINI_ASPECT_SIZES = { "9:16": "720x1280", "16:9": "1280x720" };
 
 // TA's non-Seedance video group bills by actual output/input seconds. The
 // supplier returns these two usage facts for every model in this group.
@@ -197,6 +199,7 @@ const VIDEO_LINE_SECOND_FAMILIES = {
   muse: {
     minSeconds: 10,
     maxSeconds: 30,
+    fixedSeconds: [10, 20, 30],
     aspects: ["16:9", "9:16", "1:1", "4:3", "3:4"],
     defaultAspect: "16:9",
     maxImages: 0,
@@ -239,8 +242,8 @@ const PAI_MODELS = {
   "seedance2-fast-720p-once-4": { kind: "call", minSeconds: 4, maxSeconds: 15 },
   "seedance2-480p-once": { kind: "call", minSeconds: 4, maxSeconds: 15 },
   "seedance2-1080p-once": { kind: "call", minSeconds: 4, maxSeconds: 15 },
-  "seedance2-720p-once-1": { kind: "call", minSeconds: 4, maxSeconds: 15 },
-  "seedance2-720p-once-2": { kind: "call", minSeconds: 1, maxSeconds: 60, rangeUnconfirmed: true },
+  "seedance2-720p-once-1": { kind: "call", minSeconds: 4, maxSeconds: 15, maxVideos: 0 },
+  "seedance2-720p-once-2": { kind: "call", minSeconds: 1, maxSeconds: 60, rangeUnconfirmed: true, maxVideos: 0 },
   "seedance2-720p-once-3": { kind: "call", minSeconds: 4, maxSeconds: 15 },
   "seedance2.5-720p-once": { kind: "call", minSeconds: 5, maxSeconds: 30 },
   "seedance2-mini-480p-second": { kind: "second", minSeconds: 4, maxSeconds: 15 },
@@ -435,7 +438,7 @@ export const meta = {
     en: "Seedance, video-line and Nano Banana generation through a supplier gateway",
     zh: "通过供应商网关生成 Seedance、视频线路和 Nano Banana 内容",
   },
-  version: "1.5.1",
+  version: "1.5.2",
   author: { name: "QuantumNous" },
   models: Object.keys(MODEL_RESOLUTIONS).concat(
     Object.keys(SECOND_MODELS),
@@ -495,15 +498,17 @@ function modelProfile(model) {
     const record = PAI_MODELS[model];
     const seedance25 = model.startsWith("seedance2.5-");
     const flash = record.flash === true;
+    const wan3 = model.startsWith("wan3-");
     return {
       billing: record.kind === "call" ? "pai_call" : "pai_second",
-      family: "pai",
+      // Wan 3.0 reuses the PAI billing records but takes the Wan field shape.
+      family: model.startsWith("wan3-") ? "wan" : "pai",
       minSeconds: record.minSeconds,
       maxSeconds: record.maxSeconds,
       rangeUnconfirmed: record.rangeUnconfirmed === true,
-      maxImages: flash ? 10 : seedance25 ? 30 : 9,
-      maxVideos: record.maxVideos !== undefined ? record.maxVideos : flash ? 5 : seedance25 ? 10 : 3,
-      maxAudios: flash ? 5 : seedance25 ? 10 : 3,
+      maxImages: wan3 ? 10 : flash ? 10 : seedance25 ? 30 : 9,
+      maxVideos: record.maxVideos !== undefined ? record.maxVideos : wan3 ? 5 : flash ? 5 : seedance25 ? 10 : 3,
+      maxAudios: wan3 ? 5 : flash ? 5 : seedance25 ? 10 : 3,
       imageRoles: ["first_frame", "last_frame", "reference_image"],
       videoMode: "optional",
       framePair: true,
@@ -601,6 +606,14 @@ function roleItems(value, field, allowedRoles, maxCount) {
   }
   if (counts.last_frame && !counts.first_frame) throw new Error("last_frame requires first_frame");
   return items;
+}
+
+// MiniMax and Gemini Omni take one ordered image list: first frame, then last frame.
+function orderedFrameURLs(items) {
+  return items
+    .filter((item) => item.role === "first_frame")
+    .concat(items.filter((item) => item.role === "last_frame"))
+    .map((item) => item.url);
 }
 
 function normalizeSecondRequest(request, declaredModel, profile) {
@@ -715,7 +728,7 @@ function normalizeVideoEditRequest(request, declaredModel, profile) {
 }
 
 function normalizeVideoLineSecondRequest(request, declaredModel, profile) {
-  const allowed = ["model", "prompt", "seconds", "duration", "resolution", "aspect_ratio", "images"];
+  const allowed = ["model", "prompt", "seconds", "duration", "resolution", "aspect_ratio", "images", "image_with_roles"];
   for (const key of Object.keys(request)) {
     if (!allowed.includes(key)) throw new Error("field " + key + " is not supported");
   }
@@ -729,6 +742,8 @@ function normalizeVideoLineSecondRequest(request, declaredModel, profile) {
   }
   if (seconds === null || seconds < profile.minSeconds || seconds > profile.maxSeconds)
     throw new Error("seconds must be an integer between " + profile.minSeconds + " and " + profile.maxSeconds);
+  if (profile.fixedSeconds && !profile.fixedSeconds.includes(seconds))
+    throw new Error("seconds must be one of " + profile.fixedSeconds.join(", "));
 
   if (request.resolution !== undefined) {
     if (profile.family !== "minimax") throw new Error("resolution is selected by the model ID");
@@ -739,12 +754,20 @@ function normalizeVideoLineSecondRequest(request, declaredModel, profile) {
     throw new Error("aspect_ratio must be one of " + profile.aspects.join(", "));
 
   let images;
+  let imageRoles;
+  if (request.images !== undefined && request.image_with_roles !== undefined)
+    throw new Error("images and image_with_roles cannot be combined");
   if (request.images !== undefined) {
     if (!profile.firstLast) throw new Error("images are supported only by first-last-frame models");
     if (!Array.isArray(request.images) || request.images.length < 1 || request.images.length > 2)
       throw new Error("images must contain 1 or 2 URLs");
     images = request.images.map((url, index) => optionalURL(url, "images[" + index + "]"));
     if (images.length === 2 && images[0] === images[1]) throw new Error("images must not repeat the same URL");
+  } else if (request.image_with_roles !== undefined) {
+    if (!profile.firstLast) throw new Error("image_with_roles is supported only by first-last-frame models");
+    imageRoles = roleItems(request.image_with_roles, "image_with_roles", ["first_frame", "last_frame"], 2);
+    images = orderedFrameURLs(imageRoles);
+    if (images.length < 1) throw new Error("first-last-frame models require images or image_with_roles");
   } else if (profile.firstLast) {
     throw new Error("first-last-frame models require images");
   }
@@ -756,12 +779,13 @@ function normalizeVideoLineSecondRequest(request, declaredModel, profile) {
     aspect_ratio: aspectRatio,
   };
   if (profile.family === "minimax") body.resolution = profile.resolution;
-  if (images !== undefined) body.images = images;
+  if (request.image_with_roles !== undefined) body.image_with_roles = imageRoles;
+  else if (images !== undefined) body.images = images;
   return { body: body, profile: profile, videoInput: "none" };
 }
 
 function normalizeVideoLineCallRequest(request, declaredModel, profile) {
-  const allowed = ["model", "prompt", "size", "images"];
+  const allowed = ["model", "prompt", "size", "aspect_ratio", "images", "image_with_roles"];
   for (const key of Object.keys(request)) {
     if (!allowed.includes(key)) throw new Error("field " + key + " is not supported");
   }
@@ -775,21 +799,40 @@ function normalizeVideoLineCallRequest(request, declaredModel, profile) {
     if (profile.resolution !== "720p") throw new Error("size is supported only by 720p models");
     size = request.size;
   }
+  let aspectRatio;
+  if (request.aspect_ratio !== undefined) {
+    if (profile.resolution !== "720p") throw new Error("aspect_ratio is supported only by 720p models");
+    if (typeof request.aspect_ratio !== "string" || !Object.prototype.hasOwnProperty.call(GEMINI_ASPECT_SIZES, request.aspect_ratio))
+      throw new Error("aspect_ratio must be 9:16 or 16:9");
+    if (size !== undefined && GEMINI_ASPECT_SIZES[request.aspect_ratio] !== size)
+      throw new Error("size conflicts with aspect_ratio");
+    aspectRatio = request.aspect_ratio;
+  }
 
   let images;
+  let imageRoles;
+  if (request.images !== undefined && request.image_with_roles !== undefined)
+    throw new Error("images and image_with_roles cannot be combined");
   if (request.images !== undefined) {
     if (!profile.firstLast) throw new Error("images are supported only by first-last-frame models");
     if (!Array.isArray(request.images) || request.images.length !== 2)
       throw new Error("images must contain exactly 2 URLs");
     images = request.images.map((url, index) => optionalURL(url, "images[" + index + "]"));
     if (images[0] === images[1]) throw new Error("images must not repeat the same URL");
+  } else if (request.image_with_roles !== undefined) {
+    if (!profile.firstLast) throw new Error("image_with_roles is supported only by first-last-frame models");
+    imageRoles = roleItems(request.image_with_roles, "image_with_roles", ["first_frame", "last_frame"], 2);
+    images = orderedFrameURLs(imageRoles);
+    if (images.length !== 2) throw new Error("image_with_roles must contain first_frame and last_frame");
   } else if (profile.firstLast) {
     throw new Error("first-last-frame models require images");
   }
 
   const body = { model: declaredModel, prompt: request.prompt };
   if (size !== undefined) body.size = size;
-  if (images !== undefined) body.images = images;
+  if (aspectRatio !== undefined) body.aspect_ratio = aspectRatio;
+  if (request.image_with_roles !== undefined) body.image_with_roles = imageRoles;
+  else if (images !== undefined) body.images = images;
   return { body: body, profile: profile, videoInput: "none" };
 }
 
@@ -832,6 +875,13 @@ function normalizePaiRequest(request, declaredModel, profile) {
   const images = roleItems(request.image_with_roles, "image_with_roles", profile.imageRoles || ["first_frame", "last_frame", "reference_image"], profile.maxImages || 0);
   const videos = roleItems(request.video_with_roles, "video_with_roles", ["reference_video"], profile.maxVideos || 0);
   const audios = roleItems(request.audio_with_roles, "audio_with_roles", ["reference_audio"], profile.maxAudios || 0);
+  // Seedance and Wan both reject mixing a first/last frame pair with reference
+  // image, video, or audio material.
+  const frameRole = images.some((item) => item.role === "first_frame" || item.role === "last_frame");
+  if (frameRole && images.some((item) => item.role === "reference_image"))
+    throw new Error("frame pair cannot be combined with reference_image");
+  if (frameRole && videos.length > 0) throw new Error("frame pair cannot be combined with reference_video");
+  if (frameRole && audios.length > 0) throw new Error("frame pair cannot be combined with audio_with_roles");
 
   const body = { model: declaredModel, prompt: request.prompt, seconds: seconds };
   if (request.aspect_ratio !== undefined) body.aspect_ratio = request.aspect_ratio;
@@ -961,10 +1011,92 @@ function videoURL(ctx, taskId, suffix) {
   return ctx.baseUrl + "/v1/videos/" + encodeURIComponent(taskId) + (suffix || "");
 }
 
+// The public request stays in the gateway's canonical shape so host-side
+// reference video measurement can read video_with_roles from task_request.
+// Each upstream family is translated here, immediately before submission.
+function translateRequestBody(profile, publicBody, upstreamModel) {
+  if (profile.family === "wan") return translateWanBody(publicBody, upstreamModel);
+  if (profile.family === "happyhorse" && profile.billing !== "video_edit")
+    return translateHappyHorseBody(publicBody, upstreamModel);
+  if (profile.family === "grok") return translateGrokBody(publicBody, upstreamModel);
+  if (profile.billing === "video_line_call" && profile.family === "omni")
+    return translateGeminiBody(publicBody, upstreamModel);
+  if (profile.billing === "video_line_second" && profile.family === "minimax" && publicBody.image_with_roles !== undefined) {
+    const body = Object.assign({}, publicBody, { model: upstreamModel });
+    body.images = orderedFrameURLs(body.image_with_roles);
+    delete body.image_with_roles;
+    return body;
+  }
+  return Object.assign({}, publicBody, { model: upstreamModel });
+}
+
+function translateWanBody(publicBody, upstreamModel) {
+  const body = { model: upstreamModel, prompt: publicBody.prompt, seconds: publicBody.seconds };
+  if (publicBody.aspect_ratio !== undefined) body.aspect_ratio = publicBody.aspect_ratio;
+  if (publicBody.video_operation !== undefined) body.video_operation = publicBody.video_operation;
+  const images = publicBody.image_with_roles || [];
+  const frames = images.filter((item) => item.role === "first_frame" || item.role === "last_frame");
+  const referenceImages = images.filter((item) => item.role === "reference_image").map((item) => item.url);
+  if (frames.length > 0) body.image_with_roles = frames;
+  else if (referenceImages.length > 0) body.reference_images = referenceImages;
+  const videos = publicBody.video_with_roles || [];
+  if (videos.length > 0) body.video_list = videos.map((item) => ({ video_url: item.url }));
+  const audios = publicBody.audio_with_roles || [];
+  if (audios.length > 0) body.audio_with_roles = audios;
+  return body;
+}
+
+function translateHappyHorseBody(publicBody, upstreamModel) {
+  const images = publicBody.image_with_roles || [];
+  const firstFrames = images.filter((item) => item.role === "first_frame");
+  const referenceImages = images.filter((item) => item.role === "reference_image").map((item) => item.url);
+  const body = { model: upstreamModel, prompt: publicBody.prompt, seconds: publicBody.seconds };
+  if (publicBody.aspect_ratio !== undefined) body.aspect_ratio = publicBody.aspect_ratio;
+  if (publicBody.video_operation !== undefined) body.video_operation = publicBody.video_operation;
+  if (referenceImages.length > 0) {
+    body.action = "reference-to-video";
+    body.reference_images = referenceImages;
+  } else if (firstFrames.length > 0) {
+    body.action = "image-to-video";
+    body.image_urls = [firstFrames[0].url];
+  } else {
+    body.action = "text-to-video";
+  }
+  return body;
+}
+
+function translateGrokBody(publicBody, upstreamModel) {
+  const images = publicBody.image_with_roles || [];
+  const firstFrames = images.filter((item) => item.role === "first_frame");
+  const referenceImages = images.filter((item) => item.role === "reference_image").map((item) => item.url);
+  const body = { model: upstreamModel, prompt: publicBody.prompt, seconds: publicBody.seconds };
+  if (publicBody.aspect_ratio !== undefined) body.aspect_ratio = publicBody.aspect_ratio;
+  if (publicBody.video_operation !== undefined) body.video_operation = publicBody.video_operation;
+  if (referenceImages.length > 0) {
+    body.video_generation_mode = "reference_images_to_video";
+    body.reference_images = referenceImages;
+  } else if (firstFrames.length > 0) {
+    body.video_generation_mode = "first_frame_image_to_video";
+    body.image = firstFrames[0].url;
+  } else {
+    body.video_generation_mode = "text_to_video";
+  }
+  return body;
+}
+
+function translateGeminiBody(publicBody, upstreamModel) {
+  const body = { model: upstreamModel, prompt: publicBody.prompt };
+  if (publicBody.image_with_roles !== undefined) body.images = orderedFrameURLs(publicBody.image_with_roles);
+  else if (publicBody.images !== undefined) body.images = publicBody.images;
+  if (publicBody.size !== undefined) body.size = publicBody.size;
+  else if (publicBody.aspect_ratio !== undefined) body.size = GEMINI_ASPECT_SIZES[publicBody.aspect_ratio];
+  return body;
+}
+
 export function buildSubmitRequest(ctx) {
   const upstreamModel = ctx.upstreamModel || ctx.model;
   const normalized = normalizeRequest(ctx.requestBody, ctx.model, profileModelFor(ctx.model, upstreamModel));
-  const body = Object.assign({}, normalized.body, { model: upstreamModel });
+  const body = translateRequestBody(normalized.profile, normalized.body, upstreamModel);
   // The supplier's New API path parses the OpenAI video request DTO, where
   // seconds is a string; PAI records also use that wire shape.
   if (normalized.profile.billing === "pai_call" || normalized.profile.billing === "pai_second") {

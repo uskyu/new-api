@@ -18,24 +18,19 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
-import { IntelligentRoutingPage } from '@/features/system-settings/intelligent-routing'
-import { INTELLIGENT_ROUTING_SECTION_IDS } from '@/features/system-settings/intelligent-routing/section-registry'
-
 export const Route = createFileRoute(
   '/_authenticated/system-settings/intelligent-routing/$section'
 )({
   beforeLoad: ({ params }) => {
-    if (
-      !(INTELLIGENT_ROUTING_SECTION_IDS as readonly string[]).includes(
-        params.section
-      )
-    ) {
+    if (params.section === 'pricing-groups') {
       throw redirect({
-        to: '/system-settings/intelligent-routing/$section',
-        params: { section: 'resource-pools' },
+        to: '/harness-ledger/pricing-groups',
         replace: true,
       })
     }
+    throw redirect({
+      to: '/harness-ledger/resource-pools',
+      replace: true,
+    })
   },
-  component: IntelligentRoutingPage,
 })

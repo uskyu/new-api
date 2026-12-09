@@ -367,6 +367,7 @@ func migrateDB() error {
 		&TaskPlugin{},
 		&Model{},
 		&Vendor{},
+		&ModelCallCapability{},
 		&PrefillGroup{},
 		&Setup{},
 		&TwoFA{},
@@ -388,6 +389,14 @@ func migrateDB() error {
 	)
 	if err != nil {
 		return err
+	}
+	// First boot installs the compiled media-capability seed. Later boots keep
+	// operator edits untouched; POST /api/harness/model-capabilities/seed is the
+	// explicit re-import path.
+	if created, seedErr := SeedModelCallCapabilitiesIfEmpty(); seedErr != nil {
+		common.SysError(common.LogText("failed to seed model call capabilities: %s", seedErr.Error()))
+	} else if created > 0 {
+		common.SysLog(common.LogText("seeded %d model call capabilities", created))
 	}
 	if err := InitializeUserAuthVersions(); err != nil {
 		return err

@@ -40,6 +40,9 @@ import { Route as AuthenticatedDashboardIndexRouteImport } from './routes/_authe
 import { Route as AuthenticatedDashboardSectionRouteImport } from './routes/_authenticated/dashboard/$section'
 import { Route as AuthenticatedErrorsErrorRouteImport } from './routes/_authenticated/errors/$error'
 import { Route as AuthenticatedHarnessLedgerIndexRouteImport } from './routes/_authenticated/harness-ledger/index'
+import { Route as AuthenticatedHarnessLedgerModelCapabilitiesRouteImport } from './routes/_authenticated/harness-ledger/model-capabilities'
+import { Route as AuthenticatedHarnessLedgerPricingGroupsRouteImport } from './routes/_authenticated/harness-ledger/pricing-groups'
+import { Route as AuthenticatedHarnessLedgerResourcePoolsRouteImport } from './routes/_authenticated/harness-ledger/resource-pools'
 import { Route as AuthenticatedKeysIndexRouteImport } from './routes/_authenticated/keys/index'
 import { Route as AuthenticatedModelsIndexRouteImport } from './routes/_authenticated/models/index'
 import { Route as AuthenticatedModelsSectionRouteImport } from './routes/_authenticated/models/$section'
@@ -233,6 +236,24 @@ const AuthenticatedHarnessLedgerIndexRoute =
   AuthenticatedHarnessLedgerIndexRouteImport.update({
     id: '/harness-ledger/',
     path: '/harness-ledger/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedHarnessLedgerModelCapabilitiesRoute =
+  AuthenticatedHarnessLedgerModelCapabilitiesRouteImport.update({
+    id: '/harness-ledger/model-capabilities',
+    path: '/harness-ledger/model-capabilities',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedHarnessLedgerPricingGroupsRoute =
+  AuthenticatedHarnessLedgerPricingGroupsRouteImport.update({
+    id: '/harness-ledger/pricing-groups',
+    path: '/harness-ledger/pricing-groups',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedHarnessLedgerResourcePoolsRoute =
+  AuthenticatedHarnessLedgerResourcePoolsRouteImport.update({
+    id: '/harness-ledger/resource-pools',
+    path: '/harness-ledger/resource-pools',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedKeysIndexRoute = AuthenticatedKeysIndexRouteImport.update({
@@ -470,6 +491,9 @@ export interface FileRoutesByFullPath {
   '/chat/$chatId': typeof AuthenticatedChatChatIdRoute
   '/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
+  '/harness-ledger/model-capabilities': typeof AuthenticatedHarnessLedgerModelCapabilitiesRoute
+  '/harness-ledger/pricing-groups': typeof AuthenticatedHarnessLedgerPricingGroupsRoute
+  '/harness-ledger/resource-pools': typeof AuthenticatedHarnessLedgerResourcePoolsRoute
   '/models/$section': typeof AuthenticatedModelsSectionRoute
   '/system-settings/intelligent-routing': typeof AuthenticatedSystemSettingsIntelligentRoutingRouteWithChildren
   '/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
@@ -535,6 +559,9 @@ export interface FileRoutesByTo {
   '/chat/$chatId': typeof AuthenticatedChatChatIdRoute
   '/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
+  '/harness-ledger/model-capabilities': typeof AuthenticatedHarnessLedgerModelCapabilitiesRoute
+  '/harness-ledger/pricing-groups': typeof AuthenticatedHarnessLedgerPricingGroupsRoute
+  '/harness-ledger/resource-pools': typeof AuthenticatedHarnessLedgerResourcePoolsRoute
   '/models/$section': typeof AuthenticatedModelsSectionRoute
   '/system-settings/intelligent-routing': typeof AuthenticatedSystemSettingsIntelligentRoutingRouteWithChildren
   '/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
@@ -604,6 +631,9 @@ export interface FileRoutesById {
   '/_authenticated/chat/$chatId': typeof AuthenticatedChatChatIdRoute
   '/_authenticated/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
   '/_authenticated/errors/$error': typeof AuthenticatedErrorsErrorRoute
+  '/_authenticated/harness-ledger/model-capabilities': typeof AuthenticatedHarnessLedgerModelCapabilitiesRoute
+  '/_authenticated/harness-ledger/pricing-groups': typeof AuthenticatedHarnessLedgerPricingGroupsRoute
+  '/_authenticated/harness-ledger/resource-pools': typeof AuthenticatedHarnessLedgerResourcePoolsRoute
   '/_authenticated/models/$section': typeof AuthenticatedModelsSectionRoute
   '/_authenticated/system-settings/intelligent-routing': typeof AuthenticatedSystemSettingsIntelligentRoutingRouteWithChildren
   '/_authenticated/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
@@ -672,6 +702,9 @@ export interface FileRouteTypes {
     | '/chat/$chatId'
     | '/dashboard/$section'
     | '/errors/$error'
+    | '/harness-ledger/model-capabilities'
+    | '/harness-ledger/pricing-groups'
+    | '/harness-ledger/resource-pools'
     | '/models/$section'
     | '/system-settings/intelligent-routing'
     | '/usage-logs/$section'
@@ -737,6 +770,9 @@ export interface FileRouteTypes {
     | '/chat/$chatId'
     | '/dashboard/$section'
     | '/errors/$error'
+    | '/harness-ledger/model-capabilities'
+    | '/harness-ledger/pricing-groups'
+    | '/harness-ledger/resource-pools'
     | '/models/$section'
     | '/system-settings/intelligent-routing'
     | '/usage-logs/$section'
@@ -805,6 +841,9 @@ export interface FileRouteTypes {
     | '/_authenticated/chat/$chatId'
     | '/_authenticated/dashboard/$section'
     | '/_authenticated/errors/$error'
+    | '/_authenticated/harness-ledger/model-capabilities'
+    | '/_authenticated/harness-ledger/pricing-groups'
+    | '/_authenticated/harness-ledger/resource-pools'
     | '/_authenticated/models/$section'
     | '/_authenticated/system-settings/intelligent-routing'
     | '/_authenticated/usage-logs/$section'
@@ -1081,6 +1120,27 @@ declare module '@tanstack/react-router' {
       path: '/harness-ledger'
       fullPath: '/harness-ledger/'
       preLoaderRoute: typeof AuthenticatedHarnessLedgerIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/harness-ledger/model-capabilities': {
+      id: '/_authenticated/harness-ledger/model-capabilities'
+      path: '/harness-ledger/model-capabilities'
+      fullPath: '/harness-ledger/model-capabilities'
+      preLoaderRoute: typeof AuthenticatedHarnessLedgerModelCapabilitiesRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/harness-ledger/pricing-groups': {
+      id: '/_authenticated/harness-ledger/pricing-groups'
+      path: '/harness-ledger/pricing-groups'
+      fullPath: '/harness-ledger/pricing-groups'
+      preLoaderRoute: typeof AuthenticatedHarnessLedgerPricingGroupsRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/harness-ledger/resource-pools': {
+      id: '/_authenticated/harness-ledger/resource-pools'
+      path: '/harness-ledger/resource-pools'
+      fullPath: '/harness-ledger/resource-pools'
+      preLoaderRoute: typeof AuthenticatedHarnessLedgerResourcePoolsRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/keys/': {
@@ -1444,6 +1504,9 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedChatChatIdRoute: typeof AuthenticatedChatChatIdRoute
   AuthenticatedDashboardSectionRoute: typeof AuthenticatedDashboardSectionRoute
   AuthenticatedErrorsErrorRoute: typeof AuthenticatedErrorsErrorRoute
+  AuthenticatedHarnessLedgerModelCapabilitiesRoute: typeof AuthenticatedHarnessLedgerModelCapabilitiesRoute
+  AuthenticatedHarnessLedgerPricingGroupsRoute: typeof AuthenticatedHarnessLedgerPricingGroupsRoute
+  AuthenticatedHarnessLedgerResourcePoolsRoute: typeof AuthenticatedHarnessLedgerResourcePoolsRoute
   AuthenticatedModelsSectionRoute: typeof AuthenticatedModelsSectionRoute
   AuthenticatedUsageLogsSectionRoute: typeof AuthenticatedUsageLogsSectionRoute
   AuthenticatedUsageLogsAuditRoute: typeof AuthenticatedUsageLogsAuditRoute
@@ -1471,6 +1534,12 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedChatChatIdRoute: AuthenticatedChatChatIdRoute,
   AuthenticatedDashboardSectionRoute: AuthenticatedDashboardSectionRoute,
   AuthenticatedErrorsErrorRoute: AuthenticatedErrorsErrorRoute,
+  AuthenticatedHarnessLedgerModelCapabilitiesRoute:
+    AuthenticatedHarnessLedgerModelCapabilitiesRoute,
+  AuthenticatedHarnessLedgerPricingGroupsRoute:
+    AuthenticatedHarnessLedgerPricingGroupsRoute,
+  AuthenticatedHarnessLedgerResourcePoolsRoute:
+    AuthenticatedHarnessLedgerResourcePoolsRoute,
   AuthenticatedModelsSectionRoute: AuthenticatedModelsSectionRoute,
   AuthenticatedUsageLogsSectionRoute: AuthenticatedUsageLogsSectionRoute,
   AuthenticatedUsageLogsAuditRoute: AuthenticatedUsageLogsAuditRoute,

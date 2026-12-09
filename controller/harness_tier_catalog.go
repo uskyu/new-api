@@ -62,6 +62,113 @@ type harnessTierCatalogItem struct {
 	Billing      string   `json:"billing,omitempty"`
 	Models       []string `json:"models"`
 	Capabilities []string `json:"capabilities"`
+	// ModelCapabilities is published only for media pools (kind video or image,
+	// which includes the video-kind plan pool) and is keyed by the model id
+	// listed in Models. Every listed media model gets an entry: a configured row
+	// carries the operator's metadata, and a model without a row still gets the
+	// minimal unknown entry so the platform can distinguish "not configured"
+	// from "not advertised". The map is omitted for non-media and empty pools,
+	// which keeps the response backward-compatible.
+	ModelCapabilities map[string]harnessModelCapability `json:"model_capabilities,omitempty"`
+}
+
+// harnessModelCapability is the outward projection of a
+// model.ModelCallCapability row. It deliberately contains no vendor, cost,
+// billing note, internal note, source or operator id: those are procurement
+// facts and must never reach the platform. Verification notes are free text an
+// operator may use for internal remarks, so they stay behind as well; the
+// request contract remains because it describes the public call shape the
+// platform must build against.
+type harnessModelCapability struct {
+	ResourcePool string `json:"resource_pool"`
+	Kind         string `json:"kind"`
+
+	InputModes   []string `json:"input_modes,omitempty"`
+	AspectRatios []string `json:"aspect_ratios,omitempty"`
+	Resolutions  []string `json:"resolutions,omitempty"`
+
+	DurationMin  int `json:"duration_min,omitempty"`
+	DurationMax  int `json:"duration_max,omitempty"`
+	DurationStep int `json:"duration_step,omitempty"`
+
+	FixedDurations []int `json:"fixed_durations,omitempty"`
+
+	MaxReferenceImages int `json:"max_reference_images,omitempty"`
+	MaxReferenceVideos int `json:"max_reference_videos,omitempty"`
+
+	SupportsFirstFrame bool `json:"supports_first_frame,omitempty"`
+	SupportsLastFrame  bool `json:"supports_last_frame,omitempty"`
+	SupportsAudio      bool `json:"supports_audio,omitempty"`
+
+	RequestContract map[string]any `json:"request_contract,omitempty"`
+
+	BillingBasis string `json:"billing_basis,omitempty"`
+
+	Verification []harnessModelCapabilityVerification `json:"verification"`
+}
+
+type harnessModelCapabilityVerification struct {
+	InputMode         string `json:"input_mode,omitempty"`
+	AspectRatio       string `json:"aspect_ratio,omitempty"`
+	Resolution        string `json:"resolution,omitempty"`
+	Status            string `json:"status"`
+	EvidenceRequestID string `json:"evidence_request_id,omitempty"`
+	VerifiedAt        int64  `json:"verified_at,omitempty"`
+}
+
+// harnessModelCapabilityFromRow projects a stored row onto the public contract.
+// Internal procurement fields are intentionally not copied.
+func harnessModelCapabilityFromRow(row model.ModelCallCapability) harnessModelCapability {
+	verification := make([]harnessModelCapabilityVerification, 0, len(row.Verification))
+	for _, entry := range row.Verification {
+		verification = append(verification, harnessModelCapabilityVerification{
+			InputMode:         entry.InputMode,
+			AspectRatio:       entry.AspectRatio,
+			Resolution:        entry.Resolution,
+			Status:            entry.Status,
+			EvidenceRequestID: entry.EvidenceRequestID,
+			VerifiedAt:        entry.VerifiedAt,
+		})
+	}
+	if len(verification) == 0 {
+		// A configured row without evidence is still unverified; publishing an
+		// empty array would claim nothing rather than the honest "unknown".
+		verification = append(verification, harnessModelCapabilityVerification{
+			Status: model.ModelCallCapabilityStatusUnknown,
+		})
+	}
+	return harnessModelCapability{
+		ResourcePool:       row.ResourcePool,
+		Kind:               row.Kind,
+		InputModes:         []string(row.InputModes),
+		AspectRatios:       []string(row.AspectRatios),
+		Resolutions:        []string(row.Resolutions),
+		DurationMin:        row.DurationMin,
+		DurationMax:        row.DurationMax,
+		DurationStep:       row.DurationStep,
+		FixedDurations:     []int(row.FixedDurations),
+		MaxReferenceImages: row.MaxReferenceImages,
+		MaxReferenceVideos: row.MaxReferenceVideos,
+		SupportsFirstFrame: row.SupportsFirstFrame,
+		SupportsLastFrame:  row.SupportsLastFrame,
+		SupportsAudio:      row.SupportsAudio,
+		RequestContract:    map[string]any(row.RequestContract),
+		BillingBasis:       row.BillingBasis,
+		Verification:       verification,
+	}
+}
+
+// harnessModelCapabilityUnconfigured is the minimal object the catalog must
+// still publish for a routable, priced model that has no capability row. Kind
+// repeats the pool's label because there is no model-level row to read it from.
+func harnessModelCapabilityUnconfigured(poolID, poolKind string) harnessModelCapability {
+	return harnessModelCapability{
+		ResourcePool: poolID,
+		Kind:         poolKind,
+		Verification: []harnessModelCapabilityVerification{{
+			Status: model.ModelCallCapabilityStatusUnknown,
+		}},
+	}
 }
 
 // harnessTierCatalogCapabilitySet answers which of the three enum capabilities a
@@ -143,6 +250,22 @@ func buildHarnessTierCatalog(pricingByModel map[string]model.Pricing) []harnessT
 
 func buildHarnessTierCatalogWithError(pricingByModel map[string]model.Pricing) ([]harnessTierCatalogItem, error) {
 	config := setting.GetHarnessCatalogConfig()
+	// One query supplies every pool's capability metadata. Indexing by pool and
+	// model keeps the same model name in different pools distinct.
+	capabilityRows, err := model.ListModelCallCapabilitiesForCatalog()
+	if err != nil {
+		return nil, err
+	}
+	capabilityIndex := make(map[string]map[string]model.ModelCallCapability, len(config.Tiers))
+	for _, row := range capabilityRows {
+		poolModels := capabilityIndex[row.ResourcePool]
+		if poolModels == nil {
+			poolModels = make(map[string]model.ModelCallCapability)
+			capabilityIndex[row.ResourcePool] = poolModels
+		}
+		poolModels[row.ModelName] = row
+	}
+
 	items := make([]harnessTierCatalogItem, 0, len(config.Tiers))
 	for _, tier := range config.Tiers {
 		// A channel can list a model the gateway has no price for. Advertising it
@@ -155,6 +278,15 @@ func buildHarnessTierCatalogWithError(pricingByModel map[string]model.Pricing) (
 		}
 		models := make([]string, 0, len(routable))
 		capabilities := make([]string, 0, 3)
+		// Model capability metadata is media-only: a chat/audio pool's text
+		// models have no input-mode, aspect-ratio or duration contract, and
+		// filling them with unknown objects would only bloat the catalog. The
+		// plan pool is a video pool by kind, so it is covered automatically.
+		isMediaPool := tier.Kind == setting.HarnessCatalogKindVideo || tier.Kind == setting.HarnessCatalogKindImage
+		var modelCapabilities map[string]harnessModelCapability
+		if isMediaPool {
+			modelCapabilities = make(map[string]harnessModelCapability, len(routable))
+		}
 		for _, modelName := range routable {
 			pricing, ok := pricingByModel[modelName]
 			if !ok || !harnessTierCatalogModelIsBillable(modelName) {
@@ -165,15 +297,23 @@ func buildHarnessTierCatalogWithError(pricingByModel map[string]model.Pricing) (
 				capabilities,
 				harnessTierCatalogCapabilities(pricing.SupportedEndpointTypes),
 			)
+			if isMediaPool {
+				if row, configured := capabilityIndex[tier.ID][modelName]; configured {
+					modelCapabilities[modelName] = harnessModelCapabilityFromRow(row)
+				} else {
+					modelCapabilities[modelName] = harnessModelCapabilityUnconfigured(tier.ID, tier.Kind)
+				}
+			}
 		}
 		items = append(items, harnessTierCatalogItem{
-			ID:           tier.ID,
-			Object:       "model",
-			DisplayName:  tier.DisplayName,
-			Kind:         tier.Kind,
-			Billing:      tier.Billing,
-			Models:       models,
-			Capabilities: capabilities,
+			ID:                tier.ID,
+			Object:            "model",
+			DisplayName:       tier.DisplayName,
+			Kind:              tier.Kind,
+			Billing:           tier.Billing,
+			Models:            models,
+			Capabilities:      capabilities,
+			ModelCapabilities: modelCapabilities,
 		})
 	}
 	return items, nil

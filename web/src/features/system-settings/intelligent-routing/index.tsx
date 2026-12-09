@@ -19,7 +19,6 @@ For commercial licensing, please contact support@quantumnous.com
 import { Drag01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useParams } from '@tanstack/react-router'
 import { Reorder, useDragControls } from 'motion/react'
 import {
   useMemo,
@@ -158,12 +157,15 @@ function ChannelOrderRow(props: ChannelOrderRowProps) {
   )
 }
 
-export function IntelligentRoutingPage() {
+export type IntelligentRoutingSection = 'resource-pools' | 'pricing-groups'
+
+type IntelligentRoutingPageProps = {
+  section: IntelligentRoutingSection
+}
+
+export function IntelligentRoutingPage(props: IntelligentRoutingPageProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const { section } = useParams({
-    from: '/_authenticated/system-settings/intelligent-routing/$section',
-  })
   const query = useQuery({
     queryKey: ['intelligent-routing'],
     queryFn: fetchRouting,
@@ -260,12 +262,9 @@ export function IntelligentRoutingPage() {
     setDeleting(null)
   }
 
-  const showPools = section === 'resource-pools'
-  const showPricing = section === 'pricing-groups'
-  let sectionTitle = t('Pricing group priority')
-  if (showPools) {
-    sectionTitle = t('资源池分组')
-  }
+  const showPools = props.section === 'resource-pools'
+  const showPricing = props.section === 'pricing-groups'
+  const sectionTitle = showPools ? t('资源池分组') : t('Pricing group priority')
   return (
     <SectionPageLayout>
       <SectionPageLayout.Title>{sectionTitle}</SectionPageLayout.Title>

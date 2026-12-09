@@ -16,24 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { createSectionRegistry } from '../utils/section-registry'
+import { createFileRoute } from '@tanstack/react-router'
 
-const ROUTING_SECTIONS = [
-  { id: 'resource-pools', titleKey: '资源池分组', build: () => null },
-  {
-    id: 'pricing-groups',
-    titleKey: 'Pricing group priority',
-    build: () => null,
-  },
-] as const
+import { requireRootAdmin } from '@/features/harness-ledger/lib/root-guard'
+import { ModelCapabilitiesPage } from '@/features/harness-ledger/model-capabilities'
 
-export type IntelligentRoutingSectionId =
-  (typeof ROUTING_SECTIONS)[number]['id']
-const registry = createSectionRegistry<IntelligentRoutingSectionId, undefined>({
-  sections: ROUTING_SECTIONS,
-  defaultSection: 'resource-pools',
-  basePath: '/system-settings/intelligent-routing',
-  urlStyle: 'path',
+export const Route = createFileRoute(
+  '/_authenticated/harness-ledger/model-capabilities'
+)({
+  beforeLoad: requireRootAdmin,
+  component: ModelCapabilitiesPage,
 })
-export const INTELLIGENT_ROUTING_SECTION_IDS = registry.sectionIds
-export const getIntelligentRoutingSectionNavItems = registry.getSectionNavItems

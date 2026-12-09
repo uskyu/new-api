@@ -22,10 +22,10 @@ export const Route = createFileRoute(
   '/_authenticated/system-settings/intelligent-routing'
 )({
   beforeLoad: ({ location }) => {
-    if (location.pathname !== '/system-settings/intelligent-routing') return
+    const pathname = location.pathname.replace(/\/+$/, '')
+    if (pathname !== '/system-settings/intelligent-routing') return
     throw redirect({
-      to: '/system-settings/intelligent-routing/$section',
-      params: { section: 'resource-pools' },
+      to: '/harness-ledger/resource-pools',
       replace: true,
     })
   },

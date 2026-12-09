@@ -214,7 +214,7 @@ func TestSupplyVideoManifestAndUsageProfiles(t *testing.T) {
 	models = append(models, supplyVideoVideoLineSecondModels...)
 	models = append(models, supplyVideoVideoLineCallModels...)
 	assert.Equal(t, models, plugin.Meta.Models)
-	assert.Equal(t, "1.5.1", plugin.Meta.Version)
+	assert.Equal(t, "1.5.2", plugin.Meta.Version)
 	assert.True(t, plugin.Meta.SupportsUpstream(jsplugin.UpstreamKindNewAPI))
 	assert.Equal(t, []string{"vendor", "new_api"}, plugin.Meta.Upstreams)
 	assert.ElementsMatch(t, []string{"cdn.paisio.online", "files.toapis.xyz", "ark-acg-cn-beijing.tos-cn-beijing.volces.com", "gateway.megarichglobal.com"}, plugin.Meta.AllowedHosts)

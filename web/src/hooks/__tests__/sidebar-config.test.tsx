@@ -320,3 +320,69 @@ describe('model pricing badge', () => {
     expect(badgedEntries()).toHaveLength(0)
   })
 })
+
+describe('harness ledger workspace sidebar', () => {
+  function SidebarTitles() {
+    const { navGroups } = useSidebarView()
+    const entries = navGroups.flatMap((group) => group.items)
+    return (
+      <ul aria-label='Sidebar entries'>
+        {entries.map((item) => (
+          <li key={`${item.title}-${item.url ?? item.type ?? ''}`}>
+            {item.title}
+          </li>
+        ))}
+      </ul>
+    )
+  }
+
+  async function renderSidebarTitles(path: string) {
+    vi.spyOn(api, 'get').mockImplementation(async () => ({
+      data: { success: true, data: {} },
+    }))
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    client.setQueryData(['status'], { SidebarModulesAdmin: '' })
+    useAuthStore.getState().auth.setUser({
+      id: 1,
+      username: 'root',
+      role: ROLE.SUPER_ADMIN,
+    })
+    const router = createRouter({
+      routeTree: createRootRoute({ component: SidebarTitles }),
+      history: createMemoryHistory({ initialEntries: [path] }),
+    })
+    await router.load()
+    render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    )
+  }
+
+  it('replaces the navigation with the four ledger workspace entries', async () => {
+    await renderSidebarTitles('/harness-ledger/pricing-groups')
+
+    expect(
+      await screen.findByRole('list', { name: 'Sidebar entries' })
+    ).toBeInTheDocument()
+    expect(
+      screen.getAllByRole('listitem').map((item) => item.textContent)
+    ).toEqual([
+      'Ledger',
+      '资源池分组',
+      'Pricing group priority',
+      'Model capabilities',
+    ])
+  })
+
+  it('no longer exposes intelligent routing inside system settings', async () => {
+    await renderSidebarTitles('/system-settings/site')
+
+    const titles = screen
+      .getAllByRole('listitem')
+      .map((item) => item.textContent)
+    expect(titles).not.toContain('Intelligent routing')
+  })
+})

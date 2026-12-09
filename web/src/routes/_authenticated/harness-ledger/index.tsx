@@ -16,13 +16,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { createFileRoute, redirect } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
 import z from 'zod'
 
 import { HarnessLedger } from '@/features/harness-ledger'
+import { requireRootAdmin } from '@/features/harness-ledger/lib/root-guard'
 import { LEDGER_STATUS_VALUES } from '@/features/harness-ledger/types'
-import { ROLE } from '@/lib/roles'
-import { useAuthStore } from '@/stores/auth-store'
 
 const ledgerSearchSchema = z.object({
   page: z.number().optional().catch(1),
@@ -38,15 +37,7 @@ export const Route = createFileRoute('/_authenticated/harness-ledger/')({
   // The ledger shows every request the gateway booked, including internal ones the
   // platform feed deliberately excludes, so it is restricted to the root
   // administrator rather than to admins in general.
-  beforeLoad: () => {
-    const { auth } = useAuthStore.getState()
-
-    if (!auth.user || auth.user.role < ROLE.SUPER_ADMIN) {
-      throw redirect({
-        to: '/403',
-      })
-    }
-  },
+  beforeLoad: requireRootAdmin,
   validateSearch: ledgerSearchSchema,
   component: HarnessLedger,
 })

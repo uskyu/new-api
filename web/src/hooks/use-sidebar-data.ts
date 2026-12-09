@@ -173,8 +173,16 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
           {
             // The gateway ledger shows what the gateway itself booked, including
             // the procurement cost of internal requests, so it stays root-only.
+            // The ledger workspace routes below it all share this entry.
             title: t('Ledger'),
             url: '/harness-ledger',
+            activeUrls: [
+              '/harness-ledger',
+              '/harness-ledger/',
+              '/harness-ledger/resource-pools',
+              '/harness-ledger/pricing-groups',
+              '/harness-ledger/model-capabilities',
+            ],
             icon: BookOpen,
             requiredRole: ROLE.SUPER_ADMIN,
           },

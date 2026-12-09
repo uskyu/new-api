@@ -50,7 +50,7 @@ func setupHarnessTierCatalogTestDB(t *testing.T, channelsForPool map[string][]st
 	model.DB = db
 	model.LOG_DB = db
 	common.MemoryCacheEnabled = false
-	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.Model{}, &model.Vendor{}, &model.Option{}))
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.Model{}, &model.Vendor{}, &model.Option{}, &model.ModelCallCapability{}))
 	common.OptionMapRWMutex.Lock()
 	common.OptionMap = map[string]string{}
 	common.OptionMapRWMutex.Unlock()
@@ -352,6 +352,313 @@ func TestGetHarnessTierCatalogAdvertisesEmptyVideoPools(t *testing.T) {
 	assert.Contains(t, serialized, `"capabilities":[]`, "empty capabilities must be an array, not null")
 	assert.NotContains(t, serialized, `"models":null`)
 	assert.NotContains(t, serialized, `"capabilities":null`)
+	// A pool with no models omits model_capabilities entirely, so consumers of
+	// the previous A3 shape keep seeing the same fields.
+	assert.NotContains(t, serialized, `"model_capabilities"`)
+}
+
+// modelCapabilities decodes one pool's model_capabilities object.
+func modelCapabilities(t *testing.T, item map[string]any) map[string]map[string]any {
+	t.Helper()
+	raw, ok := item["model_capabilities"].(map[string]any)
+	require.True(t, ok, "model_capabilities must be an object, got %T", item["model_capabilities"])
+	capabilities := make(map[string]map[string]any, len(raw))
+	for modelName, entry := range raw {
+		capability, ok := entry.(map[string]any)
+		require.True(t, ok, "capability entry must be an object")
+		capabilities[modelName] = capability
+	}
+	return capabilities
+}
+
+// TestGetHarnessTierCatalogPublishesCapabilitiesPerPool pins the A3 capability
+// map: the same model may carry different metadata in different pools, an
+// unconfigured model still reports "unknown", and procurement fields never leak.
+func TestGetHarnessTierCatalogPublishesCapabilitiesPerPool(t *testing.T) {
+	const (
+		sharedModel       = "shared-video-model"
+		unconfiguredModel = "unconfigured-video-model"
+		imageModel        = "image-capability-model"
+		chatModel         = "chat-text-model-with-capability-metadata"
+		audioModel        = "audio-text-model-with-capability-metadata"
+	)
+
+	setupHarnessTierCatalogTestDB(t, map[string][]string{
+		"chat":  {chatModel},
+		"video": {sharedModel, unconfiguredModel},
+		"plan":  {sharedModel},
+		"image": {imageModel},
+		"audio": {audioModel},
+	})
+	priceHarnessTierCatalogModels(t, sharedModel, unconfiguredModel, imageModel, chatModel, audioModel)
+	configureHarnessTierCatalogTiers(t, []setting.HarnessCatalogTier{
+		{ID: "chat", DisplayName: "通用对话", Kind: setting.HarnessCatalogKindText},
+		{ID: "video", DisplayName: "视频", Kind: setting.HarnessCatalogKindVideo},
+		{ID: "plan", DisplayName: "畅用计划", Kind: setting.HarnessCatalogKindVideo, Billing: setting.HarnessCatalogBillingPerCall},
+		{ID: "image", DisplayName: "图片生成", Kind: setting.HarnessCatalogKindImage},
+		{ID: "audio", DisplayName: "语音", Kind: setting.HarnessCatalogKindAudio},
+	})
+
+	videoRow := model.ModelCallCapability{
+		ModelName:    sharedModel,
+		ResourcePool: "video",
+		Kind:         model.ModelCallCapabilityKindVideo,
+		InputModes:   model.ModelCallCapabilityStringList{model.ModelCallCapabilityInputModeTextToVideo},
+		Resolutions:  model.ModelCallCapabilityStringList{"720p"},
+		BillingBasis: model.ModelCallCapabilityBillingSecond,
+		BillingNote:  "video pool note",
+		Verification: model.ModelCallCapabilityVerificationList{{
+			InputMode:         model.ModelCallCapabilityInputModeTextToVideo,
+			Status:            model.ModelCallCapabilityStatusVerified,
+			EvidenceRequestID: "req-video",
+		}},
+		InternalVendor: "internal-vendor-video",
+		InternalCost:   "0.10",
+		InternalNote:   "internal video note",
+		Source:         "seed",
+	}
+	require.NoError(t, model.CreateModelCallCapability(&videoRow))
+
+	planRow := model.ModelCallCapability{
+		ModelName:    sharedModel,
+		ResourcePool: "plan",
+		Kind:         model.ModelCallCapabilityKindVideo,
+		InputModes:   model.ModelCallCapabilityStringList{model.ModelCallCapabilityInputModeReferenceImage},
+		Resolutions:  model.ModelCallCapabilityStringList{"1080p"},
+		BillingBasis: model.ModelCallCapabilityBillingPerRequest,
+		Verification: model.ModelCallCapabilityVerificationList{{
+			InputMode: model.ModelCallCapabilityInputModeReferenceImage,
+			Status:    model.ModelCallCapabilityStatusDeclared,
+		}},
+		InternalVendor: "internal-vendor-plan",
+		InternalCost:   "0.20",
+	}
+	require.NoError(t, model.CreateModelCallCapability(&planRow))
+
+	imageRow := model.ModelCallCapability{
+		ModelName:    imageModel,
+		ResourcePool: "image",
+		Kind:         model.ModelCallCapabilityKindImage,
+		InputModes:   model.ModelCallCapabilityStringList{model.ModelCallCapabilityInputModeTextToImage},
+		Resolutions:  model.ModelCallCapabilityStringList{"1024x1024"},
+		Verification: model.ModelCallCapabilityVerificationList{{
+			InputMode: model.ModelCallCapabilityInputModeTextToImage,
+			Status:    model.ModelCallCapabilityStatusDeclared,
+		}},
+	}
+	require.NoError(t, model.CreateModelCallCapability(&imageRow))
+
+	recorder := requestHarnessTierCatalog(t, "", true)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	_, items := catalogItems(t, recorder)
+
+	byID := make(map[string]map[string]any, len(items))
+	for _, item := range items {
+		byID[item["id"].(string)] = item
+	}
+
+	videoCapabilities := modelCapabilities(t, byID["video"])
+	require.Contains(t, videoCapabilities, sharedModel)
+	videoShared := videoCapabilities[sharedModel]
+	assert.Equal(t, "video", videoShared["resource_pool"])
+	assert.Equal(t, "video", videoShared["kind"])
+	assert.Equal(t, []any{"text_to_video"}, videoShared["input_modes"])
+	assert.Equal(t, []any{"720p"}, videoShared["resolutions"])
+	assert.Equal(t, "billing_second", videoShared["billing_basis"])
+
+	// A routable, priced model with no row still advertises its existence as
+	// unknown rather than disappearing from the map.
+	require.Contains(t, videoCapabilities, unconfiguredModel)
+	unconfigured := videoCapabilities[unconfiguredModel]
+	assert.Equal(t, "video", unconfigured["resource_pool"])
+	assert.Equal(t, "video", unconfigured["kind"])
+	assert.Len(t, unconfigured, 3, "the minimal object carries only resource_pool, kind and verification")
+	unconfiguredVerification, ok := unconfigured["verification"].([]any)
+	require.True(t, ok)
+	require.Len(t, unconfiguredVerification, 1)
+	assert.Equal(t, "unknown", unconfiguredVerification[0].(map[string]any)["status"])
+
+	// The same model key in another pool resolves to that pool's own row.
+	planCapabilities := modelCapabilities(t, byID["plan"])
+	require.Contains(t, planCapabilities, sharedModel)
+	planShared := planCapabilities[sharedModel]
+	assert.Equal(t, "plan", planShared["resource_pool"])
+	assert.Equal(t, []any{"reference_image"}, planShared["input_modes"])
+	assert.Equal(t, []any{"1080p"}, planShared["resolutions"])
+	assert.Equal(t, "per_request", planShared["billing_basis"])
+
+	imageCapabilities := modelCapabilities(t, byID["image"])
+	require.Contains(t, imageCapabilities, imageModel)
+	assert.Equal(t, "image", imageCapabilities[imageModel]["kind"])
+	assert.Equal(t, []any{"1024x1024"}, imageCapabilities[imageModel]["resolutions"])
+
+	// Chat and audio pools keep their text model lists but carry no media
+	// capability objects: the field stays omitted for backward compatibility.
+	for _, poolID := range []string{"chat", "audio"} {
+		require.Contains(t, byID, poolID)
+		assert.NotContains(t, byID[poolID], "model_capabilities",
+			"non-media pool %q must not publish model_capabilities", poolID)
+	}
+
+	serialized := recorder.Body.String()
+	for _, forbidden := range []string{
+		"internal-vendor-video",
+		"internal-vendor-plan",
+		"0.10",
+		"0.20",
+		"video pool note",
+		"internal video note",
+		"billing_note",
+		"internal_note",
+		"internal_vendor",
+		"internal_cost",
+		"updated_by",
+	} {
+		assert.NotContains(t, serialized, forbidden)
+	}
+}
+
+// TestGetHarnessTierCatalogDoesNotPublishProcurementNotes is the P0-1
+// regression: billing and verification notes are operator free text and can
+// contain procurement prices or source-document names, so none of them may reach
+// the platform through A3.
+func TestGetHarnessTierCatalogDoesNotPublishProcurementNotes(t *testing.T) {
+	const modelName = "billing-note-leak-model"
+	setupHarnessTierCatalogTestDB(t, map[string][]string{
+		"video": {modelName},
+	})
+	priceHarnessTierCatalogModels(t, modelName)
+	configureHarnessTierCatalogTiers(t, []setting.HarnessCatalogTier{
+		{ID: "video", DisplayName: "视频", Kind: setting.HarnessCatalogKindVideo},
+	})
+
+	row := model.ModelCallCapability{
+		ModelName:    modelName,
+		ResourcePool: "video",
+		Kind:         model.ModelCallCapabilityKindVideo,
+		InputModes:   model.ModelCallCapabilityStringList{model.ModelCallCapabilityInputModeTextToVideo},
+		BillingBasis: model.ModelCallCapabilityBillingSecond,
+		BillingNote:  "USD 0.35×O Excel internal",
+		Verification: model.ModelCallCapabilityVerificationList{{
+			InputMode:         model.ModelCallCapabilityInputModeTextToVideo,
+			Status:            model.ModelCallCapabilityStatusVerified,
+			EvidenceRequestID: "req-leak",
+			Note:              "USD 0.35×O Excel internal",
+		}},
+		InternalVendor: "supplier-internal",
+		InternalCost:   "USD 0.35×O",
+		InternalNote:   "Excel internal",
+	}
+	require.NoError(t, model.CreateModelCallCapability(&row))
+
+	recorder := requestHarnessTierCatalog(t, "", true)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	serialized := recorder.Body.String()
+	for _, forbidden := range []string{
+		"billing_note",
+		"USD",
+		"×",
+		"Excel",
+		"internal",
+	} {
+		assert.NotContains(t, serialized, forbidden,
+			"A3 must not publish the procurement value %q", forbidden)
+	}
+	assert.Contains(t, serialized, `"billing_basis":"billing_second"`,
+		"the billing basis is public contract metadata and stays published")
+}
+
+// TestHarnessModelCapabilitySeedProjectionHasNoProcurementData proves the
+// compiled seed's real values cannot leak through the A3 projection, including
+// the internal_cost column the audit called out.
+func TestHarnessModelCapabilitySeedProjectionHasNoProcurementData(t *testing.T) {
+	rows, err := model.LoadModelCallCapabilitySeed()
+	require.NoError(t, err)
+	require.Len(t, rows, 77)
+	for index, row := range rows {
+		payload, err := common.Marshal(harnessModelCapabilityFromRow(row))
+		require.NoError(t, err)
+		serialized := string(payload)
+		for _, forbidden := range []string{
+			"billing_note",
+			"internal_cost",
+			"internal_note",
+			"internal_vendor",
+			"USD",
+			"Excel",
+			"×",
+			"internal",
+		} {
+			assert.NotContains(t, serialized, forbidden,
+				"seed row %d (%q) projection leaked %q", index, row.ModelName, forbidden)
+		}
+	}
+}
+
+// TestGetHarnessTierCatalogCapabilityChangeAdvancesVersion pins that capability
+// metadata participates in the existing content fingerprint: an edit changes the
+// ETag and advances catalog_version.
+func TestGetHarnessTierCatalogCapabilityChangeAdvancesVersion(t *testing.T) {
+	const videoModel = "capability-version-model"
+	setupHarnessTierCatalogTestDB(t, map[string][]string{
+		"video": {videoModel},
+	})
+	priceHarnessTierCatalogModels(t, videoModel)
+	configureHarnessTierCatalogTiers(t, []setting.HarnessCatalogTier{
+		{ID: "video", DisplayName: "视频", Kind: setting.HarnessCatalogKindVideo},
+	})
+
+	row := model.ModelCallCapability{
+		ModelName:    videoModel,
+		ResourcePool: "video",
+		Kind:         model.ModelCallCapabilityKindVideo,
+		Resolutions:  model.ModelCallCapabilityStringList{"720p"},
+		Verification: model.ModelCallCapabilityVerificationList{{
+			InputMode: model.ModelCallCapabilityInputModeTextToVideo,
+			Status:    model.ModelCallCapabilityStatusUnknown,
+		}},
+	}
+	require.NoError(t, model.CreateModelCallCapability(&row))
+
+	first := requestHarnessTierCatalog(t, "", true)
+	require.Equal(t, http.StatusOK, first.Code)
+	firstETag := first.Header().Get("ETag")
+	require.NotEmpty(t, firstETag)
+	firstVersion := catalogVersionFromRecorder(t, first)
+
+	repeated := requestHarnessTierCatalog(t, firstETag, true)
+	require.Equal(t, http.StatusNotModified, repeated.Code)
+	assert.Equal(t, firstVersion, catalogVersionFromRecorder(t, first),
+		"an unchanged capability must keep the version")
+
+	stored, err := model.GetModelCallCapabilityById(row.ID)
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	stored.Resolutions = model.ModelCallCapabilityStringList{"1080p"}
+	require.NoError(t, model.UpdateModelCallCapability(stored))
+
+	changed := requestHarnessTierCatalog(t, firstETag, true)
+	require.Equal(t, http.StatusOK, changed.Code, "a capability edit must invalidate the old ETag")
+	assert.NotEqual(t, firstETag, changed.Header().Get("ETag"))
+	changedVersion := catalogVersionFromRecorder(t, changed)
+	assert.Greater(t, changedVersion, firstVersion)
+	assert.Contains(t, changed.Body.String(), `"1080p"`)
+	_, changedItems := catalogItems(t, changed)
+	changedCapabilities := modelCapabilities(t, changedItems[0])
+	require.Contains(t, changedCapabilities, videoModel)
+	assert.Equal(t, []any{"1080p"}, changedCapabilities[videoModel]["resolutions"],
+		"the refreshed catalog must carry the edited resolution")
+}
+
+func catalogVersionFromRecorder(t *testing.T, recorder *httptest.ResponseRecorder) int64 {
+	t.Helper()
+	var body map[string]any
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &body))
+	raw, ok := body["catalog_version"].(string)
+	require.True(t, ok)
+	version, err := strconv.ParseInt(raw, 10, 64)
+	require.NoError(t, err)
+	return version
 }
 
 // TestGetHarnessTierCatalogRevalidation covers the three caching requirements:

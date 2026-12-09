@@ -3193,3 +3193,388 @@ export function buildContentRequest(ctx){return {url:"%s%s",method:"GET"%s};}
 		})
 	}
 }
+
+// The supplyvideo plugin keeps the gateway-canonical request shape in
+// decodeRequest (so the host can still measure reference videos from
+// task_request.video_with_roles) and translates it per upstream family only in
+// buildSubmitRequest.
+func TestSupplyVideoTranslatesUpstreamFields(t *testing.T) {
+	source, err := plugins.Source("supplyvideo")
+	require.NoError(t, err)
+	plugin, err := pluginruntime.NewRegistry().RegisterFactory(source, pluginruntime.Options{Key: "supplyvideo"})
+	require.NoError(t, err)
+
+	objectValue := func(t *testing.T, value any) map[string]any {
+		t.Helper()
+		encoded, err := common.Marshal(value)
+		require.NoError(t, err)
+		var result map[string]any
+		require.NoError(t, common.Unmarshal(encoded, &result))
+		return result
+	}
+	decode := func(t *testing.T, model string, body map[string]any) map[string]any {
+		t.Helper()
+		value, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{
+			"model": model,
+			"body":  map[string]any{"kind": "json", "value": body},
+		})
+		require.NoError(t, err)
+		return objectValue(t, value)
+	}
+	submit := func(t *testing.T, model string, requestBody map[string]any) map[string]any {
+		t.Helper()
+		value, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{
+			"baseUrl": "https://supplier.example", "apiKey": "key", "model": model, "requestBody": requestBody,
+		})
+		require.NoError(t, err)
+		return objectValue(t, value)
+	}
+
+	const (
+		firstFrame = "https://cdn.example/first.png"
+		lastFrame  = "https://cdn.example/last.png"
+		reference  = "https://cdn.example/reference.png"
+		reference2 = "https://cdn.example/reference-2.png"
+		referenceV = "https://cdn.example/reference.mp4"
+		referenceA = "https://cdn.example/reference.mp3"
+	)
+	roleItem := func(role, url string) map[string]any { return map[string]any{"role": role, "url": url} }
+	roles := func(items ...map[string]any) []any {
+		result := make([]any, 0, len(items))
+		for _, item := range items {
+			result = append(result, item)
+		}
+		return result
+	}
+
+	for _, testCase := range []struct {
+		name       string
+		model      string
+		request    map[string]any
+		wantPublic map[string]any
+		wantSubmit map[string]any
+	}{
+		{
+			name:  "seedance keeps image roles and aspect ratio",
+			model: "seedance2-mini-480p-second",
+			request: map[string]any{
+				"prompt": "a boat", "seconds": 4, "aspect_ratio": "9:16",
+				"image_with_roles": roles(roleItem("reference_image", reference)),
+			},
+			wantPublic: map[string]any{
+				"model": "seedance2-mini-480p-second", "prompt": "a boat", "seconds": float64(4), "aspect_ratio": "9:16",
+				"image_with_roles": roles(roleItem("reference_image", reference)),
+			},
+			wantSubmit: map[string]any{
+				"model": "seedance2-mini-480p-second", "prompt": "a boat", "seconds": "4", "duration": float64(4),
+				"aspect_ratio": "9:16", "image_with_roles": roles(roleItem("reference_image", reference)),
+			},
+		},
+		{
+			name:  "wan reference image becomes reference_images",
+			model: "wan3-720p-second-1",
+			request: map[string]any{
+				"prompt": "a river", "seconds": 8,
+				"image_with_roles": roles(roleItem("reference_image", reference)),
+			},
+			wantPublic: map[string]any{
+				"model": "wan3-720p-second-1", "prompt": "a river", "seconds": float64(8),
+				"image_with_roles": roles(roleItem("reference_image", reference)),
+			},
+			wantSubmit: map[string]any{
+				"model": "wan3-720p-second-1", "prompt": "a river", "seconds": "8", "duration": float64(8),
+				"reference_images": []any{reference},
+			},
+		},
+		{
+			name:  "wan first frame keeps image_with_roles",
+			model: "wan3.0-video-720p",
+			request: map[string]any{
+				"prompt": "a river", "seconds": 5,
+				"image_with_roles": roles(roleItem("first_frame", firstFrame)),
+			},
+			wantPublic: map[string]any{
+				"model": "wan3.0-video-720p", "prompt": "a river", "seconds": float64(5), "aspect_ratio": "16:9",
+				"image_with_roles": roles(roleItem("first_frame", firstFrame)),
+			},
+			wantSubmit: map[string]any{
+				"model": "wan3.0-video-720p", "prompt": "a river", "seconds": float64(5), "aspect_ratio": "16:9",
+				"image_with_roles": roles(roleItem("first_frame", firstFrame)),
+			},
+		},
+		{
+			name:  "wan references become reference_images, video_list and audio_with_roles",
+			model: "wan3.0-video-720p",
+			request: map[string]any{
+				"prompt": "a river", "seconds": 5,
+				"image_with_roles": roles(roleItem("reference_image", reference)),
+				"video_with_roles": roles(roleItem("reference_video", referenceV)),
+				"audio_with_roles": roles(roleItem("reference_audio", referenceA)),
+			},
+			wantPublic: map[string]any{
+				"model": "wan3.0-video-720p", "prompt": "a river", "seconds": float64(5), "aspect_ratio": "16:9",
+				"image_with_roles": roles(roleItem("reference_image", reference)),
+				"video_with_roles": roles(roleItem("reference_video", referenceV)),
+				"audio_with_roles": roles(roleItem("reference_audio", referenceA)),
+			},
+			wantSubmit: map[string]any{
+				"model": "wan3.0-video-720p", "prompt": "a river", "seconds": float64(5), "aspect_ratio": "16:9",
+				"reference_images": []any{reference},
+				"video_list":       []any{map[string]any{"video_url": referenceV}},
+				"audio_with_roles": roles(roleItem("reference_audio", referenceA)),
+			},
+		},
+		{
+			name:  "happyhorse text generation carries action",
+			model: "happyhorse1.1-720p-second",
+			request: map[string]any{
+				"prompt": "a horse", "seconds": 5,
+			},
+			wantPublic: map[string]any{
+				"model": "happyhorse1.1-720p-second", "prompt": "a horse", "seconds": float64(5), "aspect_ratio": "16:9",
+			},
+			wantSubmit: map[string]any{
+				"model": "happyhorse1.1-720p-second", "prompt": "a horse", "seconds": float64(5), "aspect_ratio": "16:9",
+				"action": "text-to-video",
+			},
+		},
+		{
+			name:  "happyhorse first frame becomes image_urls",
+			model: "happyhorse1.1-720p-second",
+			request: map[string]any{
+				"prompt": "a horse", "seconds": 5,
+				"image_with_roles": roles(roleItem("first_frame", firstFrame)),
+			},
+			wantPublic: map[string]any{
+				"model": "happyhorse1.1-720p-second", "prompt": "a horse", "seconds": float64(5), "aspect_ratio": "16:9",
+				"image_with_roles": roles(roleItem("first_frame", firstFrame)),
+			},
+			wantSubmit: map[string]any{
+				"model": "happyhorse1.1-720p-second", "prompt": "a horse", "seconds": float64(5), "aspect_ratio": "16:9",
+				"action": "image-to-video", "image_urls": []any{firstFrame},
+			},
+		},
+		{
+			name:  "happyhorse references become reference_images",
+			model: "happyhorse1.1-1080p-second",
+			request: map[string]any{
+				"prompt": "a horse", "seconds": 5,
+				"image_with_roles": roles(roleItem("reference_image", reference), roleItem("reference_image", reference2)),
+			},
+			wantPublic: map[string]any{
+				"model": "happyhorse1.1-1080p-second", "prompt": "a horse", "seconds": float64(5), "aspect_ratio": "16:9",
+				"image_with_roles": roles(roleItem("reference_image", reference), roleItem("reference_image", reference2)),
+			},
+			wantSubmit: map[string]any{
+				"model": "happyhorse1.1-1080p-second", "prompt": "a horse", "seconds": float64(5), "aspect_ratio": "16:9",
+				"action": "reference-to-video", "reference_images": []any{reference, reference2},
+			},
+		},
+		{
+			name:  "grok text generation carries video_generation_mode",
+			model: "grok-video1.5-480p-second",
+			request: map[string]any{
+				"prompt": "a rocket", "seconds": 1,
+			},
+			wantPublic: map[string]any{
+				"model": "grok-video1.5-480p-second", "prompt": "a rocket", "seconds": float64(1), "aspect_ratio": "16:9",
+			},
+			wantSubmit: map[string]any{
+				"model": "grok-video1.5-480p-second", "prompt": "a rocket", "seconds": float64(1), "aspect_ratio": "16:9",
+				"video_generation_mode": "text_to_video",
+			},
+		},
+		{
+			name:  "grok first frame becomes image",
+			model: "grok-video1.5-480p-second",
+			request: map[string]any{
+				"prompt": "a rocket", "seconds": 1,
+				"image_with_roles": roles(roleItem("first_frame", firstFrame)),
+			},
+			wantPublic: map[string]any{
+				"model": "grok-video1.5-480p-second", "prompt": "a rocket", "seconds": float64(1), "aspect_ratio": "16:9",
+				"image_with_roles": roles(roleItem("first_frame", firstFrame)),
+			},
+			wantSubmit: map[string]any{
+				"model": "grok-video1.5-480p-second", "prompt": "a rocket", "seconds": float64(1), "aspect_ratio": "16:9",
+				"video_generation_mode": "first_frame_image_to_video", "image": firstFrame,
+			},
+		},
+		{
+			name:  "grok references become reference_images",
+			model: "grok-video1.5-720p-second",
+			request: map[string]any{
+				"prompt": "a rocket", "seconds": 1,
+				"image_with_roles": roles(roleItem("reference_image", reference), roleItem("reference_image", reference2)),
+			},
+			wantPublic: map[string]any{
+				"model": "grok-video1.5-720p-second", "prompt": "a rocket", "seconds": float64(1), "aspect_ratio": "16:9",
+				"image_with_roles": roles(roleItem("reference_image", reference), roleItem("reference_image", reference2)),
+			},
+			wantSubmit: map[string]any{
+				"model": "grok-video1.5-720p-second", "prompt": "a rocket", "seconds": float64(1), "aspect_ratio": "16:9",
+				"video_generation_mode": "reference_images_to_video", "reference_images": []any{reference, reference2},
+			},
+		},
+		{
+			name:  "minimax keeps ordered images",
+			model: "MiniMax-H3-Max-480p-first-last-frame",
+			request: map[string]any{
+				"prompt": "a lighthouse", "seconds": 5, "aspect_ratio": "16:9",
+				"images": []any{firstFrame, lastFrame},
+			},
+			wantPublic: map[string]any{
+				"model": "MiniMax-H3-Max-480p-first-last-frame", "prompt": "a lighthouse", "seconds": "5",
+				"aspect_ratio": "16:9", "resolution": "480p", "images": []any{firstFrame, lastFrame},
+			},
+			wantSubmit: map[string]any{
+				"model": "MiniMax-H3-Max-480p-first-last-frame", "prompt": "a lighthouse", "seconds": "5",
+				"aspect_ratio": "16:9", "resolution": "480p", "images": []any{firstFrame, lastFrame},
+			},
+		},
+		{
+			name:  "minimax image roles become ordered images",
+			model: "MiniMax-H3-Max-480p-first-last-frame",
+			request: map[string]any{
+				"prompt": "a lighthouse", "seconds": 5, "aspect_ratio": "16:9",
+				"image_with_roles": roles(roleItem("last_frame", lastFrame), roleItem("first_frame", firstFrame)),
+			},
+			wantPublic: map[string]any{
+				"model": "MiniMax-H3-Max-480p-first-last-frame", "prompt": "a lighthouse", "seconds": "5",
+				"aspect_ratio": "16:9", "resolution": "480p",
+				"image_with_roles": roles(roleItem("last_frame", lastFrame), roleItem("first_frame", firstFrame)),
+			},
+			wantSubmit: map[string]any{
+				"model": "MiniMax-H3-Max-480p-first-last-frame", "prompt": "a lighthouse", "seconds": "5",
+				"aspect_ratio": "16:9", "resolution": "480p", "images": []any{firstFrame, lastFrame},
+			},
+		},
+		{
+			name:  "gemini image roles become ordered images and mapped size",
+			model: "gemini-omni-1.1-flash-720p-10s-first-last-frame",
+			request: map[string]any{
+				"prompt": "a rocket", "aspect_ratio": "9:16",
+				"image_with_roles": roles(roleItem("last_frame", lastFrame), roleItem("first_frame", firstFrame)),
+			},
+			wantPublic: map[string]any{
+				"model": "gemini-omni-1.1-flash-720p-10s-first-last-frame", "prompt": "a rocket",
+				"aspect_ratio":     "9:16",
+				"image_with_roles": roles(roleItem("last_frame", lastFrame), roleItem("first_frame", firstFrame)),
+			},
+			wantSubmit: map[string]any{
+				"model": "gemini-omni-1.1-flash-720p-10s-first-last-frame", "prompt": "a rocket",
+				"images": []any{firstFrame, lastFrame}, "size": "720x1280",
+			},
+		},
+		{
+			name:  "gemini keeps its legacy size and images",
+			model: "gemini-omni-1.1-flash-720p-10s-first-last-frame",
+			request: map[string]any{
+				"prompt": "a rocket", "size": "1280x720",
+				"images": []any{firstFrame, lastFrame},
+			},
+			wantPublic: map[string]any{
+				"model": "gemini-omni-1.1-flash-720p-10s-first-last-frame", "prompt": "a rocket",
+				"size": "1280x720", "images": []any{firstFrame, lastFrame},
+			},
+			wantSubmit: map[string]any{
+				"model": "gemini-omni-1.1-flash-720p-10s-first-last-frame", "prompt": "a rocket",
+				"size": "1280x720", "images": []any{firstFrame, lastFrame},
+			},
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			decoded := decode(t, testCase.model, testCase.request)
+			assert.Equal(t, "submit", decoded["kind"])
+			assert.Equal(t, testCase.model, decoded["model"])
+			assert.Equal(t, testCase.wantPublic, decoded["requestBody"])
+
+			publicBody, ok := decoded["requestBody"].(map[string]any)
+			require.True(t, ok)
+			submitted := submit(t, testCase.model, publicBody)
+			assert.Equal(t, "https://supplier.example/v1/videos", submitted["url"])
+			assert.Equal(t, testCase.wantSubmit, submitted["body"])
+		})
+	}
+
+	for _, testCase := range []struct {
+		name    string
+		model   string
+		body    map[string]any
+		wantErr string
+	}{
+		{
+			name:  "wan frame pair rejects reference images",
+			model: "wan3-720p-second-1",
+			body: map[string]any{
+				"prompt": "a river", "seconds": 8,
+				"image_with_roles": roles(roleItem("first_frame", firstFrame), roleItem("reference_image", reference)),
+			},
+			wantErr: "frame pair cannot be combined with reference_image",
+		},
+		{
+			name:  "wan frame pair rejects reference videos",
+			model: "wan3-720p-second-1",
+			body: map[string]any{
+				"prompt": "a river", "seconds": 8,
+				"image_with_roles": roles(roleItem("first_frame", firstFrame)),
+				"video_with_roles": roles(roleItem("reference_video", referenceV)),
+			},
+			wantErr: "frame pair cannot be combined with reference_video",
+		},
+		{
+			name:  "seedance frame pair rejects reference images",
+			model: "seedance2-mini-480p-second",
+			body: map[string]any{
+				"prompt": "a boat", "seconds": 4,
+				"image_with_roles": roles(roleItem("first_frame", firstFrame), roleItem("reference_image", reference)),
+			},
+			wantErr: "frame pair cannot be combined with reference_image",
+		},
+		{
+			name:  "seedance frame pair rejects reference videos",
+			model: "seedance2-mini-480p-second",
+			body: map[string]any{
+				"prompt": "a boat", "seconds": 4,
+				"image_with_roles": roles(roleItem("first_frame", firstFrame)),
+				"video_with_roles": roles(roleItem("reference_video", referenceV)),
+			},
+			wantErr: "frame pair cannot be combined with reference_video",
+		},
+		{
+			name:  "minimax image roles need a first-last model",
+			model: "MiniMax-H3-Max-480p",
+			body: map[string]any{
+				"prompt": "a lighthouse", "seconds": 5,
+				"image_with_roles": roles(roleItem("first_frame", firstFrame)),
+			},
+			wantErr: "image_with_roles is supported only by first-last-frame models",
+		},
+		{
+			name:  "gemini 1080p rejects aspect ratio",
+			model: "gemini-omni-1.1-flash-1080p-10s-first-last-frame",
+			body: map[string]any{
+				"prompt": "a rocket", "aspect_ratio": "9:16",
+				"image_with_roles": roles(roleItem("first_frame", firstFrame), roleItem("last_frame", lastFrame)),
+			},
+			wantErr: "aspect_ratio is supported only by 720p models",
+		},
+		{
+			name:  "gemini rejects images with image roles",
+			model: "gemini-omni-1.1-flash-720p-10s-first-last-frame",
+			body: map[string]any{
+				"prompt": "a rocket", "images": []any{firstFrame, lastFrame},
+				"image_with_roles": roles(roleItem("first_frame", firstFrame), roleItem("last_frame", lastFrame)),
+			},
+			wantErr: "images and image_with_roles cannot be combined",
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			_, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{
+				"model": testCase.model,
+				"body":  map[string]any{"kind": "json", "value": testCase.body},
+			})
+			require.ErrorContains(t, err, testCase.wantErr)
+		})
+	}
+}

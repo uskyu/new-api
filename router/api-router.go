@@ -222,6 +222,22 @@ func SetApiRouter(router *gin.Engine) {
 		{
 			harnessLedgerRoute.GET("/", controller.GetHarnessSettlements)
 		}
+		// Model capability metadata is operator-maintained catalog detail. It is
+		// root-only and never cached so an edit is visible to the next A3 read.
+		// DisableCache runs before RootAuth so the no-store headers are already set
+		// when authentication rejects the request with 401/403.
+		harnessModelCapabilityRoute := apiRouter.Group("/harness/model-capabilities")
+		harnessModelCapabilityRoute.Use(middleware.DisableCache(), middleware.RootAuth())
+		{
+			// The console calls this collection without a trailing slash; register
+			// the bare path so POST never depends on a redirect.
+			harnessModelCapabilityRoute.GET("", controller.ListHarnessModelCapabilities)
+			harnessModelCapabilityRoute.POST("", controller.CreateHarnessModelCapability)
+			harnessModelCapabilityRoute.PUT("/:id", controller.UpdateHarnessModelCapability)
+			harnessModelCapabilityRoute.DELETE("/:id", controller.DeleteHarnessModelCapability)
+			harnessModelCapabilityRoute.POST("/import", controller.ImportHarnessModelCapabilities)
+			harnessModelCapabilityRoute.POST("/seed", controller.SeedHarnessModelCapabilities)
+		}
 		optionRoute := apiRouter.Group("/option")
 		optionRoute.Use(middleware.RootAuth())
 		{

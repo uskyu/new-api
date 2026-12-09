@@ -17,16 +17,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { useParams } from '@tanstack/react-router'
+import { isRedirect } from '@tanstack/react-router'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { Route as LegacyRoutingIndexRoute } from '@/routes/_authenticated/system-settings/intelligent-routing'
+import { Route as LegacyRoutingSectionRoute } from '@/routes/_authenticated/system-settings/intelligent-routing/$section'
 
-import { IntelligentRoutingPage } from '..'
-
-vi.mock('@tanstack/react-router', () => ({ useParams: vi.fn() }))
+import { IntelligentRoutingPage, type IntelligentRoutingSection } from '..'
 
 vi.mock('@/lib/api', () => ({ api: { get: vi.fn(), put: vi.fn() } }))
 vi.mock('@/lib/handle-server-error', () => ({ handleServerError: vi.fn() }))
@@ -38,14 +38,13 @@ function mockGet(routing: unknown) {
 }
 afterEach(cleanup)
 
-function renderPage(section = 'resource-pools') {
-  vi.mocked(useParams).mockReturnValue({ section } as never)
+function renderPage(section: IntelligentRoutingSection = 'resource-pools') {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   return render(
     <QueryClientProvider client={client}>
-      <IntelligentRoutingPage />
+      <IntelligentRoutingPage section={section} />
     </QueryClientProvider>
   )
 }
@@ -170,5 +169,42 @@ describe('opt-in pricing group order', () => {
       groups: [],
       pricing_group_order: ['supplier', 'vip'],
     })
+  })
+})
+
+describe('legacy intelligent routing URLs', () => {
+  function redirectTarget(run: () => void): string | undefined {
+    try {
+      run()
+    } catch (error) {
+      if (isRedirect(error)) return error.options.to
+    }
+    return undefined
+  }
+
+  it('redirects bookmarked system-settings URLs into the ledger workspace', () => {
+    expect(
+      redirectTarget(() =>
+        LegacyRoutingIndexRoute.options.beforeLoad?.({
+          location: { pathname: '/system-settings/intelligent-routing' },
+        } as never)
+      )
+    ).toBe('/harness-ledger/resource-pools')
+
+    expect(
+      redirectTarget(() =>
+        LegacyRoutingSectionRoute.options.beforeLoad?.({
+          params: { section: 'resource-pools' },
+        } as never)
+      )
+    ).toBe('/harness-ledger/resource-pools')
+
+    expect(
+      redirectTarget(() =>
+        LegacyRoutingSectionRoute.options.beforeLoad?.({
+          params: { section: 'pricing-groups' },
+        } as never)
+      )
+    ).toBe('/harness-ledger/pricing-groups')
   })
 })
