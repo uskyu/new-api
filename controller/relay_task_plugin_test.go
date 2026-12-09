@@ -221,6 +221,8 @@ func TestExecuteTaskSubmissionPersistsPinnedPluginProvenance(t *testing.T) {
 
 	c := taskSubmissionTestContext()
 	c.Set(common.RequestIdKey, "request-public")
+	common.SetContextKey(c, constant.ContextKeyHarnessRequestId, "hrq_request_public")
+	common.SetContextKey(c, constant.ContextKeyHarnessRunId, "run_request_public")
 	c.Set(pluginruntime.ContextKeyPinnedPlugin, pluginruntime.PinnedPlugin{
 		Generation: &pluginruntime.RoutingGeneration{Number: 42},
 		Plugin: &pluginruntime.LoadedPlugin{Meta: pluginruntime.Meta{
@@ -264,6 +266,10 @@ func TestExecuteTaskSubmissionPersistsPinnedPluginProvenance(t *testing.T) {
 	require.NotNil(t, stored.PrivateData.Execution.TaskPlugin.Author)
 	assert.Equal(t, "Community Author", stored.PrivateData.Execution.TaskPlugin.Author.Name)
 	assert.Equal(t, "upstream-private", stored.PrivateData.UpstreamTaskID)
+	// The platform correlation must already be part of the first INSERT: the
+	// polling process reloads this row with no request context and relies on it.
+	assert.Equal(t, "hrq_request_public", stored.PrivateData.Execution.HarnessRequestID)
+	assert.Equal(t, "run_request_public", stored.PrivateData.Execution.HarnessRunID)
 }
 
 // A submit route declaring retainResult: false persists the task row for

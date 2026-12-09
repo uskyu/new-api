@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -154,7 +155,7 @@ func harnessTaskMediaBilling(bc *model.TaskBillingContext) *harnessMediaBilling 
 		// stays absent rather than borrowing the request estimate, which would
 		// contradict a zero-settled amount.
 		billing.Basis = "video_second"
-		if quantity, source, ok := harnessMediaFactValue(facts, relaycommon.MediaFactNameOutputSeconds); ok {
+		if quantity, source, ok := harnessBillableOutputSeconds(facts); ok {
 			billing.Quantity = quantity
 			billing.QuantitySource = source
 			billing.Components = []HarnessBillingComponent{{Basis: "video_second", Quantity: quantity, Source: source}}
@@ -216,7 +217,7 @@ func harnessTaskMediaBilling(bc *model.TaskBillingContext) *harnessMediaBilling 
 
 	// No expression: use the measured output if one exists; otherwise leave the
 	// quantity absent so the amount cannot imply a fabricated quantity.
-	if quantity, source, ok := harnessMediaFactValue(facts, relaycommon.MediaFactNameOutputSeconds); ok {
+	if quantity, source, ok := harnessBillableOutputSeconds(facts); ok {
 		billing.Basis = "video_second"
 		setVideoBilling(billing, quantity, source)
 	}
@@ -266,6 +267,18 @@ func harnessMediaFactValue(facts *relaycommon.MediaFacts, names ...string) (stri
 		}
 	}
 	return "", "", false
+}
+
+// harnessBillableOutputSeconds excludes gateway-observed completion durations.
+// The observation is B1 evidence for what the task produced, but the amount was
+// settled from the expression's frozen inputs, which never saw that measurement.
+// B3 must keep explaining the billed quantity instead of borrowing the probe.
+func harnessBillableOutputSeconds(facts *relaycommon.MediaFacts) (string, string, bool) {
+	quantity, source, ok := harnessMediaFactValue(facts, relaycommon.MediaFactNameOutputSeconds)
+	if !ok || source == relaycommon.MediaFactSourceObserved {
+		return "", "", false
+	}
+	return quantity, source, true
 }
 
 // MergeTaskCompletionMediaFacts folds the completion's usage facts into the
@@ -321,6 +334,25 @@ func MergeTaskCompletionMediaFacts(task *model.Task, taskResult *relaycommon.Tas
 		}
 		if err := facts.SetQuantity(name, dimension, unit, source, quantity); err == nil {
 			changed = true
+		}
+	}
+	// A gateway probe may have measured the generated video when completion
+	// usage carried no duration. It is B1 evidence only: it never enters
+	// UsageFacts or the expression inputs, and B3 ignores observed output
+	// seconds when explaining the amount. An upstream measurement always wins.
+	if observed := taskResult.ObservedOutputSeconds; observed != nil &&
+		taskResult.Status == model.TaskStatusSuccess &&
+		!math.IsNaN(*observed) && !math.IsInf(*observed, 0) && *observed > 0 {
+		if _, _, hasOutput := harnessMediaFactValue(facts, relaycommon.MediaFactNameOutputSeconds); !hasOutput {
+			if err := facts.SetQuantity(
+				relaycommon.MediaFactNameOutputSeconds,
+				relaycommon.MediaDimensionVideo,
+				relaycommon.MediaUnitVideoSecond,
+				relaycommon.MediaFactSourceObserved,
+				decimal.NewFromFloat(*observed).String(),
+			); err == nil {
+				changed = true
+			}
 		}
 	}
 	if changed {

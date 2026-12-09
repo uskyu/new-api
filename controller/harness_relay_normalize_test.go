@@ -37,6 +37,25 @@ func TestNormalizeHarnessRelayError(t *testing.T) {
 		Type:    "invalid_request_error",
 		Code:    "invalid_api_key",
 	}
+	upstreamServerErrorBody := types.OpenAIError{
+		Message: "upstream internal failure",
+		Type:    "server_error",
+		Code:    "server_error",
+	}
+	upstreamBadGatewayBody := types.OpenAIError{
+		Message: "upstream bad gateway",
+		Type:    "server_error",
+		Code:    "bad_gateway",
+	}
+	upstreamUnavailableBody := types.OpenAIError{
+		Message: "upstream unavailable",
+		Type:    "server_error",
+		Code:    "service_unavailable",
+	}
+	upstreamClaudeServerErrorBody := types.ClaudeError{
+		Type:    "api_error",
+		Message: "upstream overloaded",
+	}
 	modelNotFoundBody := types.OpenAIError{
 		Message: "upstream model not found",
 		Type:    "invalid_request_error",
@@ -52,6 +71,7 @@ func TestNormalizeHarnessRelayError(t *testing.T) {
 		wantCode      types.ErrorCode
 		wantMessage   string
 		wantRelayBody *types.OpenAIError
+		wantClaude    *types.ClaudeError
 	}{
 		{
 			name:    "harness upstream unauthorized becomes bad gateway",
@@ -89,6 +109,83 @@ func TestNormalizeHarnessRelayError(t *testing.T) {
 			wantRelayBody: &modelNotFoundBody,
 		},
 		{
+			name:    "harness upstream 500 becomes bad gateway and keeps its code",
+			harness: true,
+			build: func() *types.NewAPIError {
+				return types.WithOpenAIError(upstreamServerErrorBody, http.StatusInternalServerError)
+			},
+			wantStatus:    http.StatusBadGateway,
+			wantType:      types.ErrorTypeOpenAIError,
+			wantCode:      "server_error",
+			wantMessage:   upstreamServerErrorBody.Message,
+			wantRelayBody: &upstreamServerErrorBody,
+		},
+		{
+			name:    "harness upstream Claude 500 becomes bad gateway and keeps its body",
+			harness: true,
+			build: func() *types.NewAPIError {
+				return types.WithClaudeError(upstreamClaudeServerErrorBody, http.StatusInternalServerError)
+			},
+			wantStatus:  http.StatusBadGateway,
+			wantType:    types.ErrorTypeClaudeError,
+			wantCode:    "api_error",
+			wantMessage: upstreamClaudeServerErrorBody.Message,
+			wantClaude:  &upstreamClaudeServerErrorBody,
+		},
+		{
+			name:    "harness upstream 524 becomes bad gateway and keeps its code",
+			harness: true,
+			build: func() *types.NewAPIError {
+				// Cloudflare-style 524 has no structured upstream code; the relay
+				// keeps its own bad_response_status_code semantic.
+				return types.NewOpenAIError(errors.New("upstream returned HTTP 524"), types.ErrorCodeBadResponseStatusCode, 524)
+			},
+			wantStatus:  http.StatusBadGateway,
+			wantType:    types.ErrorTypeOpenAIError,
+			wantCode:    types.ErrorCodeBadResponseStatusCode,
+			wantMessage: "upstream returned HTTP 524",
+			wantRelayBody: &types.OpenAIError{
+				Message: "upstream returned HTTP 524",
+				Type:    string(types.ErrorCodeBadResponseStatusCode),
+				Code:    types.ErrorCodeBadResponseStatusCode,
+			},
+		},
+		{
+			name:    "harness upstream 502 already carries the bad gateway class",
+			harness: true,
+			build: func() *types.NewAPIError {
+				return types.WithOpenAIError(upstreamBadGatewayBody, http.StatusBadGateway)
+			},
+			wantStatus:    http.StatusBadGateway,
+			wantType:      types.ErrorTypeOpenAIError,
+			wantCode:      "bad_gateway",
+			wantMessage:   upstreamBadGatewayBody.Message,
+			wantRelayBody: &upstreamBadGatewayBody,
+		},
+		{
+			name:    "harness upstream 503 keeps service unavailable",
+			harness: true,
+			build: func() *types.NewAPIError {
+				return types.WithOpenAIError(upstreamUnavailableBody, http.StatusServiceUnavailable)
+			},
+			wantStatus:    http.StatusServiceUnavailable,
+			wantType:      types.ErrorTypeOpenAIError,
+			wantCode:      "service_unavailable",
+			wantMessage:   upstreamUnavailableBody.Message,
+			wantRelayBody: &upstreamUnavailableBody,
+		},
+		{
+			name:    "harness local 500 stays local",
+			harness: true,
+			build: func() *types.NewAPIError {
+				return types.NewErrorWithStatusCode(errors.New("local gateway failure"), types.ErrorCodeBadResponseStatusCode, http.StatusInternalServerError)
+			},
+			wantStatus:  http.StatusInternalServerError,
+			wantType:    types.ErrorTypeNewAPIError,
+			wantCode:    types.ErrorCodeBadResponseStatusCode,
+			wantMessage: "local gateway failure",
+		},
+		{
 			name:    "non harness upstream unauthorized is untouched",
 			harness: false,
 			build: func() *types.NewAPIError {
@@ -99,6 +196,34 @@ func TestNormalizeHarnessRelayError(t *testing.T) {
 			wantCode:      "invalid_api_key",
 			wantMessage:   upstreamUnauthorizedBody.Message,
 			wantRelayBody: &upstreamUnauthorizedBody,
+		},
+		{
+			name:    "non harness upstream 500 is untouched",
+			harness: false,
+			build: func() *types.NewAPIError {
+				return types.WithOpenAIError(upstreamServerErrorBody, http.StatusInternalServerError)
+			},
+			wantStatus:    http.StatusInternalServerError,
+			wantType:      types.ErrorTypeOpenAIError,
+			wantCode:      "server_error",
+			wantMessage:   upstreamServerErrorBody.Message,
+			wantRelayBody: &upstreamServerErrorBody,
+		},
+		{
+			name:    "non harness upstream 524 is untouched",
+			harness: false,
+			build: func() *types.NewAPIError {
+				return types.NewOpenAIError(errors.New("upstream timed out"), types.ErrorCodeBadResponseStatusCode, 524)
+			},
+			wantStatus:  524,
+			wantType:    types.ErrorTypeOpenAIError,
+			wantCode:    types.ErrorCodeBadResponseStatusCode,
+			wantMessage: "upstream timed out",
+			wantRelayBody: &types.OpenAIError{
+				Message: "upstream timed out",
+				Type:    string(types.ErrorCodeBadResponseStatusCode),
+				Code:    types.ErrorCodeBadResponseStatusCode,
+			},
 		},
 	}
 
@@ -119,6 +244,11 @@ func TestNormalizeHarnessRelayError(t *testing.T) {
 				relayBody, ok := got.RelayError.(types.OpenAIError)
 				require.True(t, ok, "relay error body must keep its upstream shape")
 				assert.Equal(t, *tc.wantRelayBody, relayBody)
+			}
+			if tc.wantClaude != nil {
+				relayBody, ok := got.RelayError.(types.ClaudeError)
+				require.True(t, ok, "relay error body must keep its upstream shape")
+				assert.Equal(t, *tc.wantClaude, relayBody)
 			}
 		})
 	}

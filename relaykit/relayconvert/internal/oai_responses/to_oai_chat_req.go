@@ -82,6 +82,10 @@ func ResponsesRequestToChatCompletionsRequest(ctx context.Context, req *dto.Open
 		EnableThinking:       req.EnableThinking,
 		ThinkingBudget:       req.ThinkingBudget,
 	}
+	// Responses max_output_tokens becomes the Chat output limit. Legacy
+	// max_tokens-only models need that value under max_tokens; unknown models
+	// keep max_completion_tokens.
+	dto.NormalizeChatTokenLimitFields(out, dto.ChatTokenLimitDialectStandard)
 
 	out.FrequencyPenalty, err = responsesRawFloat(req.FrequencyPenalty)
 	if err != nil {

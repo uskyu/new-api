@@ -303,6 +303,77 @@ func TestHarnessJWTMediaAllowlistRejectsMismatchedIdentity(t *testing.T) {
 	}
 }
 
+// TestHarnessJWTCredentialStaysAuthenticatedThroughTokenAuth pins the interaction
+// between the credential-less /v1/models code and the Harness JWT bridge: a
+// verified JWT is rewritten to a mapped sk- key before TokenAuth, so the
+// credential-less branch must not fire, and a missing gateway.chat scope is
+// still refused before TokenAuth runs.
+func TestHarnessJWTCredentialStaysAuthenticatedThroughTokenAuth(t *testing.T) {
+	db := setupHarnessJWTTestDB(t)
+	model.InitColumnNames()
+	require.NoError(t, db.AutoMigrate(&model.User{}))
+	user := &model.User{Username: "harness-token-auth", Status: common.UserStatusEnabled, Group: "default", Quota: 100}
+	require.NoError(t, db.Create(user).Error)
+	serviceToken := &model.Token{
+		UserId: user.Id, Key: "harnessgatewaytoken", Name: "harness-gateway",
+		Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true,
+		CreatedTime: time.Now().Unix(),
+	}
+	require.NoError(t, db.Create(serviceToken).Error)
+
+	signer := newHarnessTestSigner(t, "kid-token-auth")
+	jwks := newHarnessTestJWKS(t, signer.jwks())
+	setupHarnessJWTOptions(t, jwks.server.URL, fmt.Sprintf(`{"harness-gateway": %d}`, serviceToken.Id))
+
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	engine.Use(HarnessJWT())
+	engine.GET("/v1/models", TokenAuth(), func(c *gin.Context) {
+		_, isHarness := GetHarnessPrincipal(c)
+		c.JSON(http.StatusOK, gin.H{"harness": isHarness})
+	})
+	engine.POST("/v1/chat/completions", RequireHarnessScope(HarnessChatScope), TokenAuth(), func(c *gin.Context) {
+		c.Status(http.StatusNoContent)
+	})
+
+	claims := harnessTestClaims()
+	claims["scope"] = "models.read"
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	request.Header.Set("Authorization", "Bearer "+signer.token(t, claims))
+	engine.ServeHTTP(recorder, request)
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	var body struct {
+		Harness bool `json:"harness"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &body))
+	assert.True(t, body.Harness, "TokenAuth must preserve the verified principal")
+
+	recorder = httptest.NewRecorder()
+	request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	request.Header.Set("Authorization", "Bearer "+signer.token(t, claims))
+	engine.ServeHTTP(recorder, request)
+	assert.Equal(t, http.StatusForbidden, recorder.Code, recorder.Body.String())
+	assert.Contains(t, recorder.Body.String(), `"code":"access_denied"`)
+
+	claims["scope"] = "gateway.chat"
+	recorder = httptest.NewRecorder()
+	request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	request.Header.Set("Authorization", "Bearer "+signer.token(t, claims))
+	engine.ServeHTTP(recorder, request)
+	assert.Equal(t, http.StatusNoContent, recorder.Code, recorder.Body.String())
+
+	// With JWT integration configured, a request carrying no credential is still
+	// passed through by HarnessJWT and then refused by TokenAuth with the contract
+	// code. This is the exact production chain GW-009 reported.
+	recorder = httptest.NewRecorder()
+	request = httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	engine.ServeHTTP(recorder, request)
+	assert.Equal(t, http.StatusUnauthorized, recorder.Code, recorder.Body.String())
+	assert.Contains(t, recorder.Body.String(), `"code":"GATEWAY_UNAUTHORIZED"`)
+}
+
 func TestHarnessJWTResolvesSubjectByTokenName(t *testing.T) {
 	db := setupHarnessJWTTestDB(t)
 	serviceToken := createHarnessServiceToken(t, db, "harness gateway", common.TokenStatusEnabled)

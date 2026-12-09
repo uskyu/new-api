@@ -538,6 +538,52 @@ func TestResponsesRequestToChatCompletionsRequestHoistsToolOutputMediaAfterToolB
 	})
 }
 
+func TestResponsesRequestToChatCompletionsRequestTokenLimitDialect(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		model          string
+		maxOutput      int
+		wantMaxTokens  int
+		wantCompletion int
+	}{
+		{name: "deepseek uses max_tokens", model: "deepseek-chat", maxOutput: 100, wantMaxTokens: 100, wantCompletion: -1},
+		{name: "mixed case deepseek uses max_tokens", model: "DeepSeek-Chat", maxOutput: 100, wantMaxTokens: 100, wantCompletion: -1},
+		{name: "kimi uses max_tokens", model: "kimi-k2.5", maxOutput: 100, wantMaxTokens: 100, wantCompletion: -1},
+		{name: "moonshot uses max_tokens", model: "moonshot-v1-8k", maxOutput: 100, wantMaxTokens: 100, wantCompletion: -1},
+		{name: "vendor prefixed deepseek keeps completion", model: "deepseek/deepseek-chat", maxOutput: 100, wantMaxTokens: -1, wantCompletion: 100},
+		{name: "unknown model keeps completion", model: "qwen-turbo", maxOutput: 100, wantMaxTokens: -1, wantCompletion: 100},
+		{name: "gpt keeps completion", model: "gpt-5", maxOutput: 100, wantMaxTokens: -1, wantCompletion: 100},
+		{name: "o series keeps completion", model: "o3-mini", maxOutput: 100, wantMaxTokens: -1, wantCompletion: 100},
+		{name: "legacy zero stays explicit", model: "deepseek-chat", maxOutput: 0, wantMaxTokens: 0, wantCompletion: -1},
+		{name: "omitted stays omitted", model: "deepseek-chat", maxOutput: -1, wantMaxTokens: -1, wantCompletion: -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var maxOutput *uint
+			if tc.maxOutput >= 0 {
+				maxOutput = lo.ToPtr(uint(tc.maxOutput))
+			}
+			got, err := ResponsesRequestToChatCompletionsRequest(context.Background(), &dto.OpenAIResponsesRequest{
+				Model:           tc.model,
+				Input:           mustRawMessage(t, "hello"),
+				MaxOutputTokens: maxOutput,
+			})
+			require.NoError(t, err)
+			if tc.wantMaxTokens < 0 {
+				assert.Nil(t, got.MaxTokens)
+			} else {
+				require.NotNil(t, got.MaxTokens)
+				assert.Equal(t, uint(tc.wantMaxTokens), *got.MaxTokens)
+			}
+			if tc.wantCompletion < 0 {
+				assert.Nil(t, got.MaxCompletionTokens)
+			} else {
+				require.NotNil(t, got.MaxCompletionTokens)
+				assert.Equal(t, uint(tc.wantCompletion), *got.MaxCompletionTokens)
+			}
+		})
+	}
+}
+
 func mustRawMessage(t *testing.T, value any) []byte {
 	t.Helper()
 	raw, err := kitutil.Marshal(value)

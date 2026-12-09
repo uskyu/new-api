@@ -22,6 +22,17 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// chatTokenLimitDialect selects the output-limit field dialect for the
+// upstream channel. Native DeepSeek and Moonshot accept only max_tokens;
+// other channels rely on the model-family heuristic in dto.
+func chatTokenLimitDialect(info *relaycommon.RelayInfo) dto.ChatTokenLimitDialect {
+	if info != nil && info.ChannelMeta != nil &&
+		(info.ApiType == constant.APITypeDeepSeek || info.ApiType == constant.APITypeMoonshot) {
+		return dto.ChatTokenLimitDialectLegacyMaxTokens
+	}
+	return dto.ChatTokenLimitDialectStandard
+}
+
 func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
 	info.InitChannelMeta(c)
 
@@ -117,6 +128,11 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 
 		if req, ok := convertedRequest.(*dto.GeneralOpenAIRequest); ok {
 			applySystemPromptIfNeeded(c, info, req)
+			// Native DeepSeek and Moonshot only accept max_tokens. Known
+			// legacy model families are handled by the helper on any
+			// OpenAI-compatible channel; cross-protocol conversions are
+			// excluded because the converted request is no longer OpenAI chat.
+			dto.NormalizeChatTokenLimitFields(req, chatTokenLimitDialect(info))
 		}
 
 		jsonData, err := common.Marshal(convertedRequest)

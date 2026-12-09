@@ -132,7 +132,7 @@ func MarkRequestPolicySuccess(c *gin.Context, stream *relaycommon.StreamStatus) 
 		return
 	}
 	state.OutcomeRecorded = true
-	state.Successful = stream == nil || stream.IsNormalEnd() && !stream.HasErrors() && (stream.ResponseOutcome() == "" || stream.ResponseOutcome() == "completed")
+	state.Successful = streamRequestSucceeded(stream)
 	decision := PolicyDecision{Action: "success", Reason: "request_completed", Source: "upstream"}
 	if !state.Successful {
 		decision = PolicyDecision{Action: "stop", Reason: "stream_not_successful", Source: "system"}
@@ -142,6 +142,25 @@ func MarkRequestPolicySuccess(c *gin.Context, stream *relaycommon.StreamStatus) 
 		channelID = c.GetInt("channel_id")
 	}
 	state.AddEvent(PolicyEvent{ChannelID: channelID, Decision: decision})
+}
+
+// streamRequestSucceeded treats an unknown outcome as success only when the
+// protocol did not declare an explicit terminal event. A stream that requires a
+// terminal but never observed one was cut short, even when the transport ended
+// normally or the upstream sent only [DONE].
+func streamRequestSucceeded(stream *relaycommon.StreamStatus) bool {
+	if stream == nil {
+		return true
+	}
+	if !stream.IsNormalEnd() || stream.HasErrors() {
+		return false
+	}
+	outcome := stream.OutcomeSnapshot()
+	if outcome.TerminalMissing {
+		return false
+	}
+	return outcome.Response == relaycommon.ResponseOutcomeUnknown ||
+		outcome.Response == relaycommon.ResponseOutcomeCompleted
 }
 
 // Rules explicitly inherit the global default or override it. Rules without a

@@ -75,6 +75,7 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	defer service.CloseResponseBodyGracefully(resp)
 
 	accumulator := service.NewResponsesUsageAccumulator(info)
+	var responseID, responseModel string
 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 
@@ -86,6 +87,12 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 			return
 		}
 		if streamResponse.Response != nil {
+			if responseID == "" {
+				responseID = streamResponse.Response.ID
+			}
+			if responseModel == "" {
+				responseModel = streamResponse.Response.Model
+			}
 			data = string(rewriteSGLangResponsesCreatedAt(info, []byte(data), "response.created_at", streamResponse.Response.CreatedAt))
 		}
 		accumulator.Observe(&streamResponse, common.StringToByteSlice(data))
@@ -101,6 +108,10 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 
 	common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)
 	info.StreamStatus.RequireTerminal()
+	if info.StreamStatus.MarkTerminalMissing() {
+		logger.LogWarn(c, common.LogText("responses stream ended without a terminal event: %s", info.StreamStatus.Summary()))
+		helper.SendResponsesTerminalMissingFailure(c, info, responseID, responseModel)
+	}
 	return accumulator.Finish(), nil
 }
 

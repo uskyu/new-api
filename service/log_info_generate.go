@@ -157,16 +157,35 @@ func appendStreamStatus(relayInfo *relaycommon.RelayInfo, other *model.LogOther)
 		return
 	}
 	ss := relayInfo.StreamStatus
+	outcome := ss.OutcomeSnapshot()
+	// A protocol that always ends with an explicit terminal event cannot be
+	// reported as ok when no such event was observed. Explicit incomplete and
+	// cancelled outcomes keep their existing status; a missing terminal is the
+	// cut-off case this log must surface.
+	terminalMissing := outcome.TerminalMissing
 	status := "ok"
-	if !ss.IsNormalEnd() || ss.HasErrors() || ss.ResponseFailed() {
+	if !ss.IsNormalEnd() || ss.HasErrors() || ss.ResponseFailed() || terminalMissing {
 		status = "error"
 	}
 	streamInfo := map[string]any{
 		"status":     status,
 		"end_reason": string(ss.EndReason),
 	}
-	if outcome := ss.ResponseOutcome(); outcome != "" {
-		streamInfo["response_status"] = outcome
+	if outcome.Response != "" {
+		streamInfo["response_status"] = string(outcome.Response)
+	}
+	if outcome.ExpectsTerminal {
+		streamInfo["expects_terminal"] = true
+	}
+	incompleteReason := outcome.IncompleteReason
+	if terminalMissing {
+		streamInfo["terminal_missing"] = true
+		if incompleteReason == "" {
+			incompleteReason = relaycommon.IncompleteReasonTerminalMissing
+		}
+	}
+	if incompleteReason != "" {
+		streamInfo["incomplete_reason"] = incompleteReason
 	}
 	if ss.EndError != nil {
 		streamInfo["end_error"] = ss.EndError.Error()

@@ -158,13 +158,14 @@ func taskAdjustFunding(task *model.Task, delta int) error {
 
 // taskAdjustTokenQuota 调整任务的令牌额度，delta > 0 表示扣费，delta < 0 表示退还。
 // 需要通过 resolveTokenKey 运行时获取 key（不从 PrivateData 中读取）。
-func taskAdjustTokenQuota(ctx context.Context, task *model.Task, delta int) {
+// 返回错误只用于退款结果的审计记录；调用方沿用原有控制流，不因令牌调整失败改变退款语义。
+func taskAdjustTokenQuota(ctx context.Context, task *model.Task, delta int) error {
 	if task.PrivateData.TokenId <= 0 || delta == 0 {
-		return
+		return nil
 	}
 	tokenKey := resolveTokenKey(ctx, task.PrivateData.TokenId, task.TaskID)
 	if tokenKey == "" {
-		return
+		return fmt.Errorf("token %d key is unavailable", task.PrivateData.TokenId)
 	}
 	var err error
 	if delta > 0 {
@@ -175,6 +176,96 @@ func taskAdjustTokenQuota(ctx context.Context, task *model.Task, delta int) {
 	if err != nil {
 		logger.LogWarn(ctx, common.LogText("failed to adjust token quota (delta=%d, task=%s): %s", delta, task.TaskID, err.Error()))
 	}
+	return err
+}
+
+const (
+	refundExecutionSuccess = "success"
+	refundExecutionFailure = "failure"
+)
+
+// refundExecutionRecord is the durable audit shape of one refund attempt.
+// Refunds run outside the request lifecycle, so their outcome must survive in
+// the logs table; a process log line alone cannot be reconciled later. The
+// record deliberately carries correlation and amounts only, never credentials.
+type refundExecutionRecord struct {
+	Status           string
+	Funding          string
+	Amount           int
+	ExtraReserved    int
+	RequestID        string
+	HarnessRequestID string
+	HarnessRunID     string
+	Error            string
+}
+
+// appendRefundExecutionInfo nests the refund outcome under admin_info so
+// operators can query it while ordinary log viewers only see the status.
+func appendRefundExecutionInfo(other *model.LogOther, record refundExecutionRecord) {
+	if other == nil {
+		return
+	}
+	other.SetPublic("refund_status", record.Status)
+	info := map[string]any{
+		"status": record.Status,
+		"amount": record.Amount,
+	}
+	if record.Funding != "" {
+		info["funding"] = record.Funding
+	}
+	if record.ExtraReserved > 0 {
+		info["extra_reserved"] = record.ExtraReserved
+	}
+	if record.RequestID != "" {
+		info["request_id"] = record.RequestID
+	}
+	if record.HarnessRequestID != "" {
+		info["harness_request_id"] = record.HarnessRequestID
+	}
+	if record.HarnessRunID != "" {
+		info["harness_run_id"] = record.HarnessRunID
+	}
+	if record.Error != "" {
+		info["error"] = record.Error
+	}
+	other.SetAdmin("refund_execution", info)
+}
+
+// recordTaskRefundExecution writes the outcome of a task refund as a refund
+// usage log. refundedQuota is the amount that actually moved back; a failed
+// funding refund passes zero and keeps the attempted amount in admin_info only.
+func recordTaskRefundExecution(task *model.Task, reason string, amount, refundedQuota int, status, errSummary string) {
+	if task == nil {
+		return
+	}
+	other := taskBillingOther(task)
+	other.SetPublic("task_id", task.TaskID)
+	other.SetPublic("reason", reason)
+	var requestID, harnessRequestID, harnessRunID string
+	if execution := task.PrivateData.Execution; execution != nil {
+		requestID = execution.RequestID
+		harnessRequestID = execution.HarnessRequestID
+		harnessRunID = execution.HarnessRunID
+	}
+	appendRefundExecutionInfo(other, refundExecutionRecord{
+		Status:           status,
+		Funding:          task.PrivateData.BillingSource,
+		Amount:           amount,
+		RequestID:        requestID,
+		HarnessRequestID: harnessRequestID,
+		HarnessRunID:     harnessRunID,
+		Error:            errSummary,
+	})
+	model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
+		UserId:    task.UserId,
+		LogType:   model.LogTypeRefund,
+		ChannelId: task.ChannelId,
+		ModelName: taskModelName(task),
+		Quota:     refundedQuota,
+		TokenId:   task.PrivateData.TokenId,
+		Group:     task.Group,
+		Other:     other,
+	})
 }
 
 // taskBillingOther 从 task 的 BillingContext 构建日志 Other 字段。
@@ -341,30 +432,29 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 	// 1. 退还资金来源（钱包或订阅）
 	if err := taskAdjustFunding(task, -quota); err != nil {
 		logger.LogWarn(ctx, common.LogText("failed to refund the funding source, task %s: %s", task.TaskID, err.Error()))
+		recordTaskRefundExecution(task, reason, quota, 0, refundExecutionFailure, "funding refund failed: "+err.Error())
 		return false
 	}
 
 	// 2. 退还令牌额度
-	taskAdjustTokenQuota(ctx, task, -quota)
+	tokenErr := taskAdjustTokenQuota(ctx, task, -quota)
 
 	// 3. 回减预扣时累计的用户和渠道用量，请求次数保持不变
 	model.UpdateUserUsedQuota(task.UserId, -quota)
 	model.UpdateChannelUsedQuota(task.ChannelId, -quota)
 
-	// 4. 记录日志
-	other := taskBillingOther(task)
-	other.SetPublic("task_id", task.TaskID)
-	other.SetPublic("reason", reason)
-	model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
-		UserId:    task.UserId,
-		LogType:   model.LogTypeRefund,
-		ChannelId: task.ChannelId,
-		ModelName: taskModelName(task),
-		Quota:     quota,
-		TokenId:   task.PrivateData.TokenId,
-		Group:     task.Group,
-		Other:     other,
-	})
+	// 4. 记录日志。令牌退款失败不改变既有退款控制流，但必须写入审计结果，
+	// 让运维能够发现只完成了一部分退款的退款。
+	status := refundExecutionSuccess
+	errSummary := ""
+	if tokenErr != nil {
+		status = refundExecutionFailure
+		errSummary = "token quota refund failed: " + tokenErr.Error()
+	}
+	// The funding source committed, so that money moved even when the separate
+	// token quota adjustment failed; the status and error still expose the partial
+	// failure without changing the refunded amount.
+	recordTaskRefundExecution(task, reason, quota, quota, status, errSummary)
 
 	// 5. 资金退款完成后再清除持久化标记。
 	// 回写失败必须显式告警，避免漏掉潜在的重复退款风险。

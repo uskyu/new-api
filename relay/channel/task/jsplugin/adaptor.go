@@ -1189,6 +1189,7 @@ func (a *TaskAdaptor) ParseTaskResult(task *model.Task, resp *http.Response, bod
 			a.applyCompletionUsageFacts(result, facts, upstreamModel, originModel)
 		}
 	}
+	a.observeCompletionOutputSeconds(task, result)
 	taskStatus := model.TaskStatus(result.Status)
 	logger.LogDebug(
 		context.Background(),
@@ -1270,6 +1271,103 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
 		delete(rendered, "completed_at")
 	}
 	return common.Marshal(rendered)
+}
+
+// observeCompletionOutputSeconds measures the generated video when the
+// completion reported no duration. The value is B1 evidence only: it is
+// returned on TaskInfo.ObservedOutputSeconds and must never be treated as an
+// upstream usage fact. Every failure is diagnostic, because an unmeasurable
+// artifact must not change the task's SUCCESS status or block settlement.
+func (a *TaskAdaptor) observeCompletionOutputSeconds(task *model.Task, result *relaycommon.TaskInfo) {
+	if task == nil || result == nil || result.Status != model.TaskStatusSuccess {
+		return
+	}
+	bc := task.PrivateData.BillingContext
+	if bc == nil || !bc.MediaLedger {
+		return
+	}
+	if result.UsageFacts != nil {
+		if _, exists := result.UsageFacts[relaycommon.MediaFactNameOutputSeconds]; exists {
+			return
+		}
+		if _, exists := result.UsageFacts["seconds"]; exists {
+			return
+		}
+	}
+
+	artifacts, err := a.ListArtifacts(task)
+	if err != nil {
+		a.logOutputObservation("artifact_list_failed", task)
+		return
+	}
+	artifactKey := ""
+	for _, artifact := range artifacts {
+		if artifact.Type == "video" {
+			artifactKey = artifact.Key
+			break
+		}
+	}
+	if artifactKey == "" {
+		return
+	}
+
+	descriptor, err := a.BuildContentRequest(context.Background(), task, artifactKey, channel.TaskArtifactClientRequest{Method: http.MethodGet})
+	if err != nil || descriptor == nil {
+		a.logOutputObservation("artifact_request_failed", task)
+		return
+	}
+	if len(descriptor.ContentPath) > 0 {
+		// The bytes are a base64 member of a JSON reply; probing that reply as
+		// an MP4 would measure nothing and would waste the upstream request.
+		return
+	}
+	rawURL := strings.TrimSpace(descriptor.URL)
+	if rawURL == "" || strings.HasPrefix(strings.ToLower(rawURL), "data:") {
+		return
+	}
+	headers := descriptor.Headers
+	if !descriptor.Credentialless && !a.probeSharesUpstreamOrigin(rawURL) {
+		// Descriptor headers can carry the channel credential. A third-party
+		// CDN gets a headerless probe instead of the gateway's key.
+		headers = nil
+	}
+	seconds, err := service.MeasureTaskOutputVideoSeconds(context.Background(), rawURL, headers)
+	if err != nil {
+		a.logOutputObservation("probe_failed", task)
+		return
+	}
+	result.ObservedOutputSeconds = &seconds
+}
+
+// probeSharesUpstreamOrigin reports whether an artifact URL addresses the same
+// scheme and hostname as the channel base. Only such a request may carry the
+// descriptor's credential-bearing headers.
+func (a *TaskAdaptor) probeSharesUpstreamOrigin(rawURL string) bool {
+	if a.info == nil {
+		return false
+	}
+	base, err := url.Parse(strings.TrimSpace(a.info.ChannelBaseUrl))
+	if err != nil || base.Hostname() == "" {
+		return false
+	}
+	target, err := url.Parse(rawURL)
+	if err != nil || target.Hostname() == "" {
+		return false
+	}
+	return strings.EqualFold(base.Scheme, target.Scheme) && strings.EqualFold(base.Hostname(), target.Hostname())
+}
+
+func (a *TaskAdaptor) logOutputObservation(reason string, task *model.Task) {
+	if a == nil || a.plugin == nil || task == nil {
+		return
+	}
+	logger.LogDebug(
+		context.Background(),
+		"task plugin subsystem=adaptor event=output_observation plugin=%q task=%q reason=%s",
+		a.plugin.Meta.Key,
+		task.TaskID,
+		reason,
+	)
 }
 
 func (a *TaskAdaptor) ListArtifacts(task *model.Task) ([]channel.TaskArtifact, error) {

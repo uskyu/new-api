@@ -26,9 +26,12 @@ func harnessUpstreamErrorTypes(err *types.NewAPIError) bool {
 	}
 }
 
-// normalizeHarnessRelayError maps upstream auth failures away from the
-// caller-authentication 401/403 class and keeps upstream model_not_found on the
-// V2.3 503 wire status. It never changes an ordinary sk- client's response.
+// normalizeHarnessRelayError maps upstream failures to the gateway status
+// classes the Harness model-call contract expects and keeps upstream
+// model_not_found on the V2.3 503 wire status. The relay error body and its
+// code stay untouched, so native OpenAI/Claude envelopes keep their upstream
+// semantics; only the status class changes. It never changes an ordinary sk-
+// client's response.
 func normalizeHarnessRelayError(c *gin.Context, err *types.NewAPIError) *types.NewAPIError {
 	if err == nil {
 		return nil
@@ -36,11 +39,18 @@ func normalizeHarnessRelayError(c *gin.Context, err *types.NewAPIError) *types.N
 	if _, ok := middleware.GetHarnessPrincipal(c); !ok {
 		return err
 	}
-	if harnessUpstreamErrorTypes(err) && (err.StatusCode == http.StatusUnauthorized || err.StatusCode == http.StatusForbidden) {
-		// An upstream key failure is a gateway upstream problem, not a failed
-		// Harness credential. The body keeps the upstream's native shape; only
-		// the status class changes so the platform does not re-authenticate.
-		err.StatusCode = http.StatusBadGateway
+	if harnessUpstreamErrorTypes(err) {
+		switch {
+		case err.StatusCode == http.StatusUnauthorized || err.StatusCode == http.StatusForbidden:
+			// An upstream key failure is a gateway upstream problem, not a failed
+			// Harness credential. The body keeps the upstream's native shape; only
+			// the status class changes so the platform does not re-authenticate.
+			err.StatusCode = http.StatusBadGateway
+		case err.StatusCode >= http.StatusInternalServerError && err.StatusCode != http.StatusServiceUnavailable:
+			// A provider outage, gateway timeout or Cloudflare 524 is an upstream
+			// availability failure. 503 already carries that class, so it is kept.
+			err.StatusCode = http.StatusBadGateway
+		}
 	}
 	if err.GetErrorCode() == types.ErrorCodeModelNotFound && err.StatusCode != http.StatusServiceUnavailable {
 		err.StatusCode = http.StatusServiceUnavailable

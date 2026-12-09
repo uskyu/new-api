@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -278,4 +279,146 @@ func TestRequestPolicyEventsReachLogAdminInfo(t *testing.T) {
 	other := model.NewLogOther()
 	AppendRelayLogAdminInfo(untouched, nil, other)
 	assert.NotContains(t, other.Snapshot()["admin_info"], "request_policy", "requests without decisions do not carry an empty record")
+}
+
+func TestMarkRequestPolicySuccessRequiresTerminalOutcome(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	newStatus := func(requireTerminal bool, reason relaycommon.StreamEndReason) *relaycommon.StreamStatus {
+		status := relaycommon.NewStreamStatus()
+		if requireTerminal {
+			status.RequireTerminal()
+		}
+		if reason != relaycommon.StreamEndReasonNone {
+			status.SetEndReason(reason, nil)
+		}
+		return status
+	}
+
+	tests := []struct {
+		name   string
+		status *relaycommon.StreamStatus
+		want   bool
+	}{
+		{name: "nil status", status: nil, want: true},
+		{name: "non-terminal protocol with unknown outcome", status: newStatus(false, relaycommon.StreamEndReasonEOF), want: true},
+		{name: "terminal protocol completed", status: func() *relaycommon.StreamStatus {
+			s := newStatus(true, relaycommon.StreamEndReasonEOF)
+			s.MarkCompleted()
+			return s
+		}(), want: true},
+		{name: "terminal protocol unknown after eof", status: newStatus(true, relaycommon.StreamEndReasonEOF), want: false},
+		{name: "terminal protocol unknown after done marker", status: newStatus(true, relaycommon.StreamEndReasonDone), want: false},
+		{name: "terminal protocol missing terminal event", status: func() *relaycommon.StreamStatus {
+			s := newStatus(true, relaycommon.StreamEndReasonEOF)
+			s.MarkTerminalMissing()
+			return s
+		}(), want: false},
+		{name: "explicit incomplete outcome", status: func() *relaycommon.StreamStatus {
+			s := newStatus(true, relaycommon.StreamEndReasonEOF)
+			s.MarkIncomplete("max_output_tokens")
+			return s
+		}(), want: false},
+		{name: "completed with soft errors", status: func() *relaycommon.StreamStatus {
+			s := newStatus(true, relaycommon.StreamEndReasonEOF)
+			s.MarkCompleted()
+			s.RecordError("decoding failed")
+			return s
+		}(), want: false},
+		{name: "completed after abnormal transport end", status: func() *relaycommon.StreamStatus {
+			s := newStatus(true, relaycommon.StreamEndReasonTimeout)
+			s.MarkCompleted()
+			return s
+		}(), want: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			MarkRequestPolicySuccess(c, tc.status)
+			state := RequestPolicy(c)
+			assert.Equal(t, tc.want, state.Successful)
+			events := state.Events()
+			require.Len(t, events, 1)
+			if tc.want {
+				assert.Equal(t, "success", events[0].Decision.Action)
+			} else {
+				assert.Equal(t, "stop", events[0].Decision.Action)
+				assert.Equal(t, "stream_not_successful", events[0].Decision.Reason)
+			}
+		})
+	}
+}
+
+func TestAppendStreamStatusSurfacesMissingTerminal(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	build := func(requireTerminal bool, reason relaycommon.StreamEndReason, terminal func(*relaycommon.StreamStatus)) *relaycommon.StreamStatus {
+		status := relaycommon.NewStreamStatus()
+		if requireTerminal {
+			status.RequireTerminal()
+		}
+		status.SetEndReason(reason, nil)
+		if terminal != nil {
+			terminal(status)
+		}
+		return status
+	}
+
+	tests := []struct {
+		name                 string
+		status               *relaycommon.StreamStatus
+		wantStatus           string
+		wantTerminalMissing  bool
+		wantIncompleteReason string
+	}{
+		{
+			name:       "completed terminal stays ok",
+			status:     build(true, relaycommon.StreamEndReasonEOF, func(s *relaycommon.StreamStatus) { s.MarkCompleted() }),
+			wantStatus: "ok",
+		},
+		{
+			name:                 "expects terminal but unknown outcome is an error",
+			status:               build(true, relaycommon.StreamEndReasonEOF, nil),
+			wantStatus:           "error",
+			wantTerminalMissing:  true,
+			wantIncompleteReason: relaycommon.IncompleteReasonTerminalMissing,
+		},
+		{
+			name: "marked terminal missing is an error with diagnostics",
+			status: build(true, relaycommon.StreamEndReasonDone, func(s *relaycommon.StreamStatus) {
+				s.MarkTerminalMissing()
+			}),
+			wantStatus:           "error",
+			wantTerminalMissing:  true,
+			wantIncompleteReason: relaycommon.IncompleteReasonTerminalMissing,
+		},
+		{
+			name:       "explicit incomplete terminal keeps its existing ok status",
+			status:     build(true, relaycommon.StreamEndReasonEOF, func(s *relaycommon.StreamStatus) { s.MarkIncomplete("max_output_tokens") }),
+			wantStatus: "ok",
+		},
+		{
+			name:       "failed terminal is an error",
+			status:     build(true, relaycommon.StreamEndReasonEOF, func(s *relaycommon.StreamStatus) { s.MarkFailed("server_error", "server_error", 500) }),
+			wantStatus: "error",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			info := &relaycommon.RelayInfo{IsStream: true, StreamStatus: tc.status, ChannelMeta: &relaycommon.ChannelMeta{}}
+			other := GenerateTextOtherInfo(c, info, 1, 1, 1, 0, 1, 0, 1)
+			stream, ok := other.Snapshot()["stream_status"].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, tc.wantStatus, stream["status"])
+			if tc.wantTerminalMissing {
+				assert.Equal(t, true, stream["terminal_missing"])
+			} else {
+				assert.NotContains(t, stream, "terminal_missing")
+			}
+			if tc.wantIncompleteReason != "" {
+				assert.Equal(t, tc.wantIncompleteReason, stream["incomplete_reason"])
+			}
+		})
+	}
 }

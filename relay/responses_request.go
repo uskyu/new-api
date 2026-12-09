@@ -63,6 +63,12 @@ func PrepareResponsesRequest(c *gin.Context, info *relaycommon.RelayInfo, req *d
 		return nil, nil, nil, newConvertRequestFailedError(c, info, err)
 	}
 	relaycommon.AppendRequestConversionFromRequest(info, convertedRequest)
+	// A Responses request may be converted to OpenAI Chat by a native or
+	// custom route. Legacy max_tokens-only targets need max_output_tokens
+	// moved back to max_tokens; native Responses bodies are left untouched.
+	if chatRequest, ok := convertedRequest.(*dto.GeneralOpenAIRequest); ok {
+		dto.NormalizeChatTokenLimitFields(chatRequest, chatTokenLimitDialect(info))
+	}
 	jsonData, err := common.Marshal(convertedRequest)
 	if err != nil {
 		return nil, nil, nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())

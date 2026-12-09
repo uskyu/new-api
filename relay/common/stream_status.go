@@ -33,7 +33,14 @@ const (
 	ResponseOutcomeCancelled  ResponseOutcome = "cancelled"
 )
 
-const maxStreamErrorEntries = 20
+const (
+	maxStreamErrorEntries = 20
+
+	// IncompleteReasonTerminalMissing marks a protocol stream that ended
+	// without the terminal event the protocol always sends. It is a gateway
+	// observation, not an upstream-reported incomplete reason.
+	IncompleteReasonTerminalMissing = "terminal_missing"
+)
 
 type StreamErrorEntry struct {
 	Message   string
@@ -55,6 +62,7 @@ type StreamStatus struct {
 	errorStatus      int
 	incompleteReason string
 	expectsTerminal  bool
+	terminalMissing  bool
 }
 
 // StreamOutcome holds classification facts only; upstream messages never
@@ -68,6 +76,7 @@ type StreamOutcome struct {
 	ErrorType        string
 	ErrorStatus      int
 	IncompleteReason string
+	TerminalMissing  bool
 }
 
 func NewStreamStatus() *StreamStatus {
@@ -137,6 +146,27 @@ func (s *StreamStatus) markTerminal(outcome ResponseOutcome, incompleteReason st
 	s.incompleteReason = incompleteReason
 }
 
+// MarkTerminalMissing classifies a stream that required a protocol terminal
+// event but ended without one. It only applies while no terminal outcome was
+// observed, so normal completed, failed and incomplete paths keep their result.
+// The stream is incomplete rather than failed because the partial response was
+// delivered and its actual usage must still settle; transports and policy keep
+// the separate end reason. Returns true when it classified this stream.
+func (s *StreamStatus) MarkTerminalMissing() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.expectsTerminal || s.response != ResponseOutcomeUnknown {
+		return false
+	}
+	s.response = ResponseOutcomeIncomplete
+	s.incompleteReason = IncompleteReasonTerminalMissing
+	s.terminalMissing = true
+	return true
+}
+
 // MarkFailed records a protocol failure. Empty details never erase details
 // recorded earlier, so a bare error envelope keeps the structured error.
 func (s *StreamStatus) MarkFailed(code, errorType string, status int) {
@@ -170,6 +200,25 @@ func (s *StreamStatus) ResponseFailed() bool {
 	return s.ResponseOutcome() == string(ResponseOutcomeFailed)
 }
 
+// terminalMissingLocked reports an unobserved required terminal. Callers must
+// hold s.mu.
+func (s *StreamStatus) terminalMissingLocked() bool {
+	return s.terminalMissing || (s.expectsTerminal && s.response == ResponseOutcomeUnknown)
+}
+
+// TerminalMissing reports whether the stream required an explicit terminal
+// event and ended without observing one. An unobserved terminal counts even
+// when the owner did not call MarkTerminalMissing, so every classifier agrees
+// that an unknown outcome after EOF or [DONE] is not success.
+func (s *StreamStatus) TerminalMissing() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.terminalMissingLocked()
+}
+
 func (s *StreamStatus) OutcomeSnapshot() StreamOutcome {
 	if s == nil {
 		return StreamOutcome{}
@@ -185,6 +234,7 @@ func (s *StreamStatus) OutcomeSnapshot() StreamOutcome {
 		ErrorType:        s.errorType,
 		ErrorStatus:      s.errorStatus,
 		IncompleteReason: s.incompleteReason,
+		TerminalMissing:  s.terminalMissingLocked(),
 	}
 }
 

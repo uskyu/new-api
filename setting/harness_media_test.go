@@ -20,6 +20,65 @@ func setHarnessMediaLedgerOptions(t *testing.T, options map[string]string) {
 	})
 }
 
+// TestHarnessMediaLedgerSeedanceLogicalIDExactMatch pins the allowlist semantics
+// the production configuration depends on: the 480P logical entry is enabled only
+// when listed verbatim, and similarly named or unlisted models stay closed.
+func TestHarnessMediaLedgerSeedanceLogicalIDExactMatch(t *testing.T) {
+	const productionModels = "Nano Banana 2.1 1K,seedance2-480p-second-1,seedance2.5-flash-480p-once-2"
+	const withLogicalID = productionModels + ",seedance2-480p-second"
+
+	tests := []struct {
+		name   string
+		models string
+		model  string
+		want   bool
+	}{
+		{
+			name:   "logical id absent from current production allowlist stays closed",
+			models: productionModels, model: "seedance2-480p-second", want: false,
+		},
+		{
+			name:   "listed upstream id stays enabled",
+			models: productionModels, model: "seedance2-480p-second-1", want: true,
+		},
+		{
+			name:   "logical id enabled once listed verbatim",
+			models: withLogicalID, model: "seedance2-480p-second", want: true,
+		},
+		{
+			name:   "logical id match is case sensitive",
+			models: withLogicalID, model: "Seedance2-480p-second", want: false,
+		},
+		{
+			name:   "logical id match is not a prefix",
+			models: withLogicalID, model: "seedance2-480p-second-noref", want: false,
+		},
+		{
+			name:   "logical id entry does not enable the upstream id",
+			models: "seedance2-480p-second", model: "seedance2-480p-second-1", want: false,
+		},
+		{
+			name:   "unlisted model stays closed",
+			models: withLogicalID, model: "seedance2.5-flash-1080p-once-1", want: false,
+		},
+		{
+			name:   "empty model stays closed",
+			models: withLogicalID, model: "", want: false,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			setHarnessMediaLedgerOptions(t, map[string]string{
+				HarnessMediaLedgerOptionKey:                 "true",
+				HarnessMediaLedgerSubjectAllowlistOptionKey: "harness-gateway",
+				HarnessMediaLedgerModelAllowlistOptionKey:   test.models,
+			})
+			assert.Equal(t, test.want, HarnessMediaLedgerEnabledFor("harness-gateway", test.model))
+		})
+	}
+}
+
 func TestHarnessMediaLedgerEnabledForAllowlists(t *testing.T) {
 	tests := []struct {
 		name          string

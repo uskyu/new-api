@@ -327,3 +327,243 @@ func TestSGLangRequestExtensionsRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+func TestGetOpenAIChatCapabilitiesGPT62(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		model    string
+		effort   string
+		expected OpenAIChatCapabilities
+	}{
+		{
+			name:  "gpt 6.2 astra",
+			model: "gpt-6.2-astra",
+			expected: OpenAIChatCapabilities{
+				UseMaxCompletionTokens: true,
+				UseDeveloperRole:       true,
+			},
+		},
+		{
+			name:  "gpt 6.2 sol",
+			model: "gpt-6.2-sol",
+			expected: OpenAIChatCapabilities{
+				UseMaxCompletionTokens: true,
+				UseDeveloperRole:       true,
+			},
+		},
+		{
+			name:  "gpt 6.2 astra snapshot",
+			model: "gpt-6.2-astra-2026-09-03",
+			expected: OpenAIChatCapabilities{
+				UseMaxCompletionTokens: true,
+				UseDeveloperRole:       true,
+			},
+		},
+		{
+			name:  "gpt 6.2 sol snapshot",
+			model: "gpt-6.2-sol-2026-09-03",
+			expected: OpenAIChatCapabilities{
+				UseMaxCompletionTokens: true,
+				UseDeveloperRole:       true,
+			},
+		},
+		{
+			name:   "gpt 6.2 sol none keeps restrictions",
+			model:  "gpt-6.2-sol",
+			effort: "none",
+			expected: OpenAIChatCapabilities{
+				UseMaxCompletionTokens: true,
+				UseDeveloperRole:       true,
+			},
+		},
+		{
+			name:  "unknown gpt 6.2 variant unchanged",
+			model: "gpt-6.2-astra-pro",
+			expected: OpenAIChatCapabilities{
+				SupportsTemperature: true,
+				SupportsTopP:        true,
+				SupportsLogProbs:    true,
+			},
+		},
+		{
+			name:  "gpt 6.1 sol keeps existing restrictions",
+			model: "gpt-6.1-sol",
+			expected: OpenAIChatCapabilities{
+				UseMaxCompletionTokens: true,
+				UseDeveloperRole:       true,
+			},
+		},
+		{
+			name:   "gpt 6 sol none keeps sampling",
+			model:  "gpt-6-sol",
+			effort: "none",
+			expected: OpenAIChatCapabilities{
+				UseMaxCompletionTokens: true,
+				UseDeveloperRole:       true,
+				SupportsTemperature:    true,
+				SupportsTopP:           true,
+				SupportsLogProbs:       true,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.expected, GetOpenAIChatCapabilities(tc.model, tc.effort))
+		})
+	}
+}
+
+func TestIsLegacyMaxTokensChatModel(t *testing.T) {
+	for _, tc := range []struct {
+		model string
+		want  bool
+	}{
+		{model: "deepseek-chat", want: true},
+		{model: "deepseek-v4.1-flash", want: true},
+		{model: "DeepSeek-Chat", want: true},
+		{model: " DeepSeek-V3.2 ", want: true},
+		{model: "kimi-k2.5", want: true},
+		{model: "kimi-k2-0905-preview", want: true},
+		{model: "moonshot-v1-128k", want: true},
+		{model: "deepseek/deepseek-chat", want: false},
+		{model: "moonshotai/kimi-k2", want: false},
+		{model: "qwen-turbo", want: false},
+		{model: "gpt-6.2-sol", want: false},
+		{model: "deepseekish", want: false},
+		{model: "kimi", want: false},
+		{model: "moonshot", want: false},
+		{model: "", want: false},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			assert.Equal(t, tc.want, isLegacyMaxTokensChatModel(tc.model))
+		})
+	}
+}
+
+func TestNormalizeChatTokenLimitFields(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		dialect ChatTokenLimitDialect
+		model   string
+		input   string
+		want    string
+	}{
+		{
+			name:    "native legacy channel converts arbitrary model",
+			dialect: ChatTokenLimitDialectLegacyMaxTokens,
+			model:   "customer-model",
+			input:   `{"max_completion_tokens":50}`,
+			want:    `{"model":"customer-model","max_tokens":50}`,
+		},
+		{
+			name:    "native legacy channel nothing to change",
+			dialect: ChatTokenLimitDialectLegacyMaxTokens,
+			model:   "customer-model",
+			input:   `{}`,
+			want:    `{"model":"customer-model"}`,
+		},
+		{
+			name:    "native legacy channel keeps legacy only",
+			dialect: ChatTokenLimitDialectLegacyMaxTokens,
+			model:   "customer-model",
+			input:   `{"max_tokens":100}`,
+			want:    `{"model":"customer-model","max_tokens":100}`,
+		},
+		{
+			name:    "native legacy channel converts standard gpt model",
+			dialect: ChatTokenLimitDialectLegacyMaxTokens,
+			model:   "gpt-6.2-sol",
+			input:   `{"max_completion_tokens":50}`,
+			want:    `{"model":"gpt-6.2-sol","max_tokens":50}`,
+		},
+		{
+			name:    "completion wins over legacy",
+			dialect: ChatTokenLimitDialectStandard,
+			model:   "deepseek-chat",
+			input:   `{"max_tokens":100,"max_completion_tokens":50}`,
+			want:    `{"model":"deepseek-chat","max_tokens":50}`,
+		},
+		{
+			name:    "completion zero stays explicit",
+			dialect: ChatTokenLimitDialectStandard,
+			model:   "deepseek-chat",
+			input:   `{"max_completion_tokens":0}`,
+			want:    `{"model":"deepseek-chat","max_tokens":0}`,
+		},
+		{
+			name:    "completion zero falls back to legacy",
+			dialect: ChatTokenLimitDialectStandard,
+			model:   "deepseek-chat",
+			input:   `{"max_tokens":100,"max_completion_tokens":0}`,
+			want:    `{"model":"deepseek-chat","max_tokens":100}`,
+		},
+		{
+			name:    "both zero stays explicit",
+			dialect: ChatTokenLimitDialectStandard,
+			model:   "deepseek-chat",
+			input:   `{"max_tokens":0,"max_completion_tokens":0}`,
+			want:    `{"model":"deepseek-chat","max_tokens":0}`,
+		},
+		{
+			name:    "kimi completion becomes legacy",
+			dialect: ChatTokenLimitDialectStandard,
+			model:   "kimi-k2.5",
+			input:   `{"max_completion_tokens":50}`,
+			want:    `{"model":"kimi-k2.5","max_tokens":50}`,
+		},
+		{
+			name:    "moonshot completion becomes legacy",
+			dialect: ChatTokenLimitDialectStandard,
+			model:   "moonshot-v1-8k",
+			input:   `{"max_completion_tokens":50}`,
+			want:    `{"model":"moonshot-v1-8k","max_tokens":50}`,
+		},
+		{
+			name:    "unknown model keeps completion",
+			dialect: ChatTokenLimitDialectStandard,
+			model:   "qwen-turbo",
+			input:   `{"max_completion_tokens":50}`,
+			want:    `{"model":"qwen-turbo","max_completion_tokens":50}`,
+		},
+		{
+			name:    "vendor prefixed model stays unknown",
+			dialect: ChatTokenLimitDialectStandard,
+			model:   "deepseek/deepseek-chat",
+			input:   `{"max_completion_tokens":50}`,
+			want:    `{"model":"deepseek/deepseek-chat","max_completion_tokens":50}`,
+		},
+		{
+			name:    "gpt completion unchanged",
+			dialect: ChatTokenLimitDialectStandard,
+			model:   "gpt-6.2-sol",
+			input:   `{"max_completion_tokens":50}`,
+			want:    `{"model":"gpt-6.2-sol","max_completion_tokens":50}`,
+		},
+		{
+			name:    "o series legacy unchanged for adaptor",
+			dialect: ChatTokenLimitDialectStandard,
+			model:   "o3-mini",
+			input:   `{"max_tokens":100}`,
+			want:    `{"model":"o3-mini","max_tokens":100}`,
+		},
+		{
+			name:    "o series completion unchanged",
+			dialect: ChatTokenLimitDialectStandard,
+			model:   "o3-mini",
+			input:   `{"max_completion_tokens":50}`,
+			want:    `{"model":"o3-mini","max_completion_tokens":50}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := &GeneralOpenAIRequest{Model: tc.model}
+			require.NoError(t, kitutil.UnmarshalJsonStr(tc.input, request))
+			NormalizeChatTokenLimitFields(request, tc.dialect)
+			encoded, err := kitutil.Marshal(request)
+			require.NoError(t, err)
+			assert.JSONEq(t, tc.want, string(encoded))
+		})
+	}
+}
+
+func TestNormalizeChatTokenLimitFieldsNilRequest(t *testing.T) {
+	NormalizeChatTokenLimitFields(nil, ChatTokenLimitDialectLegacyMaxTokens)
+}

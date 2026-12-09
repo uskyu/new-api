@@ -1176,6 +1176,12 @@ type TaskInfo struct {
 	TotalTokens      int             `json:"total_tokens,omitempty"`      // 用于按倍率计费
 	UsageFacts       map[string]any  `json:"usage_facts,omitempty"`
 	PluginState      json.RawMessage `json:"plugin_state,omitempty"`
+	// ObservedOutputSeconds is the duration the gateway measured from the
+	// generated video artifact when the completion reported none. It is
+	// internal evidence for B1 only: it must never become a usage fact, a
+	// billing-expression input, or part of the plugin wire contract, so it is
+	// excluded from JSON entirely.
+	ObservedOutputSeconds *float64 `json:"-"`
 }
 
 func FailTaskInfo(reason string) *TaskInfo {

@@ -16,6 +16,7 @@ import (
 	"net/textproto"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 
@@ -3055,4 +3056,140 @@ export function parseTaskResult(){return {status:"SUCCESS"};}
 	_, err = adaptor.ExtractUsageFactsValidated(c, info)
 	require.Error(t, err)
 	assert.False(t, info.ReferenceSecondsMeasured)
+}
+
+// TestTaskAdaptorObservesCompletionOutputSeconds pins the GW-009 B1 probe:
+// only a successful, ledger-enabled completion without upstream duration asks
+// the plugin for its video artifact and measures it. The measurement stays on
+// the internal TaskInfo field, and the third-party CDN never receives the
+// channel key.
+func TestTaskAdaptorObservesCompletionOutputSeconds(t *testing.T) {
+	fetchSetting := system_setting.GetFetchSetting()
+	oldProtection := fetchSetting.EnableSSRFProtection
+	fetchSetting.EnableSSRFProtection = false
+	service.InitHttpClient()
+	t.Cleanup(func() {
+		fetchSetting.EnableSSRFProtection = oldProtection
+		service.InitHttpClient()
+	})
+
+	video, err := os.ReadFile("../../../../service/testdata/reference_1s.mp4")
+	require.NoError(t, err)
+
+	var hits atomic.Int32
+	var forwardedChannelKey atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.Header.Get("X-Api-Key") != "" {
+			forwardedChannelKey.Store(true)
+		}
+		if r.URL.Path == "/not-video" {
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte("not a video"))
+			return
+		}
+		w.Header().Set("Content-Type", "video/mp4")
+		_, _ = w.Write(video)
+	}))
+	defer server.Close()
+	allowedHost := strings.TrimPrefix(server.URL, "http://")
+
+	const sourceTemplate = `
+export const meta={apiVersion:1,key:"output-probe",name:"Output probe",version:"1.0.0",author:{name:"Test"},channelTypes:[1001],models:["output-probe"],fetchMode:"per_task",allowedHosts:["%s"]};
+export function buildSubmitRequest(ctx){return {url:ctx.baseUrl+"/submit",body:{prompt:"p"}};}
+export function parseSubmitResponse(){return {taskId:"output-probe"};}
+export function buildQueryRequest(ctx){return {url:ctx.baseUrl+"/tasks/"+ctx.taskId};}
+export function parseTaskResult(){return {status:"SUCCESS"};}
+export function listArtifacts(){return [{key:"video",type:"video",mimeType:"video/mp4"}];}
+export function buildContentRequest(ctx){return {url:"%s%s",method:"GET"%s};}
+%s
+`
+	for _, testCase := range []struct {
+		name             string
+		mediaLedger      bool
+		path             string
+		descriptorExtra  string
+		completionHook   string
+		wantObserved     bool
+		wantUpstreamFact bool
+		wantProbeHits    int32
+	}{
+		{
+			name:            "measures a successful completion without upstream duration",
+			mediaLedger:     true,
+			path:            "/output.mp4",
+			descriptorExtra: `, headers:{"X-Api-Key":"channel-secret"}`,
+			wantObserved:    true,
+			wantProbeHits:   1,
+		},
+		{
+			name:             "upstream output_seconds suppresses the probe",
+			mediaLedger:      true,
+			path:             "/output.mp4",
+			completionHook:   `export function extractUsageOnComplete(){return {output_seconds:8};}`,
+			wantUpstreamFact: true,
+			wantProbeHits:    0,
+		},
+		{
+			name:            "content path is not probed as a video",
+			mediaLedger:     true,
+			path:            "/output.mp4",
+			descriptorExtra: `, responseType:"json", contentPath:["video"]`,
+			wantProbeHits:   0,
+		},
+		{
+			name:          "media ledger off does not probe",
+			mediaLedger:   false,
+			path:          "/output.mp4",
+			wantProbeHits: 0,
+		},
+		{
+			name:          "probe failure keeps the task successful",
+			mediaLedger:   true,
+			path:          "/not-video",
+			wantProbeHits: 1,
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			hits.Store(0)
+			forwardedChannelKey.Store(false)
+			plugin, err := pluginruntime.CompilePlugin(
+				fmt.Sprintf(sourceTemplate, allowedHost, server.URL, testCase.path, testCase.descriptorExtra, testCase.completionHook),
+				pluginruntime.Options{},
+			)
+			require.NoError(t, err)
+			adaptor := New(plugin)
+			adaptor.Init(&relaycommon.RelayInfo{
+				ChannelMeta:     &relaycommon.ChannelMeta{ChannelBaseUrl: "https://provider.example", ApiKey: "channel-secret"},
+				OriginModelName: "output-probe",
+			})
+			task := &model.Task{
+				TaskID:     "task-output-probe",
+				Data:       []byte(`{}`),
+				Properties: model.Properties{OriginModelName: "output-probe", UpstreamModelName: "output-probe"},
+				PrivateData: model.TaskPrivateData{
+					UpstreamTaskID: "upstream",
+					BillingContext: &model.TaskBillingContext{MediaLedger: testCase.mediaLedger},
+				},
+			}
+			result, err := adaptor.ParseTaskResult(task, &http.Response{StatusCode: http.StatusOK, Header: make(http.Header)}, []byte(`{"id":"upstream"}`))
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			assert.Equal(t, model.TaskStatusSuccess, result.Status)
+			assert.Equal(t, testCase.wantProbeHits, hits.Load())
+
+			if testCase.wantObserved {
+				require.NotNil(t, result.ObservedOutputSeconds)
+				assert.InDelta(t, 1.024, *result.ObservedOutputSeconds, 0.001)
+				assert.Nil(t, result.UsageFacts, "the observation must never become a usage fact")
+			} else {
+				assert.Nil(t, result.ObservedOutputSeconds)
+			}
+			if testCase.wantUpstreamFact {
+				require.NotNil(t, result.UsageFacts)
+				assert.Equal(t, float64(8), result.UsageFacts[relaycommon.MediaFactNameOutputSeconds])
+			}
+			assert.False(t, forwardedChannelKey.Load(), "a third-party artifact host must not receive the channel key")
+		})
+	}
 }

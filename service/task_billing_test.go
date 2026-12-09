@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
@@ -583,6 +585,18 @@ func getLastLog(t *testing.T) *model.Log {
 	return &log
 }
 
+func getRefundExecution(t *testing.T, log *model.Log) map[string]any {
+	t.Helper()
+	require.NotNil(t, log)
+	var other map[string]any
+	require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
+	adminInfo, ok := other["admin_info"].(map[string]any)
+	require.True(t, ok, "refund log must carry admin_info")
+	execution, ok := adminInfo["refund_execution"].(map[string]any)
+	require.True(t, ok, "refund log must carry admin_info.refund_execution")
+	return execution
+}
+
 func countLogs(t *testing.T) int64 {
 	t.Helper()
 	var count int64
@@ -893,6 +907,11 @@ func TestRefundTaskQuota_Wallet(t *testing.T) {
 	seedChargedAccounting(t, userID, channelID, tokenID, preConsumed, 1)
 
 	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceWallet, 0)
+	task.PrivateData.Execution = &model.TaskExecutionSnapshot{
+		RequestID:        "req_refund_task",
+		HarnessRequestID: "hrq_refund_task",
+		HarnessRunID:     "run_refund_task",
+	}
 	require.NoError(t, model.DB.Create(task).Error)
 
 	assert.True(t, RefundTaskQuota(ctx, task, "task failed: upstream error"))
@@ -916,6 +935,15 @@ func TestRefundTaskQuota_Wallet(t *testing.T) {
 	assert.Equal(t, "test-model", log.ModelName)
 	assert.Zero(t, task.Quota)
 	assert.Zero(t, getTaskQuota(t, task.ID))
+
+	execution := getRefundExecution(t, log)
+	assert.Equal(t, refundExecutionSuccess, execution["status"])
+	assert.Equal(t, float64(preConsumed), execution["amount"])
+	assert.Equal(t, BillingSourceWallet, execution["funding"])
+	assert.Equal(t, "req_refund_task", execution["request_id"])
+	assert.Equal(t, "hrq_refund_task", execution["harness_request_id"])
+	assert.Equal(t, "run_refund_task", execution["harness_run_id"])
+	assert.NotContains(t, execution, "error")
 }
 
 func TestRefundTaskQuota_Subscription(t *testing.T) {
@@ -1013,6 +1041,11 @@ func TestRefundTaskQuota_FundingFailureKeepsAccountingAndPendingMarker(t *testin
 	seedChargedAccounting(t, userID, channelID, 0, preConsumed, 1)
 	task := makeTask(userID, channelID, preConsumed, 0, BillingSourceSubscription, 9999)
 	task.Status = model.TaskStatusFailure
+	task.PrivateData.Execution = &model.TaskExecutionSnapshot{
+		RequestID:        "req_refund_failed",
+		HarnessRequestID: "hrq_refund_failed",
+		HarnessRunID:     "run_refund_failed",
+	}
 	require.NoError(t, model.DB.Create(task).Error)
 
 	assert.False(t, RefundTaskQuota(ctx, task, "subscription missing"))
@@ -1023,7 +1056,174 @@ func TestRefundTaskQuota_FundingFailureKeepsAccountingAndPendingMarker(t *testin
 	assert.Equal(t, preConsumed, usedQuota)
 	assert.Equal(t, 1, requestCount)
 	assert.Equal(t, int64(preConsumed), getChannelUsedQuota(t, channelID))
-	assert.Equal(t, int64(0), countLogs(t))
+
+	// The failed refund must stay queryable even though no quota moved.
+	require.Equal(t, int64(1), countLogs(t))
+	log := getLastLog(t)
+	require.NotNil(t, log)
+	assert.Equal(t, model.LogTypeRefund, log.Type)
+	assert.Zero(t, log.Quota)
+	execution := getRefundExecution(t, log)
+	assert.Equal(t, refundExecutionFailure, execution["status"])
+	assert.Equal(t, float64(preConsumed), execution["amount"])
+	assert.Equal(t, BillingSourceSubscription, execution["funding"])
+	assert.Equal(t, "req_refund_failed", execution["request_id"])
+	assert.Equal(t, "hrq_refund_failed", execution["harness_request_id"])
+	assert.Equal(t, "run_refund_failed", execution["harness_run_id"])
+	require.Contains(t, execution["error"], "funding refund failed")
+}
+
+func TestRefundTaskQuota_RecordsTokenRefundFailure(t *testing.T) {
+	truncate(t)
+	ctx := context.Background()
+
+	const userID, channelID, preConsumed = 7, 7, 900
+	seedUser(t, userID, 5000)
+	seedChannel(t, channelID)
+	seedChargedAccounting(t, userID, channelID, 0, preConsumed, 1)
+	// The task records a token id that no longer resolves. The funding refund
+	// still succeeds, so the audit must expose the partial failure instead of
+	// reporting a clean refund.
+	task := makeTask(userID, channelID, preConsumed, 99, BillingSourceWallet, 0)
+	task.PrivateData.Execution = &model.TaskExecutionSnapshot{
+		RequestID:        "req_token_refund_failed",
+		HarnessRequestID: "hrq_token_refund_failed",
+		HarnessRunID:     "run_token_refund_failed",
+	}
+	require.NoError(t, model.DB.Create(task).Error)
+
+	assert.True(t, RefundTaskQuota(ctx, task, "task failed: upstream error"))
+
+	assert.Equal(t, 5000+preConsumed, getUserQuota(t, userID))
+	usedQuota, requestCount := getUserUsageAccounting(t, userID)
+	assert.Zero(t, usedQuota)
+	assert.Equal(t, 1, requestCount)
+	assert.Zero(t, getTaskQuota(t, task.ID))
+
+	log := getLastLog(t)
+	require.NotNil(t, log)
+	assert.Equal(t, model.LogTypeRefund, log.Type)
+	// The funding refund committed the full amount before the token leg failed,
+	// so the refunded quota keeps its pre-existing value while the audit status
+	// and error expose the partial failure.
+	assert.Equal(t, preConsumed, log.Quota)
+	execution := getRefundExecution(t, log)
+	assert.Equal(t, refundExecutionFailure, execution["status"])
+	assert.Equal(t, float64(preConsumed), execution["amount"])
+	assert.Equal(t, "req_token_refund_failed", execution["request_id"])
+	assert.Equal(t, "hrq_token_refund_failed", execution["harness_request_id"])
+	assert.Equal(t, "run_token_refund_failed", execution["harness_run_id"])
+	require.Contains(t, execution["error"], "token quota refund failed")
+}
+
+type testRefundFunding struct {
+	refundErr error
+}
+
+func (f *testRefundFunding) Source() string       { return BillingSourceWallet }
+func (f *testRefundFunding) PreConsume(int) error { return nil }
+func (f *testRefundFunding) Settle(int) error     { return nil }
+func (f *testRefundFunding) Refund() error        { return f.refundErr }
+
+func TestBillingSessionRefundRecordsExecutionResult(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		refundErr  error
+		setHarness bool
+		wantStatus string
+	}{
+		{"success", nil, true, refundExecutionSuccess},
+		{"failure", errors.New("wallet refund broke"), true, refundExecutionFailure},
+		{"ordinary api key without harness correlation", nil, false, refundExecutionSuccess},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			truncate(t)
+			const userID, tokenID = 6, 6
+			seedUser(t, userID, 10000)
+			seedToken(t, tokenID, userID, "sk-refund-session", 5000)
+
+			relayInfo := &relaycommon.RelayInfo{
+				UserId:          userID,
+				TokenId:         tokenID,
+				TokenKey:        "sk-refund-session",
+				UsingGroup:      "default",
+				OriginModelName: "test-model",
+				RequestId:       "req_session_refund",
+				ChannelMeta:     &relaycommon.ChannelMeta{ChannelId: 6},
+			}
+			gin.SetMode(gin.TestMode)
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+			if tc.setHarness {
+				common.SetContextKey(ctx, constant.ContextKeyHarnessRequestId, "hrq_session_refund")
+				common.SetContextKey(ctx, constant.ContextKeyHarnessRunId, "run_session_refund")
+			}
+
+			session := &BillingSession{
+				relayInfo:        relayInfo,
+				funding:          &testRefundFunding{refundErr: tc.refundErr},
+				preConsumedQuota: 300,
+				tokenConsumed:    300,
+			}
+			session.Refund(ctx)
+			// The refund log is written inside the asynchronous refund goroutine.
+			require.Eventually(t, func() bool { return countLogs(t) > 0 }, 2*time.Second, 10*time.Millisecond)
+
+			log := getLastLog(t)
+			require.NotNil(t, log)
+			assert.Equal(t, model.LogTypeRefund, log.Type)
+			if tc.wantStatus == refundExecutionSuccess {
+				assert.Equal(t, 300, log.Quota)
+			} else {
+				assert.Zero(t, log.Quota)
+			}
+			execution := getRefundExecution(t, log)
+			assert.Equal(t, tc.wantStatus, execution["status"])
+			assert.Equal(t, float64(300), execution["amount"])
+			assert.Equal(t, BillingSourceWallet, execution["funding"])
+			assert.Equal(t, "req_session_refund", execution["request_id"])
+			if tc.setHarness {
+				assert.Equal(t, "hrq_session_refund", execution["harness_request_id"])
+				assert.Equal(t, "run_session_refund", execution["harness_run_id"])
+			} else {
+				assert.NotContains(t, execution, "harness_request_id")
+				assert.NotContains(t, execution, "harness_run_id")
+			}
+			if tc.refundErr != nil {
+				require.Contains(t, execution["error"], "funding refund failed")
+			} else {
+				assert.NotContains(t, execution, "error")
+			}
+		})
+	}
+}
+
+func TestTaskExecutionSnapshotFromContextCarriesHarnessIDs(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+	common.SetContextKey(ctx, constant.ContextKeyHarnessRequestId, "hrq_snapshot")
+	common.SetContextKey(ctx, constant.ContextKeyHarnessRunId, "run_snapshot")
+
+	snapshot := TaskExecutionSnapshotFromContext(ctx)
+	require.NotNil(t, snapshot)
+	assert.Equal(t, "hrq_snapshot", snapshot.HarnessRequestID)
+	assert.Equal(t, "run_snapshot", snapshot.HarnessRunID)
+
+	ordinary, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ordinary.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+	ordinary.Set(common.RequestIdKey, "request-ordinary")
+	ordinarySnapshot := TaskExecutionSnapshotFromContext(ordinary)
+	require.NotNil(t, ordinarySnapshot)
+	assert.Equal(t, "request-ordinary", ordinarySnapshot.RequestID)
+	assert.Equal(t, "/v1/videos", ordinarySnapshot.RequestPath)
+	assert.Empty(t, ordinarySnapshot.HarnessRequestID)
+	assert.Empty(t, ordinarySnapshot.HarnessRunID)
+
+	empty, _ := gin.CreateTestContext(httptest.NewRecorder())
+	empty.Request = nil
+	assert.Nil(t, TaskExecutionSnapshotFromContext(empty))
+	assert.Nil(t, TaskExecutionSnapshotFromContext(nil))
 }
 
 // ===========================================================================

@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
@@ -100,31 +101,87 @@ func (s *BillingSession) Refund(c *gin.Context) {
 		s.funding.Source(),
 	))
 
-	// 复制需要的值到闭包中
+	// 复制需要的值到闭包中（gin.Context 不能在异步 goroutine 中读取）
+	userId := s.relayInfo.UserId
+	channelId := s.relayInfo.GetChannelID()
 	tokenId := s.relayInfo.TokenId
 	tokenKey := s.relayInfo.TokenKey
 	isPlayground := s.relayInfo.IsPlayground
+	usingGroup := s.relayInfo.UsingGroup
+	modelName := s.relayInfo.OriginModelName
+	requestId := s.relayInfo.RequestId
+	if requestId == "" {
+		requestId = c.GetString(common.RequestIdKey)
+	}
+	harnessRequestId := common.GetContextKeyString(c, constant.ContextKeyHarnessRequestId)
+	harnessRunId := common.GetContextKeyString(c, constant.ContextKeyHarnessRunId)
 	tokenConsumed := s.tokenConsumed
 	extraReserved := s.extraReserved
 	subscriptionId := s.relayInfo.SubscriptionId
 	funding := s.funding
+	fundingSource := s.funding.Source()
 
 	gopool.Go(func() {
+		var refundErrs []string
+		fundingRefunded := false
 		// 1) 退还资金来源
 		if err := funding.Refund(); err != nil {
 			common.SysLog(common.LogText("error refunding billing source: %s", err.Error()))
+			refundErrs = append(refundErrs, "funding refund failed: "+err.Error())
+		} else {
+			fundingRefunded = true
 		}
-		if extraReserved > 0 && funding.Source() == BillingSourceSubscription && subscriptionId > 0 {
+		if extraReserved > 0 && fundingSource == BillingSourceSubscription && subscriptionId > 0 {
 			if err := model.PostConsumeUserSubscriptionDelta(subscriptionId, -int64(extraReserved)); err != nil {
 				common.SysLog(common.LogText("error refunding subscription extra reserved quota: %s", err.Error()))
+				refundErrs = append(refundErrs, "subscription extra reserved refund failed: "+err.Error())
 			}
 		}
 		// 2) 退还令牌额度
 		if tokenConsumed > 0 && !isPlayground {
 			if err := model.IncreaseTokenQuota(tokenId, tokenKey, tokenConsumed); err != nil {
 				common.SysLog(common.LogText("error refunding token quota: %s", err.Error()))
+				refundErrs = append(refundErrs, "token quota refund failed: "+err.Error())
 			}
 		}
+		status := refundExecutionSuccess
+		if len(refundErrs) > 0 {
+			status = refundExecutionFailure
+		}
+		refundedQuota := 0
+		if fundingRefunded {
+			refundedQuota = tokenConsumed
+		}
+		recordSessionRefundExecution(userId, channelId, tokenId, usingGroup, modelName, refundExecutionRecord{
+			Status:           status,
+			Funding:          fundingSource,
+			Amount:           tokenConsumed,
+			ExtraReserved:    extraReserved,
+			RequestID:        requestId,
+			HarnessRequestID: harnessRequestId,
+			HarnessRunID:     harnessRunId,
+			Error:            strings.Join(refundErrs, "; "),
+		}, refundedQuota)
+	})
+}
+
+// recordSessionRefundExecution persists the outcome of a pre-submit refund.
+// These requests never create a task row, so the refund-type usage log is the
+// durable audit record. refundedQuota is the amount the funding source actually
+// returned; a failed funding refund passes zero and keeps the attempted amount
+// visible in admin_info.
+func recordSessionRefundExecution(userId, channelId, tokenId int, group, modelName string, record refundExecutionRecord, refundedQuota int) {
+	other := model.NewLogOther()
+	appendRefundExecutionInfo(other, record)
+	model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
+		UserId:    userId,
+		LogType:   model.LogTypeRefund,
+		ChannelId: channelId,
+		ModelName: modelName,
+		Quota:     refundedQuota,
+		TokenId:   tokenId,
+		Group:     group,
+		Other:     other,
 	})
 }
 

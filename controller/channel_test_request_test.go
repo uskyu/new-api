@@ -12,6 +12,8 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/channel/ali"
 	"github.com/QuantumNous/new-api/relay/channel/cloudflare"
+	"github.com/QuantumNous/new-api/relay/channel/deepseek"
+	"github.com/QuantumNous/new-api/relay/channel/moonshot"
 	"github.com/QuantumNous/new-api/relay/channel/openai"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
@@ -64,12 +66,24 @@ func convertChatCompatibilityRequest(t *testing.T, request *dto.GeneralOpenAIReq
 	require.NoError(t, helper.ApplyReasoningModelSuffix(c, info, request))
 	var converted any
 	var err error
-	if channelType == constant.ChannelTypeAli {
+	switch channelType {
+	case constant.ChannelTypeAli:
 		converted, err = (&ali.Adaptor{}).ConvertOpenAIRequest(c, info, request)
-	} else {
+	case constant.ChannelTypeDeepSeek:
+		converted, err = (&deepseek.Adaptor{}).ConvertOpenAIRequest(c, info, request)
+	case constant.ChannelTypeMoonshot:
+		converted, err = (&moonshot.Adaptor{}).ConvertOpenAIRequest(c, info, request)
+	default:
 		converted, err = (&openai.Adaptor{}).ConvertOpenAIRequest(c, info, request)
 	}
 	require.NoError(t, err)
+	if convertedRequest, ok := converted.(*dto.GeneralOpenAIRequest); ok {
+		dialect := dto.ChatTokenLimitDialectStandard
+		if channelType == constant.ChannelTypeDeepSeek || channelType == constant.ChannelTypeMoonshot {
+			dialect = dto.ChatTokenLimitDialectLegacyMaxTokens
+		}
+		dto.NormalizeChatTokenLimitFields(convertedRequest, dialect)
+	}
 	encoded, err := common.Marshal(converted)
 	require.NoError(t, err)
 	return encoded
@@ -91,7 +105,10 @@ func TestChannelTestOpenAIChatCompatibility(t *testing.T) {
 		{name: "GPT6 luna", model: "gpt-6-luna", upstream: "gpt-6-luna", channelType: constant.ChannelTypeOpenAI, wantLimit: "max_completion_tokens"},
 		{name: "GPT6.1 sol", model: "gpt-6.1-sol", upstream: "gpt-6.1-sol", channelType: constant.ChannelTypeOpenAI, wantLimit: "max_completion_tokens"},
 		{name: "GPT6.1 terra", model: "gpt-6.1-terra", upstream: "gpt-6.1-terra", channelType: constant.ChannelTypeOpenAI, wantLimit: "max_completion_tokens"},
+		{name: "GPT6.2 astra", model: "gpt-6.2-astra", upstream: "gpt-6.2-astra", channelType: constant.ChannelTypeOpenAI, wantLimit: "max_completion_tokens"},
+		{name: "GPT6.2 sol", model: "gpt-6.2-sol", upstream: "gpt-6.2-sol", channelType: constant.ChannelTypeOpenAI, wantLimit: "max_completion_tokens"},
 		{name: "alias maps to GPT6", model: "customer-model", upstream: "gpt-6-astra", channelType: constant.ChannelTypeOpenAI, wantLimit: "max_completion_tokens"},
+		{name: "alias maps to GPT6.2", model: "customer-model", upstream: "gpt-6.2-astra", channelType: constant.ChannelTypeOpenAI, wantLimit: "max_completion_tokens"},
 		{name: "GPT5 alias maps to Qwen", model: "gpt-5.6-luna", upstream: "qwen-turbo", channelType: constant.ChannelTypeAli, wantLimit: "max_tokens"},
 		{name: "GPT5 stream", model: "gpt-5.6-luna", upstream: "gpt-5.6-luna", channelType: constant.ChannelTypeOpenAI, stream: true, wantLimit: "max_completion_tokens"},
 		{name: "GPT4 explicit", model: "gpt-4.1", upstream: "gpt-4.1", endpoint: string(constant.EndpointTypeOpenAI), channelType: constant.ChannelTypeOpenAI, wantLimit: "max_tokens"},
@@ -150,6 +167,9 @@ func TestOpenAIChatSamplingCompatibility(t *testing.T) {
 		{name: "GPT6.1 sol drops sampling", model: "gpt-6.1-sol", wantRole: "developer", wantParams: `{}`},
 		{name: "GPT6.1 terra default drops sampling", model: "gpt-6.1-terra", wantRole: "developer", wantParams: `{}`},
 		{name: "GPT6.1 terra none keeps sampling", model: "gpt-6.1-terra", effort: "none", wantEffort: "none", wantRole: "developer", wantParams: sampling},
+		{name: "GPT6.2 sol drops sampling", model: "gpt-6.2-sol", wantRole: "developer", wantParams: `{}`},
+		{name: "GPT6.2 astra drops sampling", model: "gpt-6.2-astra", wantRole: "developer", wantParams: `{}`},
+		{name: "GPT6.2 unknown variant unchanged", model: "gpt-6.2-astra-pro", wantRole: "system", wantParams: sampling},
 		{name: "none effort suffix", model: "gpt-5.2-none", wantModel: "gpt-5.2", wantEffort: "none", wantRole: "developer", wantParams: sampling},
 		{name: "modifier overrides explicit effort", model: "gpt-5.2@thinking:off", effort: "high", wantModel: "gpt-5.2", wantEffort: "none", wantRole: "developer", wantParams: sampling},
 		{name: "mapped modifier wins", model: "customer-model@thinking:off", mapping: map[string]string{"customer-model": "gpt-5.2@effort:high"}, wantModel: "gpt-5.2", wantEffort: "high", wantRole: "developer", wantParams: `{}`},
@@ -201,7 +221,7 @@ func TestOpenAIChatSamplingCompatibility(t *testing.T) {
 }
 
 func TestOpenAIChatTokenLimitCompatibility(t *testing.T) {
-	for _, modelName := range []string{"gpt-5", "o3-mini", "gpt-6-astra"} {
+	for _, modelName := range []string{"gpt-5", "o3-mini", "gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-sol"} {
 		for _, tt := range []struct {
 			name  string
 			input string
@@ -230,6 +250,50 @@ func TestOpenAIChatTokenLimitCompatibility(t *testing.T) {
 	}
 }
 
+func TestLegacyMaxTokensChatCompatibility(t *testing.T) {
+	tests := []struct {
+		name        string
+		model       string
+		upstream    string
+		channelType int
+		limit       string
+		wantLimit   string
+	}{
+		{name: "openai compatible deepseek", model: "deepseek-v4.1-flash", upstream: "deepseek-v4.1-flash", channelType: constant.ChannelTypeOpenAI, limit: `{"max_completion_tokens":50}`, wantLimit: `{"max_tokens":50}`},
+		{name: "openai compatible alias maps to deepseek", model: "customer-model", upstream: "deepseek-chat", channelType: constant.ChannelTypeOpenAI, limit: `{"max_completion_tokens":50}`, wantLimit: `{"max_tokens":50}`},
+		{name: "openai compatible mixed case deepseek", model: "DeepSeek-Chat", upstream: "DeepSeek-Chat", channelType: constant.ChannelTypeOpenAI, limit: `{"max_completion_tokens":50}`, wantLimit: `{"max_tokens":50}`},
+		{name: "openai compatible kimi", model: "kimi-k2.5", upstream: "kimi-k2.5", channelType: constant.ChannelTypeOpenAI, limit: `{"max_completion_tokens":50}`, wantLimit: `{"max_tokens":50}`},
+		{name: "openai compatible moonshot", model: "moonshot-v1-8k", upstream: "moonshot-v1-8k", channelType: constant.ChannelTypeOpenAI, limit: `{"max_completion_tokens":50}`, wantLimit: `{"max_tokens":50}`},
+		{name: "native deepseek channel alias", model: "customer-model", upstream: "customer-upstream", channelType: constant.ChannelTypeDeepSeek, limit: `{"max_completion_tokens":50}`, wantLimit: `{"max_tokens":50}`},
+		{name: "native deepseek channel gpt model", model: "gpt-6.2-sol", upstream: "gpt-6.2-sol", channelType: constant.ChannelTypeDeepSeek, limit: `{"max_completion_tokens":50}`, wantLimit: `{"max_tokens":50}`},
+		{name: "native moonshot channel alias", model: "customer-model", upstream: "customer-upstream", channelType: constant.ChannelTypeMoonshot, limit: `{"max_completion_tokens":50}`, wantLimit: `{"max_tokens":50}`},
+		{name: "legacy only stays", model: "deepseek-chat", upstream: "deepseek-chat", channelType: constant.ChannelTypeOpenAI, limit: `{"max_tokens":100}`, wantLimit: `{"max_tokens":100}`},
+		{name: "both positive completion wins", model: "deepseek-chat", upstream: "deepseek-chat", channelType: constant.ChannelTypeOpenAI, limit: `{"max_tokens":100,"max_completion_tokens":50}`, wantLimit: `{"max_tokens":50}`},
+		{name: "zero completion stays explicit", model: "deepseek-chat", upstream: "deepseek-chat", channelType: constant.ChannelTypeOpenAI, limit: `{"max_completion_tokens":0}`, wantLimit: `{"max_tokens":0}`},
+		{name: "zero completion falls back", model: "deepseek-chat", upstream: "deepseek-chat", channelType: constant.ChannelTypeOpenAI, limit: `{"max_tokens":100,"max_completion_tokens":0}`, wantLimit: `{"max_tokens":100}`},
+		{name: "both zero stays explicit", model: "deepseek-chat", upstream: "deepseek-chat", channelType: constant.ChannelTypeOpenAI, limit: `{"max_tokens":0,"max_completion_tokens":0}`, wantLimit: `{"max_tokens":0}`},
+		{name: "unknown model unchanged", model: "qwen-turbo", upstream: "qwen-turbo", channelType: constant.ChannelTypeOpenAI, limit: `{"max_completion_tokens":50}`, wantLimit: `{"max_completion_tokens":50}`},
+		{name: "vendor prefixed model unchanged", model: "deepseek/deepseek-chat", upstream: "deepseek/deepseek-chat", channelType: constant.ChannelTypeOpenAI, limit: `{"max_completion_tokens":50}`, wantLimit: `{"max_completion_tokens":50}`},
+		{name: "gpt completion unchanged", model: "gpt-6.2-sol", upstream: "gpt-6.2-sol", channelType: constant.ChannelTypeOpenAI, limit: `{"max_completion_tokens":50}`, wantLimit: `{"max_completion_tokens":50}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			request := &dto.GeneralOpenAIRequest{Model: tt.model, Messages: []dto.Message{{Role: "user", Content: "hi"}}}
+			require.NoError(t, common.UnmarshalJsonStr(tt.limit, request))
+			var mapping map[string]string
+			if tt.model != tt.upstream {
+				mapping = map[string]string{tt.model: tt.upstream}
+			}
+			encoded := convertChatCompatibilityRequest(t, request, tt.channelType, mapping)
+			want := dto.GeneralOpenAIRequest{Model: tt.upstream, Messages: []dto.Message{{Role: "user", Content: "hi"}}}
+			require.NoError(t, common.UnmarshalJsonStr(tt.wantLimit, &want))
+			wantJSON, err := common.Marshal(want)
+			require.NoError(t, err)
+			assert.JSONEq(t, string(wantJSON), string(encoded))
+		})
+	}
+}
+
 func TestDirectOpenAIResponsesKeepsExistingParameters(t *testing.T) {
 	const body = `{"model":"gpt-6-astra","input":"hi","max_output_tokens":100,"temperature":0.2,"top_p":0.8,"top_logprobs":5,"include":["message.output_text.logprobs"],"reasoning":{"effort":"high"}}`
 	var request dto.OpenAIResponsesRequest
@@ -247,6 +311,38 @@ func TestDirectOpenAIResponsesKeepsExistingParameters(t *testing.T) {
 	encoded, err := common.Marshal(converted)
 	require.NoError(t, err)
 	assert.JSONEq(t, body, string(encoded))
+}
+
+func TestDirectLegacyDialectResponsesKeepsMaxOutputTokens(t *testing.T) {
+	const body = `{"model":"deepseek-v4.1-flash","input":"hi","max_output_tokens":100}`
+	for _, tt := range []struct {
+		name        string
+		channelType int
+		adaptor     interface {
+			ConvertOpenAIResponsesRequest(*gin.Context, *relaycommon.RelayInfo, dto.OpenAIResponsesRequest) (any, error)
+		}
+	}{
+		{name: "deepseek", channelType: constant.ChannelTypeDeepSeek, adaptor: &deepseek.Adaptor{}},
+		{name: "moonshot", channelType: constant.ChannelTypeMoonshot, adaptor: &moonshot.Adaptor{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var request dto.OpenAIResponsesRequest
+			require.NoError(t, common.UnmarshalJsonStr(body, &request))
+			info := &relaycommon.RelayInfo{
+				OriginModelName: "deepseek-v4.1-flash",
+				RelayFormat:     types.RelayFormatOpenAIResponses,
+				ChannelMeta: &relaycommon.ChannelMeta{
+					ChannelType:       tt.channelType,
+					UpstreamModelName: "deepseek-v4.1-flash",
+				},
+			}
+			converted, err := tt.adaptor.ConvertOpenAIResponsesRequest(nil, info, request)
+			require.NoError(t, err)
+			encoded, err := common.Marshal(converted)
+			require.NoError(t, err)
+			assert.JSONEq(t, body, string(encoded))
+		})
+	}
 }
 
 func TestCloudflareEmbeddingResponseCompatibility(t *testing.T) {

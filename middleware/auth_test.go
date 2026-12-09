@@ -115,6 +115,109 @@ func TestTokenAuthReadOnlyTranslatesErrors(t *testing.T) {
 	}
 }
 
+// TestTokenAuthModelsCatalogErrorCode pins the GW-009 boundary: only a
+// credential-less GET /v1/models gains the contract code GATEWAY_UNAUTHORIZED.
+// Supplied credentials keep their previous result, and other routes keep the
+// legacy native envelope with an empty code.
+func TestTokenAuthModelsCatalogErrorCode(t *testing.T) {
+	setupDashboardAuthMiddlewareTest(t)
+	model.InitColumnNames()
+	require.NoError(t, model.DB.AutoMigrate(&model.Token{}))
+	user := &model.User{Username: "models-catalog-auth", Status: common.UserStatusEnabled, Group: "default", Quota: 100}
+	require.NoError(t, model.DB.Create(user).Error)
+	require.NoError(t, model.DB.Create(&model.Token{
+		UserId: user.Id, Key: "modelscatalogtestkey", Status: common.TokenStatusEnabled,
+		ExpiredTime: -1, UnlimitedQuota: true,
+	}).Error)
+
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	ok := func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"object": "list"}) }
+	engine.GET("/v1/models", TokenAuth(), ok)
+	engine.GET("/v1/models/:model", TokenAuth(), ok)
+	engine.GET("/v1beta/models", TokenAuth(), ok)
+	engine.POST("/v1/chat/completions", TokenAuth(), ok)
+
+	tests := []struct {
+		name       string
+		method     string
+		path       string
+		headers    map[string]string
+		wantStatus int
+		wantCode   string
+	}{
+		{
+			name: "no credential on models catalog", method: http.MethodGet, path: "/v1/models",
+			wantStatus: http.StatusUnauthorized, wantCode: "GATEWAY_UNAUTHORIZED",
+		},
+		{
+			name: "no credential on chat keeps legacy shape", method: http.MethodPost, path: "/v1/chat/completions",
+			wantStatus: http.StatusUnauthorized,
+		},
+		{
+			name: "no credential on gemini catalog keeps legacy shape", method: http.MethodGet, path: "/v1beta/models",
+			wantStatus: http.StatusUnauthorized,
+		},
+		{
+			name: "no credential on model detail keeps legacy shape", method: http.MethodGet, path: "/v1/models/gpt-4o",
+			wantStatus: http.StatusUnauthorized,
+		},
+		{
+			name: "valid bearer key", method: http.MethodGet, path: "/v1/models",
+			headers: map[string]string{"Authorization": "Bearer sk-modelscatalogtestkey"}, wantStatus: http.StatusOK,
+		},
+		{
+			name: "valid x-api-key", method: http.MethodGet, path: "/v1/models",
+			headers: map[string]string{"x-api-key": "sk-modelscatalogtestkey"}, wantStatus: http.StatusOK,
+		},
+		{
+			name: "valid x-goog-api-key", method: http.MethodGet, path: "/v1/models",
+			headers: map[string]string{"x-goog-api-key": "sk-modelscatalogtestkey"}, wantStatus: http.StatusOK,
+		},
+		{
+			name: "valid query key", method: http.MethodGet, path: "/v1/models?key=sk-modelscatalogtestkey",
+			wantStatus: http.StatusOK,
+		},
+		{
+			name: "invalid bearer key keeps legacy shape", method: http.MethodGet, path: "/v1/models",
+			headers: map[string]string{"Authorization": "Bearer sk-not-a-real-key"}, wantStatus: http.StatusUnauthorized,
+		},
+		{
+			name: "empty bearer key keeps legacy shape", method: http.MethodGet, path: "/v1/models",
+			headers: map[string]string{"Authorization": "Bearer "}, wantStatus: http.StatusUnauthorized,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(test.method, test.path, nil)
+			for name, value := range test.headers {
+				request.Header.Set(name, value)
+			}
+			recorder := httptest.NewRecorder()
+			engine.ServeHTTP(recorder, request)
+			require.Equal(t, test.wantStatus, recorder.Code, recorder.Body.String())
+
+			if test.wantStatus == http.StatusOK {
+				var payload map[string]any
+				require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload))
+				assert.Equal(t, "list", payload["object"])
+				assert.NotContains(t, payload, "error")
+				return
+			}
+			var payload struct {
+				Error struct {
+					Type string `json:"type"`
+					Code string `json:"code"`
+				} `json:"error"`
+			}
+			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload))
+			assert.Equal(t, "new_api_error", payload.Error.Type)
+			assert.Equal(t, test.wantCode, payload.Error.Code)
+		})
+	}
+}
+
 func TestUserAuthAllowsOpaqueDottedPAT(t *testing.T) {
 	setupDashboardAuthMiddlewareTest(t)
 	user := createMiddlewarePATUser(t, "dotted-pat-user", "opaque.key.with-dots")

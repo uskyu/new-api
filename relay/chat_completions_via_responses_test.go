@@ -75,6 +75,92 @@ func TestPrepareResponsesRequestRetainsConvertedAdaptor(t *testing.T) {
 	assert.Equal(t, []relaytypes.RelayFormat{relaytypes.RelayFormatOpenAIResponses, relaytypes.RelayFormatOpenAI}, info.RequestConversionChain)
 }
 
+func TestPrepareResponsesRequestUsesLegacyMaxTokensForChatDialect(t *testing.T) {
+	captured := make(chan []byte, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		captured <- body
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"chatcmpl_1","object":"chat.completion","model":"deepseek-chat","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`))
+	}))
+	defer server.Close()
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	c.Request.Header.Set("Content-Type", "application/json")
+	common.SetContextKey(c, constant.ContextKeyOriginalModel, "deepseek-chat")
+	common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeAdvancedCustom)
+	common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, server.URL)
+	common.SetContextKey(c, constant.ContextKeyChannelKey, "test-key")
+	common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, dto.ChannelOtherSettings{
+		AdvancedCustom: &dto.AdvancedCustomConfig{Routes: []dto.AdvancedCustomRoute{{
+			IncomingPath: "/v1/responses", UpstreamPath: "/v1/chat/completions", Converter: relayconvert.ConverterOpenAIResponsesToOpenAIChat,
+		}}},
+	})
+	maxOutputTokens := uint(100)
+	request := &dto.OpenAIResponsesRequest{Model: "deepseek-chat", Input: []byte(`"hello"`), MaxOutputTokens: &maxOutputTokens}
+	info := relaycommon.GenRelayInfoResponses(c, request)
+	adaptor, body, closer, apiErr := PrepareResponsesRequest(c, info, request)
+	require.Nil(t, apiErr)
+	defer closer.Close()
+	response, err := adaptor.DoRequest(c, info, body)
+	require.NoError(t, err)
+	upstreamResponse, ok := response.(*http.Response)
+	require.True(t, ok)
+	require.NoError(t, upstreamResponse.Body.Close())
+
+	upstream := <-captured
+	var upstreamRequest map[string]any
+	require.NoError(t, common.Unmarshal(upstream, &upstreamRequest))
+	assert.Equal(t, float64(100), upstreamRequest["max_tokens"])
+	assert.NotContains(t, upstreamRequest, "max_completion_tokens")
+}
+
+func TestPrepareResponsesRequestKeepsNativeMaxOutputTokens(t *testing.T) {
+	captured := make(chan []byte, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		captured <- body
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"resp_1","object":"response","model":"deepseek-v4.1-flash","status":"completed","output":[]}`))
+	}))
+	defer server.Close()
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	c.Request.Header.Set("Content-Type", "application/json")
+	common.SetContextKey(c, constant.ContextKeyOriginalModel, "deepseek-v4.1-flash")
+	common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeDeepSeek)
+	common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, server.URL)
+	common.SetContextKey(c, constant.ContextKeyChannelKey, "test-key")
+	maxOutputTokens := uint(100)
+	request := &dto.OpenAIResponsesRequest{Model: "deepseek-v4.1-flash", Input: []byte(`"hello"`), MaxOutputTokens: &maxOutputTokens}
+	info := relaycommon.GenRelayInfoResponses(c, request)
+	adaptor, body, closer, apiErr := PrepareResponsesRequest(c, info, request)
+	require.Nil(t, apiErr)
+	defer closer.Close()
+	response, err := adaptor.DoRequest(c, info, body)
+	require.NoError(t, err)
+	upstreamResponse, ok := response.(*http.Response)
+	require.True(t, ok)
+	require.NoError(t, upstreamResponse.Body.Close())
+
+	upstream := <-captured
+	var upstreamRequest map[string]any
+	require.NoError(t, common.Unmarshal(upstream, &upstreamRequest))
+	assert.Equal(t, float64(100), upstreamRequest["max_output_tokens"])
+	assert.NotContains(t, upstreamRequest, "max_tokens")
+	assert.NotContains(t, upstreamRequest, "max_completion_tokens")
+}
+
 func TestIsResponsesEventStreamContentType(t *testing.T) {
 	tests := []struct {
 		name        string

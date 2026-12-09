@@ -112,26 +112,30 @@ func TestOaiResponsesStreamHandlerCompletionLifecycle(t *testing.T) {
 	})
 
 	for _, tc := range []struct {
-		name              string
-		event             string
-		responseStatus    string
-		cancel            bool
-		cancelBeforeFlush bool
-		closeEOF          bool
-		eof               bool
-		scannerError      bool
-		priorError        bool
-		failWrite         int
-		failFlush         bool
-		wantEnd           relaycommon.StreamEndReason
-		wantError         bool
+		name                string
+		event               string
+		responseStatus      string
+		cancel              bool
+		cancelBeforeFlush   bool
+		closeEOF            bool
+		eof                 bool
+		doneMarker          bool
+		blockAfterData      bool
+		scannerError        bool
+		priorError          bool
+		failWrite           int
+		failFlush           bool
+		wantEnd             relaycommon.StreamEndReason
+		wantError           bool
+		wantTerminalMissing bool
+		wantSyntheticFailed bool
 	}{
 		{name: "completed without upstream EOF", event: "response.completed", responseStatus: "completed", wantEnd: relaycommon.StreamEndReasonDone},
 		{name: "done alias without upstream EOF", event: "response.done", responseStatus: "completed", wantEnd: relaycommon.StreamEndReasonDone},
 		{name: "disconnect during terminal flush", event: "response.completed", responseStatus: "completed", cancel: true, wantEnd: relaycommon.StreamEndReasonDone},
 		{name: "completion then cancellation and cleanup EOF", event: "response.completed", responseStatus: "completed", cancel: true, closeEOF: true, wantEnd: relaycommon.StreamEndReasonDone},
-		{name: "midstream disconnect", event: "response.output_text.delta", cancel: true, wantEnd: relaycommon.StreamEndReasonClientGone, wantError: true},
-		{name: "midstream disconnect followed by cleanup EOF", event: "response.output_text.delta", cancel: true, closeEOF: true, wantEnd: relaycommon.StreamEndReasonClientGone, wantError: true},
+		{name: "midstream disconnect", event: "response.output_text.delta", cancel: true, wantEnd: relaycommon.StreamEndReasonClientGone, wantError: true, wantTerminalMissing: true},
+		{name: "midstream disconnect followed by cleanup EOF", event: "response.output_text.delta", cancel: true, closeEOF: true, wantEnd: relaycommon.StreamEndReasonClientGone, wantError: true, wantTerminalMissing: true},
 		{name: "cancellation before flush", event: "response.completed", responseStatus: "completed", cancel: true, cancelBeforeFlush: true, wantEnd: relaycommon.StreamEndReasonClientGone, wantError: true},
 		{name: "event write failure", event: "response.completed", responseStatus: "completed", failWrite: 1, wantEnd: relaycommon.StreamEndReasonHandlerStop, wantError: true},
 		{name: "data write failure", event: "response.completed", responseStatus: "completed", failWrite: 2, wantEnd: relaycommon.StreamEndReasonHandlerStop, wantError: true},
@@ -140,7 +144,12 @@ func TestOaiResponsesStreamHandlerCompletionLifecycle(t *testing.T) {
 		{name: "protocol error before completion", event: "response.completed", responseStatus: "completed", priorError: true, cancel: true, wantEnd: relaycommon.StreamEndReasonClientGone, wantError: true},
 		{name: "upstream read failure before handler returns", event: "response.completed", responseStatus: "completed", scannerError: true, wantEnd: relaycommon.StreamEndReasonScannerErr, wantError: true},
 		{name: "done with failed response", event: "response.done", responseStatus: "failed", eof: true, wantEnd: relaycommon.StreamEndReasonEOF, wantError: true},
+		{name: "protocol failed event", event: "response.failed", responseStatus: "failed", eof: true, wantEnd: relaycommon.StreamEndReasonEOF, wantError: true},
 		{name: "done with incomplete response", event: "response.done", responseStatus: "incomplete", eof: true, wantEnd: relaycommon.StreamEndReasonEOF},
+		{name: "eof without terminal", event: "response.output_text.delta", eof: true, wantEnd: relaycommon.StreamEndReasonEOF, wantError: true, wantTerminalMissing: true, wantSyntheticFailed: true},
+		{name: "done marker without completed", event: "response.output_text.delta", eof: true, doneMarker: true, wantEnd: relaycommon.StreamEndReasonDone, wantError: true, wantTerminalMissing: true, wantSyntheticFailed: true},
+		{name: "timeout without terminal", event: "response.output_text.delta", blockAfterData: true, wantEnd: relaycommon.StreamEndReasonTimeout, wantError: true, wantTerminalMissing: true, wantSyntheticFailed: true},
+		{name: "scanner error without terminal", event: "response.output_text.delta", scannerError: true, wantEnd: relaycommon.StreamEndReasonScannerErr, wantError: true, wantTerminalMissing: true, wantSyntheticFailed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			payload := fmt.Sprintf(`{"type":%q,"response":{"status":%q,"usage":{"input_tokens":7,"output_tokens":5,"total_tokens":12},"output":[{"id":"img_1","type":"image_generation_call","status":"completed","result":"image-data"}]}}`, tc.event, tc.responseStatus)
@@ -148,6 +157,9 @@ func TestOaiResponsesStreamHandlerCompletionLifecycle(t *testing.T) {
 				payload = `{"type":"response.output_text.delta","delta":"hello"}`
 			}
 			sse := "data: " + payload + "\n\n"
+			if tc.doneMarker {
+				sse += "data: [DONE]\n\n"
+			}
 			if tc.priorError {
 				sse = "data: invalid JSON\n\n" + sse
 			}
@@ -163,7 +175,7 @@ func TestOaiResponsesStreamHandlerCompletionLifecycle(t *testing.T) {
 			t.Cleanup(cancel)
 			writer := &responsesLifecycleWriter{
 				ResponseRecorder: httptest.NewRecorder(), body: body, needle: payload + "\n\n",
-				cancelBeforeFlush: tc.cancelBeforeFlush, waitForCleanup: tc.cancel || tc.scannerError,
+				cancelBeforeFlush: tc.cancelBeforeFlush, waitForCleanup: tc.cancel || tc.scannerError || tc.blockAfterData,
 				failWrite: tc.failWrite, writeErr: errors.New("downstream write failed"),
 			}
 			if tc.cancel {
@@ -191,9 +203,27 @@ func TestOaiResponsesStreamHandlerCompletionLifecycle(t *testing.T) {
 			require.NotNil(t, usage)
 			require.NotNil(t, info.StreamStatus)
 			assert.Equal(t, tc.wantEnd, info.StreamStatus.EndReason)
-			assert.Equal(t, tc.responseStatus, info.StreamStatus.ResponseOutcome())
+			wantOutcome := tc.responseStatus
+			if tc.wantTerminalMissing {
+				wantOutcome = string(relaycommon.ResponseOutcomeIncomplete)
+			}
+			assert.Equal(t, wantOutcome, info.StreamStatus.ResponseOutcome())
+			assert.Equal(t, tc.wantTerminalMissing, info.StreamStatus.TerminalMissing())
 			log := service.GenerateTextOtherInfo(c, info, 1, 1, 1, 0, 1, 0, 1).Snapshot()["stream_status"].(map[string]any)
 			assert.Equal(t, tc.wantError, log["status"] == "error")
+			if tc.wantTerminalMissing {
+				assert.Equal(t, true, log["terminal_missing"])
+				assert.Equal(t, relaycommon.IncompleteReasonTerminalMissing, log["incomplete_reason"])
+				assert.Equal(t, 7, usage.PromptTokens, "a cut-short stream keeps its billable prompt usage")
+				assert.Greater(t, usage.CompletionTokens, 0, "delivered output remains billable")
+			}
+			if tc.wantSyntheticFailed {
+				assert.Contains(t, writer.Body.String(), "event: response.failed")
+				assert.Contains(t, writer.Body.String(), `"type":"response.failed"`)
+				assert.Contains(t, writer.Body.String(), "upstream response stream ended before a terminal event")
+			} else {
+				assert.NotContains(t, writer.Body.String(), "upstream response stream ended before a terminal event", "only a cut-off stream gets a synthetic terminal")
+			}
 			if tc.responseStatus != "" {
 				assert.Equal(t, 7, usage.PromptTokens)
 				assert.Equal(t, 5, usage.CompletionTokens)

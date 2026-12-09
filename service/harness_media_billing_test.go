@@ -91,6 +91,76 @@ func TestMergeTaskCompletionMediaFacts(t *testing.T) {
 		assert.Equal(t, relaycommon.MediaUnitImage, count.Unit)
 	})
 
+	t.Run("observed output fills only the B1 fact", func(t *testing.T) {
+		requested := "5"
+		task := &model.Task{PrivateData: model.TaskPrivateData{
+			BillingContext: &model.TaskBillingContext{
+				MediaLedger: true,
+				MediaFacts:  ledgerMediaFactsJSON(t, &requested, nil, ""),
+			},
+		}}
+		result := &relaycommon.TaskInfo{
+			Status:                model.TaskStatusSuccess,
+			ObservedOutputSeconds: common.GetPointer(8.5),
+		}
+
+		MergeTaskCompletionMediaFacts(task, result)
+
+		facts, err := relaycommon.ParseMediaFacts(task.PrivateData.BillingContext.MediaFacts)
+		require.NoError(t, err)
+		require.NotNil(t, facts)
+		output := mediaFactIn(t, facts, relaycommon.MediaDimensionVideo, relaycommon.MediaFactNameOutputSeconds)
+		require.NotNil(t, output.Quantity)
+		assert.Equal(t, "8.5", *output.Quantity)
+		assert.Equal(t, relaycommon.MediaFactSourceObserved, output.Source)
+		assert.Nil(t, result.UsageFacts, "an observation must never become an expression input")
+	})
+
+	t.Run("upstream output is preserved over the observation", func(t *testing.T) {
+		requested := "5"
+		task := &model.Task{PrivateData: model.TaskPrivateData{
+			BillingContext: &model.TaskBillingContext{
+				MediaLedger: true,
+				MediaFacts:  ledgerMediaFactsJSON(t, &requested, nil, ""),
+			},
+		}}
+		MergeTaskCompletionMediaFacts(task, &relaycommon.TaskInfo{
+			Status:                model.TaskStatusSuccess,
+			UsageFacts:            map[string]any{"output_seconds": 8.5},
+			ObservedOutputSeconds: common.GetPointer(9.5),
+		})
+
+		facts, err := relaycommon.ParseMediaFacts(task.PrivateData.BillingContext.MediaFacts)
+		require.NoError(t, err)
+		require.NotNil(t, facts)
+		output := mediaFactIn(t, facts, relaycommon.MediaDimensionVideo, relaycommon.MediaFactNameOutputSeconds)
+		require.NotNil(t, output.Quantity)
+		assert.Equal(t, "8.5", *output.Quantity, "the upstream measurement wins")
+		assert.Equal(t, relaycommon.MediaFactSourceUpstream, output.Source)
+	})
+
+	t.Run("a failed task never publishes an observation", func(t *testing.T) {
+		requested := "5"
+		task := &model.Task{PrivateData: model.TaskPrivateData{
+			BillingContext: &model.TaskBillingContext{
+				MediaLedger: true,
+				MediaFacts:  ledgerMediaFactsJSON(t, &requested, nil, ""),
+			},
+		}}
+		MergeTaskCompletionMediaFacts(task, &relaycommon.TaskInfo{
+			Status:                model.TaskStatusFailure,
+			ObservedOutputSeconds: common.GetPointer(8.5),
+		})
+
+		facts, err := relaycommon.ParseMediaFacts(task.PrivateData.BillingContext.MediaFacts)
+		require.NoError(t, err)
+		require.NotNil(t, facts)
+		output := mediaFactIn(t, facts, relaycommon.MediaDimensionVideo, relaycommon.MediaFactNameOutputSeconds)
+		assert.Nil(t, output.Quantity)
+		assert.Equal(t, relaycommon.MediaFactSourceUnavailable, output.Source,
+			"a failure keeps the outcome unavailable")
+	})
+
 	t.Run("seconds-only maps to measured output", func(t *testing.T) {
 		requested := "5"
 		task := &model.Task{PrivateData: model.TaskPrivateData{
@@ -175,9 +245,11 @@ func TestMergeTaskCompletionMediaFacts(t *testing.T) {
 				MediaFacts:  published,
 			},
 		}}
-		MergeTaskCompletionMediaFacts(task, &relaycommon.TaskInfo{UsageFacts: map[string]any{
-			"output_seconds": 8.5,
-		}})
+		MergeTaskCompletionMediaFacts(task, &relaycommon.TaskInfo{
+			Status:                model.TaskStatusSuccess,
+			UsageFacts:            map[string]any{"output_seconds": 8.5},
+			ObservedOutputSeconds: common.GetPointer(9.5),
+		})
 		assert.Equal(t, published, task.PrivateData.BillingContext.MediaFacts)
 
 		withoutContext := &model.Task{}
@@ -657,6 +729,104 @@ func TestRecordTaskHarnessSettlementTANoUsageZeroSettlement(t *testing.T) {
 	assert.Equal(t, 1, wireCost.BillingExprVersion)
 	// The anomaly is identified, not fixed: the function must not re-price the
 	// task or fabricate a request-second charge for the zero-settled case.
+}
+
+// TestRecordTaskHarnessSettlementObservedOutputIsB1Only pins the GW-009
+// boundary: a completion without upstream duration may publish the gateway's
+// observed output seconds on B1, but that measurement never becomes an
+// expression input or a B3 billed quantity, and the amount is unchanged.
+func TestRecordTaskHarnessSettlementObservedOutputIsB1Only(t *testing.T) {
+	ledgerTestDB(t)
+
+	originalQuotaPerUnit := common.QuotaPerUnit
+	t.Cleanup(func() { common.QuotaPerUnit = originalQuotaPerUnit })
+	common.QuotaPerUnit = 500_000
+
+	const gatewayRequestID = "gw-observed-output"
+	task := ledgerUsageTestTask("task-observed-output", gatewayRequestID,
+		"hrq_observed_output", "run_observed_output", "observed-video-model", 4500)
+	requested := "5"
+	task.PrivateData.BillingContext.MediaLedger = true
+	task.PrivateData.BillingContext.MediaFacts = ledgerMediaFactsJSON(t, &requested, nil, "")
+	task.PrivateData.BillingContext.TieredSnapshot = &billingexpr.BillingSnapshot{
+		ExprString:  "output_seconds * 0.04",
+		ExprHash:    "observed-output-hash",
+		ExprVersion: 1,
+		UsageFacts:  map[string]any{"output_seconds": float64(0)},
+	}
+
+	recordTaskHarnessSettlement(task, model.HarnessSettlementStatusPending, task.Quota)
+
+	observation := common.GetPointer(8.5)
+	result := &relaycommon.TaskInfo{Status: model.TaskStatusSuccess, ObservedOutputSeconds: observation}
+	MergeTaskCompletionMediaFacts(task, result)
+	assert.Nil(t, result.UsageFacts, "the observation must not reach settlement")
+	assert.Equal(t, map[string]any{"output_seconds": float64(0)}, task.PrivateData.BillingContext.TieredSnapshot.UsageFacts,
+		"the frozen expression inputs keep the values the amount was settled from")
+
+	recordTaskHarnessSettlement(task, model.HarnessSettlementStatusSettled, task.Quota)
+
+	usages := harnessLedgerStreamCount(t, gatewayRequestID, model.HarnessLedgerStreamUsage)
+	require.Len(t, usages, 2, "the observed output is one B1 correction")
+	output := harnessMediaFactByName(t, usageEventFromLedgerEvent(usages[1]).MediaUsage, relaycommon.MediaFactNameOutputSeconds)
+	require.NotNil(t, output.Quantity)
+	assert.Equal(t, "8.5", output.Quantity)
+	assert.Equal(t, relaycommon.MediaFactSourceObserved, output.Source)
+
+	costs := harnessLedgerStreamCount(t, gatewayRequestID, model.HarnessLedgerStreamCost)
+	require.Len(t, costs, 2)
+	settledCost := costRecordFromLedgerEvent(costs[1])
+	assert.Equal(t, "video_second", settledCost.BillingBasis)
+	assert.Nil(t, settledCost.BillingQuantity, "observed seconds did not price the task")
+	assert.Empty(t, settledCost.BillingComponents)
+	assert.Equal(t, "observed-output-hash", settledCost.BillingExprHash)
+	assert.Equal(t, costs[0].BaseAmount, costs[1].BaseAmount, "the observation must not reprice the task")
+	assert.Equal(t, costs[0].TotalAmount, costs[1].TotalAmount)
+}
+
+// TestRecordTaskHarnessSettlementObservedOutputDoesNotRepriceCGroup proves the
+// C-group contract survives the new probe: the amount and the request-sourced
+// B3 quantity stay exactly as the request settled them.
+func TestRecordTaskHarnessSettlementObservedOutputDoesNotRepriceCGroup(t *testing.T) {
+	ledgerTestDB(t)
+
+	originalQuotaPerUnit := common.QuotaPerUnit
+	t.Cleanup(func() { common.QuotaPerUnit = originalQuotaPerUnit })
+	common.QuotaPerUnit = 500_000
+
+	const gatewayRequestID = "gw-observed-c-group"
+	task := ledgerUsageTestTask("task-observed-c-group", gatewayRequestID,
+		"hrq_observed_c_group", "run_observed_c_group", "seedance2-480p-second-2", 4500)
+	requested := "10"
+	task.PrivateData.BillingContext.MediaLedger = true
+	task.PrivateData.BillingContext.PerCallBilling = true
+	task.PrivateData.BillingContext.MediaFacts = ledgerMediaFactsJSON(t, &requested, nil, "")
+
+	recordTaskHarnessSettlement(task, model.HarnessSettlementStatusPending, task.Quota)
+	MergeTaskCompletionMediaFacts(task, &relaycommon.TaskInfo{
+		Status:                model.TaskStatusSuccess,
+		ObservedOutputSeconds: common.GetPointer(8.5),
+	})
+	recordTaskHarnessSettlement(task, model.HarnessSettlementStatusSettled, task.Quota)
+
+	usages := harnessLedgerStreamCount(t, gatewayRequestID, model.HarnessLedgerStreamUsage)
+	require.Len(t, usages, 2, "the observed output is one B1 correction")
+	output := harnessMediaFactByName(t, usageEventFromLedgerEvent(usages[1]).MediaUsage, relaycommon.MediaFactNameOutputSeconds)
+	require.NotNil(t, output.Quantity)
+	assert.Equal(t, "8.5", output.Quantity)
+	assert.Equal(t, relaycommon.MediaFactSourceObserved, output.Source)
+
+	costs := harnessLedgerStreamCount(t, gatewayRequestID, model.HarnessLedgerStreamCost)
+	require.Len(t, costs, 2)
+	settledCost := costRecordFromLedgerEvent(costs[1])
+	assert.Equal(t, "video_second", settledCost.BillingBasis)
+	require.NotNil(t, settledCost.BillingQuantity)
+	assert.Equal(t, "10", *settledCost.BillingQuantity)
+	assert.Equal(t, relaycommon.MediaFactSourceRequest, settledCost.BillingQuantitySource)
+	require.Len(t, settledCost.BillingComponents, 1)
+	assert.Equal(t, HarnessBillingComponent{Basis: "video_second", Quantity: "10", Source: relaycommon.MediaFactSourceRequest}, settledCost.BillingComponents[0])
+	assert.Equal(t, costs[0].BaseAmount, costs[1].BaseAmount, "the observation must not reprice the C-group task")
+	assert.Equal(t, costs[0].TotalAmount, costs[1].TotalAmount)
 }
 
 // TestRecordTaskHarnessSettlementCGroupExplainsRequestQuantity pins the PAI C

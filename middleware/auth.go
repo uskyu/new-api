@@ -582,6 +582,17 @@ func TokenAuth() func(c *gin.Context) {
 				common.SysLog(common.LogText("TokenAuth ValidateUserToken database error: %s", err.Error()))
 				abortWithOpenAiMessage(c, http.StatusInternalServerError,
 					common.TranslateMessage(c, i18n.MsgDatabaseError))
+			} else if errors.Is(err, model.ErrTokenNotProvided) &&
+				c.Request.Method == http.MethodGet && c.Request.URL.Path == "/v1/models" &&
+				strings.TrimSpace(c.Request.Header.Get("Authorization")) == "" &&
+				strings.TrimSpace(c.Request.Header.Get("mj-api-secret")) == "" {
+				// A credential-less read of the Harness catalog is a refused platform
+				// credential, so it carries the contract code. The header checks keep
+				// this to requests that supplied no credential at all: a present but
+				// malformed Authorization or mj-api-secret value still gets the legacy
+				// empty-code shape, as do chat and every non-empty sk- value.
+				abortWithOpenAiMessage(c, http.StatusUnauthorized,
+					common.TranslateMessage(c, i18n.MsgTokenInvalid), harnessUnauthorizedCode)
 			} else {
 				abortWithOpenAiMessage(c, http.StatusUnauthorized,
 					common.TranslateMessage(c, i18n.MsgTokenInvalid))
