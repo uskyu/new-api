@@ -1508,6 +1508,30 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
     return errorGroups.map((group, index) => {
       const groupKey = getErrorGroupKey(group) || `error-group-${index}`;
       const expanded = expandedErrorGroupKey === groupKey;
+      const visibleUsers = Array.isArray(group.users) ? group.users : [];
+      const totalUsers = Number(group.userCount) || 0;
+      const completedUsers = visibleUsers.filter(
+        (user) => user.status === 'completed',
+      ).length;
+      const reopenedUsers = visibleUsers.filter(
+        (user) => user.status === 'reopened',
+      ).length;
+      const allUsersVisible =
+        totalUsers > 0 && visibleUsers.length === totalUsers;
+      const allCompleted = allUsersVisible && completedUsers === totalUsers;
+      const errorGroupStatus = allCompleted
+        ? { label: t('已完成'), color: 'green' }
+        : reopenedUsers > 0
+          ? { label: t('有新错误'), color: 'orange' }
+          : completedUsers > 0
+            ? {
+                label: t('部分完成 {{completed}}/{{total}}', {
+                  completed: completedUsers,
+                  total: totalUsers,
+                }),
+                color: 'orange',
+              }
+            : { label: t('待处理'), color: 'orange' };
       return (
         <React.Fragment key={groupKey}>
           <div
@@ -1564,7 +1588,9 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
                 >
                   {formatDateTime(group.lastErrorAt)}
                 </span>
-                <Badge count={group.errorCount} overflowCount={99} />
+                <Tag size='small' shape='circle' color={errorGroupStatus.color}>
+                  {errorGroupStatus.label}
+                </Tag>
               </div>
             </div>
             {(group.statusCode || group.errorCode) && (
@@ -2244,7 +2270,7 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
                 </Text>
               </div>
             </div>
-            <div className='mb-2'>
+            <div className='mb-2 flex items-center gap-2 flex-wrap'>
               <RadioGroup
                 type='button'
                 buttonSize='small'
@@ -2254,6 +2280,9 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
                 <Radio value='user'>{t('按用户')}</Radio>
                 <Radio value='error'>{t('按错误')}</Radio>
               </RadioGroup>
+              <Button size='small' type='tertiary' onClick={handleReset}>
+                {t('取消限定')}
+              </Button>
             </div>
             <div className='flex items-center justify-between gap-2 mb-2'>
               <Text type='tertiary' size='small'>
@@ -2391,9 +2420,6 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
                     onClick={handleSearch}
                   >
                     {t('查询')}
-                  </Button>
-                  <Button size='small' onClick={handleReset}>
-                    {t('重置')}
                   </Button>
                 </div>
               </div>

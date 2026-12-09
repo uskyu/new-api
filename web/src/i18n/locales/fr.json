@@ -3546,6 +3546,13 @@
     "筛选条件": "Filtres",
     "展开筛选": "Développer les filtres",
     "收起筛选": "Réduire les filtres",
-    "已启用 {{count}} 项": "{{count}} actifs"
+    "已启用 {{count}} 项": "{{count}} actifs",
+    "取消限定": "Effacer les filtres",
+    "需要先安装 CC Switch，导入时会尝试自动唤起。": "CC Switch doit être installé au préalable ; l'importation tentera de l'ouvrir automatiquement.",
+    "浏览器没有自动打开时，可先复制导入链接，再粘贴到浏览器地址栏打开。": "Si le navigateur ne l'ouvre pas automatiquement, copiez le lien d'importation et collez-le dans la barre d'adresse.",
+    "复制导入链接": "Copier le lien d'importation",
+    "导入链接已复制，可粘贴到浏览器地址栏打开": "Lien d'importation copié. Collez-le dans la barre d'adresse du navigateur pour l'ouvrir.",
+    "未能自动唤起 CC Switch。请确认已安装，或复制导入链接后手动打开。": "Impossible d'ouvrir CC Switch automatiquement. Vérifiez qu'il est installé, ou copiez le lien d'importation et ouvrez-le manuellement.",
+    "部分完成 {{completed}}/{{total}}": "Partiellement traité {{completed}}/{{total}}"
   }
 }

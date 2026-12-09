@@ -4093,6 +4093,13 @@
     "筛选条件": "Bộ lọc",
     "展开筛选": "Mở rộng bộ lọc",
     "收起筛选": "Thu gọn bộ lọc",
-    "已启用 {{count}} 项": "Đang bật {{count}} mục"
+    "已启用 {{count}} 项": "Đang bật {{count}} mục",
+    "取消限定": "Bỏ giới hạn",
+    "需要先安装 CC Switch，导入时会尝试自动唤起。": "Cần cài đặt CC Switch trước; khi nhập sẽ thử tự động mở ứng dụng.",
+    "浏览器没有自动打开时，可先复制导入链接，再粘贴到浏览器地址栏打开。": "Nếu trình duyệt không tự động mở, hãy sao chép liên kết nhập và dán vào thanh địa chỉ trình duyệt.",
+    "复制导入链接": "Sao chép liên kết nhập",
+    "导入链接已复制，可粘贴到浏览器地址栏打开": "Đã sao chép liên kết nhập. Hãy dán vào thanh địa chỉ trình duyệt để mở.",
+    "未能自动唤起 CC Switch。请确认已安装，或复制导入链接后手动打开。": "Không thể tự động mở CC Switch. Hãy kiểm tra đã cài đặt, hoặc sao chép liên kết nhập và mở thủ công.",
+    "部分完成 {{completed}}/{{total}}": "Hoàn tất một phần {{completed}}/{{total}}"
   }
 }

@@ -23,11 +23,12 @@ import {
   Radio,
   Select,
   Input,
+  Button,
   Toast,
   Typography,
 } from '@douyinfe/semi-ui';
 import { useTranslation } from 'react-i18next';
-import { selectFilter } from '../../../../helpers';
+import { selectFilter, copy } from '../../../../helpers';
 
 const APP_CONFIGS = {
   claude: {
@@ -127,18 +128,50 @@ export default function CCSwitchModal({
     setModels((prev) => ({ ...prev, [field]: value }));
   };
 
+  const buildCurrentUrl = () => {
+    const apiKey = tokenKey?.startsWith('sk-') ? tokenKey : `sk-${tokenKey}`;
+    return buildCCSwitchURL(app, name, models, apiKey);
+  };
+
+  const copyImportLink = async () => {
+    if (!models.model) {
+      Toast.warning(t('请选择主模型'));
+      return;
+    }
+    const copied = await copy(buildCurrentUrl());
+    if (copied) {
+      Toast.success(t('导入链接已复制，可粘贴到浏览器地址栏打开'));
+    } else {
+      Toast.error(t('复制失败，请手动复制'));
+    }
+  };
+
   const handleSubmit = () => {
     if (!models.model) {
       Toast.warning(t('请选择主模型'));
       return;
     }
-    const apiKey = tokenKey?.startsWith('sk-') ? tokenKey : `sk-${tokenKey}`;
-    const url = buildCCSwitchURL(app, name, models, apiKey);
+    const url = buildCurrentUrl();
     try {
-      window.open(url, '_self');
+      // Anchor navigation is more reliable than window.open for custom
+      // protocol handlers in browser and webview environments.
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.target = '_self';
+      anchor.rel = 'noopener noreferrer';
+      anchor.style.display = 'none';
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
     } catch (error) {
-      Toast.error(t('打开 CC Switch 失败，请先安装后再试'));
-      return;
+      try {
+        window.open(url, '_self');
+      } catch (fallbackError) {
+        Toast.error(
+          t('未能自动唤起 CC Switch。请确认已安装，或复制导入链接后手动打开。'),
+        );
+        return;
+      }
     }
     onClose();
     if (installCheckTimerRef.current) {
@@ -147,7 +180,9 @@ export default function CCSwitchModal({
     installCheckTimerRef.current = window.setTimeout(() => {
       installCheckTimerRef.current = null;
       if (document.hasFocus()) {
-        Toast.warning(t('未检测到 CC Switch，请先安装后再试'));
+        Toast.warning(
+          t('未能自动唤起 CC Switch。请确认已安装，或复制导入链接后手动打开。'),
+        );
       }
     }, 1500);
   };
@@ -183,7 +218,7 @@ export default function CCSwitchModal({
             color: 'var(--semi-color-text-1)',
           }}
         >
-          {t('需要先安装 CC Switch，导入时会自动唤起。')}
+          {t('需要先安装 CC Switch，导入时会尝试自动唤起。')}
           <a
             href='https://github.com/farion1231/cc-switch/releases'
             target='_blank'
@@ -240,6 +275,27 @@ export default function CCSwitchModal({
             />
           </div>
         ))}
+
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 8,
+            fontSize: 12,
+            lineHeight: 1.6,
+            color: 'var(--semi-color-text-2)',
+          }}
+        >
+          <span>
+            {t(
+              '浏览器没有自动打开时，可先复制导入链接，再粘贴到浏览器地址栏打开。',
+            )}
+          </span>
+          <Button size='small' type='tertiary' onClick={copyImportLink}>
+            {t('复制导入链接')}
+          </Button>
+        </div>
       </div>
     </Modal>
   );
