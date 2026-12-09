@@ -1,8 +1,10 @@
 package openaicompat
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/stretchr/testify/require"
 )
@@ -46,4 +48,39 @@ func TestChatCompletionsRequestToResponsesRequestPreservesPenalties(t *testing.T
 
 func float64Ptr(value float64) *float64 {
 	return &value
+}
+
+func TestChatCompletionsRequestToResponsesRequestPreservesPromptCacheKey(t *testing.T) {
+	t.Run("present", func(t *testing.T) {
+		key := "session-\"quoted\"\\path\n世界"
+		got, err := ChatCompletionsRequestToResponsesRequest(&dto.GeneralOpenAIRequest{
+			Model:          "gpt-test",
+			Messages:       []dto.Message{{Role: "user", Content: "hello"}},
+			PromptCacheKey: key,
+		})
+		require.NoError(t, err)
+
+		var roundTrip string
+		require.NoError(t, common.Unmarshal(got.PromptCacheKey, &roundTrip))
+		require.Equal(t, key, roundTrip)
+
+		encoded, err := common.Marshal(got)
+		require.NoError(t, err)
+		var decoded map[string]any
+		require.NoError(t, common.Unmarshal(encoded, &decoded))
+		require.Equal(t, key, decoded["prompt_cache_key"])
+	})
+
+	t.Run("absent", func(t *testing.T) {
+		got, err := ChatCompletionsRequestToResponsesRequest(&dto.GeneralOpenAIRequest{
+			Model:    "gpt-test",
+			Messages: []dto.Message{{Role: "user", Content: "hello"}},
+		})
+		require.NoError(t, err)
+		require.Empty(t, got.PromptCacheKey)
+
+		encoded, err := common.Marshal(got)
+		require.NoError(t, err)
+		require.False(t, strings.Contains(string(encoded), "prompt_cache_key"))
+	})
 }

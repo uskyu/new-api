@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -10,6 +11,11 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/gin-gonic/gin"
 )
+
+// statusClientClosedRequest is the nginx convention for a request the client
+// abandoned before the server responded. It is never seen by the client and
+// only keeps access logs from counting the abort as a server error.
+const statusClientClosedRequest = 499
 
 const (
 	// supportPollingRateLimitNum 在线客服轮询请求单独计数，避免 2-3 秒一次的
@@ -23,16 +29,34 @@ var timeFormat = "2006-01-02T15:04:05.000Z"
 
 var inMemoryRateLimiter common.InMemoryRateLimiter
 
+// requestCanceledByClient reports whether a Redis rate limit failure was caused
+// by the client closing its request. A deadline or any other Redis failure is
+// still a server error, so the limiter keeps failing closed for those.
+func requestCanceledByClient(c *gin.Context, err error) bool {
+	return errors.Is(err, context.Canceled) && errors.Is(c.Request.Context().Err(), context.Canceled)
+}
+
+func abortRateLimitIfClientCanceled(c *gin.Context, err error) bool {
+	if !requestCanceledByClient(c, err) {
+		return false
+	}
+	c.AbortWithStatus(statusClientClosedRequest)
+	return true
+}
+
 var defNext = func(c *gin.Context) {
 	c.Next()
 }
 
 func redisRateLimiter(c *gin.Context, maxRequestNum int, duration int64, mark string) {
-	ctx := context.Background()
+	ctx := c.Request.Context()
 	rdb := common.RDB
 	key := "rateLimit:" + mark + c.ClientIP()
 	listLength, err := rdb.LLen(ctx, key).Result()
 	if err != nil {
+		if abortRateLimitIfClientCanceled(c, err) {
+			return
+		}
 		fmt.Println(err.Error())
 		c.Status(http.StatusInternalServerError)
 		c.Abort()
@@ -173,10 +197,13 @@ func userRateLimitFactory(maxRequestNum int, duration int64, mark string) func(c
 // userRedisRateLimiter is like redisRateLimiter but accepts a pre-built key
 // (to support user-ID-based keys).
 func userRedisRateLimiter(c *gin.Context, maxRequestNum int, duration int64, key string) {
-	ctx := context.Background()
+	ctx := c.Request.Context()
 	rdb := common.RDB
 	listLength, err := rdb.LLen(ctx, key).Result()
 	if err != nil {
+		if abortRateLimitIfClientCanceled(c, err) {
+			return
+		}
 		fmt.Println(err.Error())
 		c.Status(http.StatusInternalServerError)
 		c.Abort()

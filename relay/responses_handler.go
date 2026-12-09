@@ -41,16 +41,18 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 		responsesReq = req
 	case *dto.OpenAIResponsesCompactionRequest:
 		responsesReq = &dto.OpenAIResponsesRequest{
-			Model:              req.Model,
-			Input:              req.Input,
-			Instructions:       req.Instructions,
-			PreviousResponseID: req.PreviousResponseID,
-			ParallelToolCalls:  req.ParallelToolCalls,
-			ServiceTier:        req.ServiceTier,
-			Tools:              req.Tools,
-			Reasoning:          req.Reasoning,
-			PromptCacheKey:     req.PromptCacheKey,
-			Text:               req.Text,
+			Model:                req.Model,
+			Input:                req.Input,
+			Instructions:         req.Instructions,
+			PreviousResponseID:   req.PreviousResponseID,
+			ParallelToolCalls:    req.ParallelToolCalls,
+			ServiceTier:          req.ServiceTier,
+			Tools:                req.Tools,
+			Reasoning:            req.Reasoning,
+			PromptCacheKey:       req.PromptCacheKey,
+			PromptCacheOptions:   req.PromptCacheOptions,
+			PromptCacheRetention: req.PromptCacheRetention,
+			Text:                 req.Text,
 		}
 	default:
 		return types.NewErrorWithStatusCode(

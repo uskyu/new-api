@@ -118,15 +118,36 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 		}
 	}
 
+	// Responses-style usage carries token details in InputTokensDetails.
+	// Fill the canonical PromptTokensDetails field-wise: existing prompt
+	// details stay authoritative on overlap, missing ones come from input.
+	promptDetails := usage.PromptTokensDetails
+	if usage.InputTokensDetails != nil {
+		merged := *usage.InputTokensDetails
+		if promptDetails.CachedTokens != 0 {
+			merged.CachedTokens = promptDetails.CachedTokens
+		}
+		if promptDetails.CachedCreationTokens != 0 {
+			merged.CachedCreationTokens = promptDetails.CachedCreationTokens
+		}
+		if promptDetails.ImageTokens != 0 {
+			merged.ImageTokens = promptDetails.ImageTokens
+		}
+		if promptDetails.AudioTokens != 0 {
+			merged.AudioTokens = promptDetails.AudioTokens
+		}
+		promptDetails = merged
+	}
+
 	summary.PromptTokens = usage.PromptTokens
 	summary.CompletionTokens = usage.CompletionTokens
 	summary.TotalTokens = usage.PromptTokens + usage.CompletionTokens
-	summary.CacheTokens = usage.PromptTokensDetails.CachedTokens
-	summary.CacheCreationTokens = usage.PromptTokensDetails.CachedCreationTokens
+	summary.CacheTokens = promptDetails.CachedTokens
+	summary.CacheCreationTokens = promptDetails.CacheCreationTokensTotal()
 	summary.CacheCreationTokens5m = usage.ClaudeCacheCreation5mTokens
 	summary.CacheCreationTokens1h = usage.ClaudeCacheCreation1hTokens
-	summary.ImageTokens = usage.PromptTokensDetails.ImageTokens
-	summary.AudioTokens = usage.PromptTokensDetails.AudioTokens
+	summary.ImageTokens = promptDetails.ImageTokens
+	summary.AudioTokens = promptDetails.AudioTokens
 	legacyClaudeDerived := isLegacyClaudeDerivedOpenAIUsage(relayInfo, usage)
 	isOpenRouterClaudeBilling := relayInfo.ChannelMeta != nil &&
 		relayInfo.ChannelType == constant.ChannelTypeOpenRouter &&
@@ -236,6 +257,14 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 				cachedCreationTokensWithRatio = cachedCreationTokensWithRatio.Add(decimal.NewFromInt(int64(summary.CacheCreationTokens5m)).Mul(dCacheCreationRatio5m))
 				cachedCreationTokensWithRatio = cachedCreationTokensWithRatio.Add(decimal.NewFromInt(int64(summary.CacheCreationTokens1h)).Mul(dCacheCreationRatio1h))
 			}
+		}
+
+		// OpenAI cache-write usage reports unadjusted prefix counts, so
+		// cached_tokens + cache_write_tokens can exceed prompt_tokens and the
+		// remainder can go negative. Clamp at zero so overlap never turns into
+		// a negative base charge.
+		if baseTokens.IsNegative() {
+			baseTokens = decimal.Zero
 		}
 
 		var imageTokensWithRatio decimal.Decimal

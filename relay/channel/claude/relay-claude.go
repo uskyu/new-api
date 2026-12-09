@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -113,13 +115,7 @@ func RequestOpenAI2ClaudeMessage(c *gin.Context, textRequest dto.GeneralOpenAIRe
 		claudeTool := dto.Tool{
 			Name:        tool.Function.Name,
 			Description: tool.Function.Description,
-			InputSchema: map[string]interface{}{
-				"type":       "object",
-				"properties": map[string]any{},
-			},
-		}
-		for key, value := range params {
-			claudeTool.InputSchema[key] = value
+			InputSchema: claudeInputSchemaFromParameters(params),
 		}
 		claudeTools = append(claudeTools, &claudeTool)
 	}
@@ -475,6 +471,199 @@ func RequestOpenAI2ClaudeMessage(c *gin.Context, textRequest dto.GeneralOpenAIRe
 	return &claudeRequest, nil
 }
 
+// claudeInputSchemaTopLevelUnionKeys are the schema combinators Claude rejects
+// at the top level of a tool input_schema.
+var claudeInputSchemaTopLevelUnionKeys = []string{"oneOf", "anyOf", "allOf"}
+
+// claudeInputSchemaFromParameters converts OpenAI function parameters to a
+// Claude input_schema. A top-level oneOf/anyOf/allOf is flattened into one
+// object schema because Claude rejects those combinators at the top level.
+func claudeInputSchemaFromParameters(params map[string]any) map[string]interface{} {
+	inputSchema := map[string]interface{}{
+		"type":       "object",
+		"properties": map[string]any{},
+	}
+	hasUnion := false
+	for _, key := range claudeInputSchemaTopLevelUnionKeys {
+		if _, ok := params[key]; ok {
+			hasUnion = true
+			break
+		}
+	}
+	if !hasUnion {
+		for key, value := range params {
+			inputSchema[key] = value
+		}
+		return inputSchema
+	}
+
+	raw, err := common.Marshal(params)
+	if err == nil {
+		if flattened, _, flattenErr := flattenClaudeInputSchemaUnion(raw); flattenErr == nil {
+			var schema map[string]interface{}
+			if err := common.Unmarshal(flattened, &schema); err == nil && schema != nil {
+				return schema
+			}
+		}
+	}
+	for key, value := range params {
+		inputSchema[key] = value
+	}
+	return inputSchema
+}
+
+// flattenClaudeInputSchemaUnion rewrites a schema whose top level is a oneOf,
+// anyOf or allOf into a single object schema:
+//
+//   - properties of the top level and of every branch are merged in document
+//     order; a name whose schemas differ becomes a nested anyOf of the
+//     distinct schemas;
+//   - required is the top level's required plus, per keyword, the
+//     intersection of the branches' required for oneOf/anyOf and the union
+//     for allOf;
+//   - the union keywords are removed and type is set to "object"; every other
+//     top-level keyword (description, additionalProperties, ...) is kept.
+//
+// The schema is returned unchanged, with flattened nil, when no union keyword
+// is present at the top level.
+func flattenClaudeInputSchemaUnion(schema json.RawMessage) (json.RawMessage, []string, error) {
+	root := gjson.ParseBytes(schema)
+	if !root.IsObject() {
+		return nil, nil, fmt.Errorf("input schema must be a JSON object")
+	}
+	var flattened []string
+	for _, key := range claudeInputSchemaTopLevelUnionKeys {
+		if root.Get(key).Exists() {
+			flattened = append(flattened, key)
+		}
+	}
+	if len(flattened) == 0 {
+		return schema, nil, nil
+	}
+
+	var propertyNames []string
+	variants := map[string][]json.RawMessage{}
+	mergeProperties := func(properties gjson.Result) {
+		properties.ForEach(func(name, value gjson.Result) bool {
+			key := name.String()
+			raw := json.RawMessage(value.Raw)
+			existing, seen := variants[key]
+			if !seen {
+				propertyNames = append(propertyNames, key)
+			}
+			if !slices.ContainsFunc(existing, func(other json.RawMessage) bool {
+				return claudeSchemaValuesEqual(other, raw)
+			}) {
+				variants[key] = append(existing, raw)
+			}
+			return true
+		})
+	}
+	required := claudeSchemaStringArray(root.Get("required"))
+	mergeProperties(root.Get("properties"))
+	for _, key := range flattened {
+		var branchRequired []string
+		first := true
+		for _, branch := range root.Get(key).Array() {
+			mergeProperties(branch.Get("properties"))
+			branchNames := claudeSchemaStringArray(branch.Get("required"))
+			switch {
+			case key == "allOf":
+				branchRequired = appendClaudeSchemaStrings(branchRequired, branchNames...)
+			case first:
+				branchRequired = branchNames
+			default:
+				branchRequired = slices.DeleteFunc(branchRequired, func(name string) bool {
+					return !slices.Contains(branchNames, name)
+				})
+			}
+			first = false
+		}
+		required = appendClaudeSchemaStrings(required, branchRequired...)
+	}
+
+	var properties strings.Builder
+	properties.WriteByte('{')
+	for i, name := range propertyNames {
+		if i > 0 {
+			properties.WriteByte(',')
+		}
+		nameJSON, err := common.Marshal(name)
+		if err != nil {
+			return nil, nil, err
+		}
+		properties.Write(nameJSON)
+		properties.WriteByte(':')
+		schemas := variants[name]
+		if len(schemas) == 1 {
+			properties.Write(schemas[0])
+			continue
+		}
+		anyOf, err := common.Marshal(map[string][]json.RawMessage{"anyOf": schemas})
+		if err != nil {
+			return nil, nil, err
+		}
+		properties.Write(anyOf)
+	}
+	properties.WriteByte('}')
+
+	out := slices.Clone(schema)
+	var err error
+	for _, key := range flattened {
+		if out, err = sjson.DeleteBytes(out, key); err != nil {
+			return nil, nil, err
+		}
+	}
+	if out, err = sjson.SetRawBytes(out, "type", []byte(`"object"`)); err != nil {
+		return nil, nil, err
+	}
+	if out, err = sjson.SetRawBytes(out, "properties", []byte(properties.String())); err != nil {
+		return nil, nil, err
+	}
+	if len(required) == 0 {
+		out, err = sjson.DeleteBytes(out, "required")
+	} else {
+		var requiredJSON []byte
+		if requiredJSON, err = common.Marshal(required); err == nil {
+			out, err = sjson.SetRawBytes(out, "required", requiredJSON)
+		}
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return out, flattened, nil
+}
+
+func claudeSchemaStringArray(value gjson.Result) []string {
+	var values []string
+	for _, item := range value.Array() {
+		if item.Type == gjson.String {
+			values = appendClaudeSchemaStrings(values, item.String())
+		}
+	}
+	return values
+}
+
+func appendClaudeSchemaStrings(values []string, items ...string) []string {
+	for _, item := range items {
+		if !slices.Contains(values, item) {
+			values = append(values, item)
+		}
+	}
+	return values
+}
+
+func claudeSchemaValuesEqual(a, b json.RawMessage) bool {
+	var decodedA, decodedB any
+	if err := common.Unmarshal(a, &decodedA); err != nil {
+		return string(a) == string(b)
+	}
+	if err := common.Unmarshal(b, &decodedB); err != nil {
+		return string(a) == string(b)
+	}
+	return reflect.DeepEqual(decodedA, decodedB)
+}
+
 func StreamResponseClaude2OpenAI(claudeResponse *dto.ClaudeResponse) *dto.ChatCompletionsStreamResponse {
 	var response dto.ChatCompletionsStreamResponse
 	response.Object = "chat.completion.chunk"
@@ -751,6 +940,7 @@ func FormatClaudeResponseInfo(claudeResponse *dto.ClaudeResponse, oaiResponse *d
 			claudeInfo.Usage.ClaudeCacheCreation5mTokens = claudeResponse.Message.Usage.GetCacheCreation5mTokens()
 			claudeInfo.Usage.ClaudeCacheCreation1hTokens = claudeResponse.Message.Usage.GetCacheCreation1hTokens()
 			claudeInfo.Usage.CompletionTokens = claudeResponse.Message.Usage.OutputTokens
+			claudeInfo.Usage.CompletionTokenDetails.ReasoningTokens = claudeResponse.Message.Usage.GetThinkingTokens()
 		}
 	} else if claudeResponse.Type == "content_block_delta" {
 		if claudeResponse.Delta != nil {
@@ -784,6 +974,14 @@ func FormatClaudeResponseInfo(claudeResponse *dto.ClaudeResponse, oaiResponse *d
 			if claudeResponse.Usage.OutputTokens > 0 {
 				claudeInfo.Usage.CompletionTokens = claudeResponse.Usage.OutputTokens
 			}
+			// message_delta usage is cumulative: a reported breakdown (even 0)
+			// replaces the earlier count; an absent one keeps it.
+			if claudeResponse.Usage.OutputTokensDetails != nil {
+				claudeInfo.Usage.CompletionTokenDetails.ReasoningTokens = min(
+					max(claudeResponse.Usage.OutputTokensDetails.ThinkingTokens, 0),
+					max(claudeInfo.Usage.CompletionTokens, 0),
+				)
+			}
 			claudeInfo.Usage.TotalTokens = claudeInfo.Usage.PromptTokens + claudeInfo.Usage.CompletionTokens
 		}
 
@@ -806,10 +1004,10 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 	err := common.UnmarshalJsonStr(data, &claudeResponse)
 	if err != nil {
 		common.SysLog("error unmarshalling stream response: " + err.Error())
-		return types.NewError(err, types.ErrorCodeBadResponseBody, types.ErrOptionWithSkipRetry())
+		return types.NewError(err, types.ErrorCodeBadResponseBody)
 	}
 	if claudeError := claudeResponse.GetClaudeError(); claudeError != nil && claudeError.Type != "" {
-		return types.WithClaudeError(*claudeError, http.StatusInternalServerError, types.ErrOptionWithSkipRetry())
+		return types.WithClaudeError(*claudeError, http.StatusInternalServerError)
 	}
 	if claudeResponse.StopReason != "" {
 		maybeMarkClaudeRefusal(c, claudeResponse.StopReason)
@@ -852,6 +1050,26 @@ func HandleStreamFinalResponse(c *gin.Context, info *relaycommon.RelayInfo, clau
 	if claudeInfo == nil {
 		return
 	}
+	completeClaudeStreamUsage(c, info, claudeInfo)
+
+	if info.RelayFormat == types.RelayFormatClaude {
+		//
+	} else if info.RelayFormat == types.RelayFormatOpenAI {
+		if info.ShouldIncludeUsage {
+			openAIUsage := buildOpenAIStyleUsageFromClaudeUsage(claudeInfo.Usage)
+			response := helper.GenerateFinalUsageResponse(claudeInfo.ResponseId, claudeInfo.Created, info.UpstreamModelName, openAIUsage)
+			err := helper.ObjectData(c, response)
+			if err != nil {
+				common.SysLog("send final response failed: " + err.Error())
+			}
+		}
+		helper.Done(c)
+	}
+}
+
+// completeClaudeStreamUsage fills the usage a stream left unreported from the
+// streamed content and finalizes its billing usage.
+func completeClaudeStreamUsage(c *gin.Context, info *relaycommon.RelayInfo, claudeInfo *ClaudeResponseInfo) {
 	if claudeInfo.Usage == nil {
 		claudeInfo.Usage = &dto.Usage{}
 	}
@@ -876,21 +1094,27 @@ func HandleStreamFinalResponse(c *gin.Context, info *relaycommon.RelayInfo, clau
 		}
 		claudeInfo.Usage.TotalTokens = claudeInfo.Usage.PromptTokens + claudeInfo.Usage.CompletionTokens
 	}
-	claudeInfo.Usage.UsageSemantic = "anthropic"
-
-	if info.RelayFormat == types.RelayFormatClaude {
-		//
-	} else if info.RelayFormat == types.RelayFormatOpenAI {
-		if info.ShouldIncludeUsage {
-			openAIUsage := buildOpenAIStyleUsageFromClaudeUsage(claudeInfo.Usage)
-			response := helper.GenerateFinalUsageResponse(claudeInfo.ResponseId, claudeInfo.Created, info.UpstreamModelName, openAIUsage)
-			err := helper.ObjectData(c, response)
-			if err != nil {
-				common.SysLog("send final response failed: " + err.Error())
-			}
-		}
-		helper.Done(c)
+	if claudeInfo.Usage != nil {
+		claudeInfo.Usage.UsageSemantic = "anthropic"
 	}
+}
+
+// HandleStartedStreamError settles a stream that fails after events have
+// reached the client. A retry would splice a second message into the same
+// response, so the failure ends this stream without one: with output
+// delivered, the client gets the error event here and the output is billed;
+// with none, the error goes back to the relay, which sends it and refunds.
+func HandleStartedStreamError(c *gin.Context, info *relaycommon.RelayInfo, claudeInfo *ClaudeResponseInfo, started bool, streamErr *types.NewAPIError) (*dto.Usage, *types.NewAPIError) {
+	if !started {
+		return nil, streamErr
+	}
+	if claudeInfo == nil || claudeInfo.ResponseText.Len() == 0 {
+		types.ErrOptionWithSkipRetry()(streamErr)
+		return nil, streamErr
+	}
+	helper.StreamErrorData(c, info.RelayFormat, streamErr, info)
+	completeClaudeStreamUsage(c, info, claudeInfo)
+	return claudeInfo.Usage, nil
 }
 
 func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (*dto.Usage, *types.NewAPIError) {
@@ -902,6 +1126,7 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 		Usage:        &dto.Usage{},
 	}
 	var err *types.NewAPIError
+	started := false
 	helper.StreamScannerHandlerWithOptions(c, resp, info, helper.StreamScannerOptions{
 		FlushHeaders:           true,
 		ClientGoneDrainTimeout: time.Duration(constant.ClaudeClientGoneDrainTimeout) * time.Second,
@@ -909,10 +1134,12 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 		err = HandleStreamResponseData(c, info, claudeInfo, data)
 		if err != nil {
 			sr.Stop(err)
+			return
 		}
+		started = true
 	})
 	if err != nil {
-		return nil, err
+		return HandleStartedStreamError(c, info, claudeInfo, started, err)
 	}
 
 	HandleStreamFinalResponse(c, info, claudeInfo)
@@ -941,6 +1168,7 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		claudeInfo.Usage.PromptTokensDetails.CachedCreationTokens = claudeResponse.Usage.CacheCreationInputTokens
 		claudeInfo.Usage.ClaudeCacheCreation5mTokens = claudeResponse.Usage.GetCacheCreation5mTokens()
 		claudeInfo.Usage.ClaudeCacheCreation1hTokens = claudeResponse.Usage.GetCacheCreation1hTokens()
+		claudeInfo.Usage.CompletionTokenDetails.ReasoningTokens = claudeResponse.Usage.GetThinkingTokens()
 	}
 	var responseData []byte
 	switch info.RelayFormat {

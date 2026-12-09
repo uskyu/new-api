@@ -112,6 +112,8 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 
 	var usage = &dto.Usage{}
 	var responseTextBuilder strings.Builder
+	var started bool
+	var responseFailed bool
 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 
@@ -122,27 +124,41 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 			sr.Error(err)
 			return
 		}
+		started = true
 		data = string(normalizeResponsesPayload([]byte(data), streamResponse.Response, "response."))
 		if err := helper.ResponseChunkData(c, streamResponse, data); err != nil {
 			sr.Stop(err)
 			return
 		}
+		if streamResponse.Type == "response.failed" || streamResponse.Type == "response.error" {
+			responseFailed = true
+		}
 		switch streamResponse.Type {
-		case "response.completed", "response.done":
+		case "response.completed", "response.done", "response.incomplete", "response.failed":
 			if streamResponse.Response != nil {
 				if streamResponse.Response.Usage != nil {
 					*usage = responsesUsageForAccounting(streamResponse.Response.Usage)
 				}
-				if streamResponse.Response.HasImageGenerationCall() {
-					c.Set("image_generation_call", true)
-					c.Set("image_generation_call_quality", streamResponse.Response.GetQuality())
-					c.Set("image_generation_call_size", streamResponse.Response.GetSize())
+				if responseTextBuilder.Len() == 0 {
+					// Some upstreams only carry the generated output on the terminal event.
+					responseTextBuilder.WriteString(service.ExtractOutputTextFromResponses(streamResponse.Response))
+				}
+				if streamResponse.Type == "response.completed" || streamResponse.Type == "response.done" {
+					if streamResponse.Response.HasImageGenerationCall() {
+						c.Set("image_generation_call", true)
+						c.Set("image_generation_call_quality", streamResponse.Response.GetQuality())
+						c.Set("image_generation_call_size", streamResponse.Response.GetSize())
+					}
 				}
 			}
-			sr.Done()
-			return
-		case "response.output_text.delta":
-			// 处理输出文本
+			if streamResponse.Type == "response.completed" || streamResponse.Type == "response.done" {
+				sr.Done()
+				return
+			}
+		case "response.output_text.delta", "response.function_call_arguments.delta",
+			"response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.refusal.delta":
+			// Every delta kind here is generated output that upstream bills as
+			// output tokens, so all of them feed the missing-usage estimate.
 			responseTextBuilder.WriteString(streamResponse.Delta)
 		case dto.ResponsesOutputTypeItemDone:
 			// 函数调用处理
@@ -169,7 +185,11 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		}
 	}
 
-	if usage.PromptTokens == 0 && usage.CompletionTokens != 0 {
+	// Upstream bills the prompt as soon as it starts generating, so a stream that
+	// produced any event but no usage still owes its input tokens unless the
+	// upstream reported an explicit failure.
+	billsPrompt := usage.CompletionTokens != 0 || (started && !responseFailed)
+	if usage.PromptTokens == 0 && billsPrompt {
 		usage.PromptTokens = info.GetEstimatePromptTokens()
 	}
 

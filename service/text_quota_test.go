@@ -316,3 +316,41 @@ func TestCalculateTextQuotaSummaryKeepsPrePRClaudeOpenRouterBilling(t *testing.T
 	require.Equal(t, 172, summary.PromptTokens)
 	require.Equal(t, 798, summary.Quota)
 }
+
+func TestCalculateTextQuotaSummaryMergesInputTokenDetailsFieldWise(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(w)
+
+	relayInfo := &relaycommon.RelayInfo{
+		RelayFormat:     types.RelayFormatOpenAI,
+		OriginModelName: "gpt-test",
+		PriceData: types.PriceData{
+			ModelRatio:      1,
+			CompletionRatio: 1,
+			CacheRatio:      0.5,
+			GroupRatioInfo:  types.GroupRatioInfo{GroupRatio: 1},
+		},
+		StartTime: time.Now(),
+	}
+	usage := &dto.Usage{
+		PromptTokens:     1000,
+		CompletionTokens: 0,
+		PromptTokensDetails: dto.InputTokenDetails{
+			CachedTokens: 100,
+		},
+		InputTokensDetails: &dto.InputTokenDetails{
+			CachedTokens:         999,
+			CachedCreationTokens: 50,
+			ImageTokens:          7,
+			AudioTokens:          3,
+		},
+	}
+
+	summary := calculateTextQuotaSummary(ctx, relayInfo, usage)
+
+	require.Equal(t, 100, summary.CacheTokens, "existing prompt details stay authoritative")
+	require.Equal(t, 50, summary.CacheCreationTokens, "missing prompt details are filled from input details")
+	require.Equal(t, 7, summary.ImageTokens)
+	require.Equal(t, 3, summary.AudioTokens)
+}

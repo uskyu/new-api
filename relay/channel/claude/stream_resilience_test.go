@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,6 +83,77 @@ func TestClaudeStreamHandlerDrainsFinalUsageAfterClientDisconnect(t *testing.T) 
 	}
 	require.NotNil(t, info.StreamStatus)
 	require.Equal(t, relaycommon.StreamEndReasonDone, info.StreamStatus.EndReason)
+}
+
+func newClaudeStreamTestInfo() *relaycommon.RelayInfo {
+	return &relaycommon.RelayInfo{
+		RelayFormat: types.RelayFormatClaude,
+		DisablePing: true,
+		ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "claude-3-5-sonnet"},
+	}
+}
+
+func newClaudeStreamTestContext(t *testing.T) (*gin.Context, *httptest.ResponseRecorder) {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	return c, recorder
+}
+
+func TestClaudeStreamHandlerBillsPartialOutputAfterUpstreamError(t *testing.T) {
+	c, recorder := newClaudeStreamTestContext(t)
+	info := newClaudeStreamTestInfo()
+	body := `data: {"type":"message_start","message":{"id":"msg_1","model":"claude-3-5-sonnet","usage":{"input_tokens":100,"output_tokens":1}}}
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial answer"}}
+event: error
+data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}
+`
+
+	usage, streamErr := ClaudeStreamHandler(c, &http.Response{Body: io.NopCloser(strings.NewReader(body))}, info)
+
+	require.Nil(t, streamErr, "an error after delivered output must not trigger a whole-request refund")
+	require.NotNil(t, usage)
+	require.Equal(t, 100, usage.PromptTokens)
+	require.Greater(t, usage.CompletionTokens, 0)
+	require.Equal(t, "anthropic", usage.UsageSemantic)
+	require.Equal(t, 1, strings.Count(recorder.Body.String(), "event: message_start"), "a retried channel would add a second message_start")
+	require.Contains(t, recorder.Body.String(), "event: error")
+	require.Contains(t, recorder.Body.String(), "overloaded_error")
+	require.NotNil(t, info.StreamStatus)
+	require.True(t, info.StreamStatus.HasErrors())
+}
+
+func TestClaudeStreamHandlerUpstreamErrorBeforeOutputCanRetry(t *testing.T) {
+	c, recorder := newClaudeStreamTestContext(t)
+	info := newClaudeStreamTestInfo()
+	body := `event: error
+data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}
+`
+
+	usage, streamErr := ClaudeStreamHandler(c, &http.Response{Body: io.NopCloser(strings.NewReader(body))}, info)
+
+	require.Nil(t, usage)
+	require.NotNil(t, streamErr)
+	require.False(t, types.IsSkipRetryError(streamErr), "nothing reached the client, so another channel may retry")
+	require.NotContains(t, recorder.Body.String(), "message_start")
+}
+
+func TestClaudeStreamHandlerStartedWithoutOutputDoesNotRetry(t *testing.T) {
+	c, recorder := newClaudeStreamTestContext(t)
+	info := newClaudeStreamTestInfo()
+	body := `data: {"type":"message_start","message":{"id":"msg_1","model":"claude-3-5-sonnet","usage":{"input_tokens":100,"output_tokens":1}}}
+event: error
+data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}
+`
+
+	usage, streamErr := ClaudeStreamHandler(c, &http.Response{Body: io.NopCloser(strings.NewReader(body))}, info)
+
+	require.Nil(t, usage)
+	require.NotNil(t, streamErr)
+	require.True(t, types.IsSkipRetryError(streamErr), "message_start already reached the client, so a retry would duplicate it")
+	require.Equal(t, 1, strings.Count(recorder.Body.String(), "event: message_start"))
 }
 
 func TestClaudeStreamHandlerDrainsFinalUsageForOpenAIFormatAfterDisconnect(t *testing.T) {

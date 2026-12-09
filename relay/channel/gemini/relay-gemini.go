@@ -2,10 +2,12 @@ package gemini
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -1084,6 +1086,111 @@ func buildUsageFromGeminiMetadata(metadata dto.GeminiUsageMetadata, fallbackProm
 	return usage
 }
 
+const (
+	// geminiInlineImageCompletionTokens is the completion estimate for one
+	// inline image when upstream reports no completion tokens.
+	geminiInlineImageCompletionTokens = 1400
+	// geminiAudioTokensPerSecond is Gemini's audio token rate: 25 tokens per
+	// second of audio.
+	geminiAudioTokensPerSecond = 25
+)
+
+// geminiInlineOutput estimates completion tokens from inline media when
+// upstream usage metadata does not report them. Images keep the fixed estimate;
+// PCM audio is measured by duration instead of being billed as images.
+type geminiInlineOutput struct {
+	images int
+	audio  time.Duration
+}
+
+func (o *geminiInlineOutput) observe(response *dto.GeminiChatResponse) {
+	if response == nil {
+		return
+	}
+	for _, candidate := range response.Candidates {
+		for _, part := range candidate.Content.Parts {
+			if part.InlineData == nil {
+				continue
+			}
+			mediaType, params, err := mime.ParseMediaType(part.InlineData.MimeType)
+			if err != nil {
+				continue
+			}
+			if strings.HasPrefix(mediaType, "image/") {
+				if strings.TrimSpace(part.InlineData.Data) != "" {
+					o.images++
+				}
+				continue
+			}
+			o.audio += geminiPCMDuration(mediaType, params, part.InlineData.Data)
+		}
+	}
+}
+
+func (o geminiInlineOutput) audioTokens() int {
+	if o.audio <= 0 {
+		return 0
+	}
+	secs := int64(o.audio / time.Second)
+	rem := int64(o.audio % time.Second)
+	remTokens := (rem*geminiAudioTokensPerSecond + int64(time.Second) - 1) / int64(time.Second)
+	return common.QuotaFromFloat(float64(secs)*geminiAudioTokensPerSecond + float64(remTokens))
+}
+
+func (o geminiInlineOutput) estimate() (completionTokens int, audioTokens int) {
+	audioTokens = o.audioTokens()
+	completionTokens = common.QuotaFromFloat(float64(o.images)*geminiInlineImageCompletionTokens + float64(audioTokens))
+	audioTokens = min(audioTokens, completionTokens)
+	return completionTokens, audioTokens
+}
+
+// fillZeroCompletion uses the inline estimate when usage has no completion
+// tokens, recording the audio part as audio output so audio ratios apply.
+func (o geminiInlineOutput) fillZeroCompletion(usage *dto.Usage) bool {
+	if usage == nil {
+		return false
+	}
+	completionTokens, audioTokens := o.estimate()
+	if completionTokens == 0 || usage.CompletionTokens != 0 {
+		return false
+	}
+	usage.CompletionTokens = completionTokens
+	usage.CompletionTokenDetails.AudioTokens = audioTokens
+	usage.CompletionTokenDetails.TextTokens = completionTokens - audioTokens
+	return true
+}
+
+// geminiPCMDuration returns the length of base64 16-bit PCM audio, or 0 when
+// the media type is not PCM, its rate or channel count is implausible, or the
+// data is not valid base64 holding whole 16-bit samples.
+func geminiPCMDuration(mediaType string, params map[string]string, data string) time.Duration {
+	if mediaType != "audio/l16" && mediaType != "audio/pcm" {
+		return 0
+	}
+	rate, err := strconv.Atoi(params["rate"])
+	if err != nil || rate < 8000 || rate > 192000 {
+		return 0
+	}
+	channels := 1
+	if value, ok := params["channels"]; ok {
+		channels, err = strconv.Atoi(value)
+		if err != nil || channels < 1 || channels > 8 {
+			return 0
+		}
+	}
+	decoded, err := base64.StdEncoding.DecodeString(data)
+	if err != nil || len(decoded) == 0 {
+		return 0
+	}
+	pcmBytes := int64(len(decoded))
+	bytesPerSecond := int64(rate * channels * 2)
+	if pcmBytes%int64(channels*2) != 0 {
+		return 0
+	}
+	return time.Duration(pcmBytes/bytesPerSecond)*time.Second +
+		time.Duration(pcmBytes%bytesPerSecond)*time.Second/time.Duration(bytesPerSecond)
+}
+
 func responseGeminiChat2OpenAI(c *gin.Context, response *dto.GeminiChatResponse) *dto.OpenAITextResponse {
 	fullTextResponse := dto.OpenAITextResponse{
 		Id:      helper.GetResponseID(c),
@@ -1217,7 +1324,6 @@ func streamResponseGeminiChat2OpenAI(geminiResponse *dto.GeminiChatResponse) (*d
 			},
 		}
 		var content strings.Builder
-		isTools := false
 		isThought := false
 		appended := 0
 		lastWasText := false
@@ -1228,13 +1334,13 @@ func streamResponseGeminiChat2OpenAI(geminiResponse *dto.GeminiChatResponse) (*d
 			appended++
 			lastWasText = text
 		}
-		if candidate.FinishReason != nil {
+		if candidate.FinishReason != nil && *candidate.FinishReason != "" && *candidate.FinishReason != "FINISH_REASON_UNSPECIFIED" {
 			// Map Gemini FinishReason to OpenAI finish_reason
 			switch *candidate.FinishReason {
 			case "STOP":
 				// Normal completion
 				choice.FinishReason = &constant.FinishReasonStop
-			case "MAX_TOKENS":
+			case "MAX_TOKENS", "CONTINUATION":
 				// Reached maximum token limit
 				choice.FinishReason = &constant.FinishReasonLength
 			case "SAFETY":
@@ -1271,7 +1377,6 @@ func streamResponseGeminiChat2OpenAI(geminiResponse *dto.GeminiChatResponse) (*d
 					content.WriteByte(')')
 				}
 			} else if part.FunctionCall != nil {
-				isTools = true
 				if call := getResponseToolCall(&part); call != nil {
 					call.SetIndex(len(choice.Delta.ToolCalls))
 					choice.Delta.ToolCalls = append(choice.Delta.ToolCalls, *call)
@@ -1302,12 +1407,11 @@ func streamResponseGeminiChat2OpenAI(geminiResponse *dto.GeminiChatResponse) (*d
 			}
 		}
 		if isThought {
-			choice.Delta.SetReasoningContent(content.String())
-		} else {
+			if content.Len() > 0 {
+				choice.Delta.SetReasoningContent(content.String())
+			}
+		} else if content.Len() > 0 {
 			choice.Delta.SetContentString(content.String())
-		}
-		if isTools {
-			choice.FinishReason = &constant.FinishReasonToolCalls
 		}
 		choices = append(choices, choice)
 	}
@@ -1341,7 +1445,8 @@ func handleFinalStream(c *gin.Context, info *relaycommon.RelayInfo, resp *dto.Ch
 
 func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response, callback func(data string, geminiResponse *dto.GeminiChatResponse) bool) (*dto.Usage, *types.NewAPIError) {
 	var usage = &dto.Usage{}
-	var imageCount int
+	var inlineOutput geminiInlineOutput
+	var hasUsageMetadata bool
 	responseText := strings.Builder{}
 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
@@ -1355,12 +1460,10 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 			common.SetContextKey(c, constant.ContextKeyAdminRejectReason, fmt.Sprintf("gemini_block_reason=%s", *geminiResponse.PromptFeedback.BlockReason))
 		}
 
-		// 统计图片数量
+		// 统计图片和音频输出
+		inlineOutput.observe(&geminiResponse)
 		for _, candidate := range geminiResponse.Candidates {
 			for _, part := range candidate.Content.Parts {
-				if part.InlineData != nil && part.InlineData.MimeType != "" {
-					imageCount++
-				}
 				if part.Text != "" {
 					responseText.WriteString(part.Text)
 				}
@@ -1368,9 +1471,13 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 		}
 
 		// 更新使用量统计
-		if geminiResponse.UsageMetadata.TotalTokenCount != 0 {
-			mappedUsage := buildUsageFromGeminiMetadata(geminiResponse.UsageMetadata, info.GetEstimatePromptTokens())
+		metadata := geminiResponse.UsageMetadata
+		if metadata.TotalTokenCount != 0 || metadata.PromptTokenCount != 0 ||
+			metadata.ToolUsePromptTokenCount != 0 || metadata.CandidatesTokenCount != 0 ||
+			metadata.ThoughtsTokenCount != 0 {
+			mappedUsage := buildUsageFromGeminiMetadata(metadata, info.GetEstimatePromptTokens())
 			*usage = mappedUsage
+			hasUsageMetadata = true
 		}
 
 		if !callback(data, &geminiResponse) {
@@ -1378,18 +1485,26 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 		}
 	})
 
-	if imageCount != 0 {
-		if usage.CompletionTokens == 0 {
-			usage.CompletionTokens = imageCount * 1400
-		}
-	}
-
 	if usage.CompletionTokens <= 0 {
 		if info.ReceivedResponseCount > 0 {
-			usage = service.ResponseText2Usage(c, responseText.String(), info.UpstreamModelName, info.GetEstimatePromptTokens())
-		} else {
+			promptTokens := info.GetEstimatePromptTokens()
+			if hasUsageMetadata {
+				promptTokens = usage.PromptTokens
+			}
+			estimated := service.ResponseText2Usage(c, responseText.String(), info.UpstreamModelName, promptTokens)
+			if hasUsageMetadata {
+				usage.CompletionTokens = estimated.CompletionTokens
+				usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+			} else {
+				usage = estimated
+			}
+		} else if !hasUsageMetadata {
 			usage = &dto.Usage{}
 		}
+	}
+	if inlineOutput.fillZeroCompletion(usage) {
+		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+		common.SetContextKey(c, constant.ContextKeyLocalCountTokens, true)
 	}
 
 	return usage, nil
@@ -1399,6 +1514,8 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 	id := helper.GetResponseID(c)
 	createAt := common.GetTimestamp()
 	finishReason := constant.FinishReasonStop
+	sawToolCall := false
+	finishEmitted := false
 	toolCallIndexByChoice := make(map[int]map[string]int)
 	nextToolCallIndexByChoice := make(map[int]int)
 
@@ -1408,18 +1525,25 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 		response.Id = id
 		response.Created = createAt
 		response.Model = info.UpstreamModelName
-		if response.IsToolCall() {
-			finishReason = constant.FinishReasonToolCalls
-			if info.RelayFormat == types.RelayFormatClaude {
-				for choiceIdx := range response.Choices {
-					response.Choices[choiceIdx].FinishReason = nil
-				}
-			}
-		}
+
+		hasUpstreamFinish := isStop
+		upstreamNonStopReason := ""
+		hasDelta := false
 		for choiceIdx := range response.Choices {
-			choiceKey := response.Choices[choiceIdx].Index
-			for toolIdx := range response.Choices[choiceIdx].Delta.ToolCalls {
-				tool := &response.Choices[choiceIdx].Delta.ToolCalls[toolIdx]
+			choice := &response.Choices[choiceIdx]
+			if choice.FinishReason != nil && *choice.FinishReason != "" {
+				hasUpstreamFinish = true
+				if upstreamNonStopReason == "" {
+					upstreamNonStopReason = *choice.FinishReason
+				}
+				choice.FinishReason = nil
+			}
+			choiceKey := choice.Index
+			if len(choice.Delta.ToolCalls) > 0 {
+				sawToolCall = true
+			}
+			for toolIdx := range choice.Delta.ToolCalls {
+				tool := &choice.Delta.ToolCalls[toolIdx]
 				if tool.ID == "" {
 					continue
 				}
@@ -1437,10 +1561,21 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 				m[tool.ID] = idx
 				tool.SetIndex(idx)
 			}
+			if choice.Delta.GetContentString() != "" ||
+				choice.Delta.GetReasoningContent() != "" ||
+				len(choice.Delta.ToolCalls) > 0 {
+				hasDelta = true
+			}
+		}
+
+		if upstreamNonStopReason != "" {
+			finishReason = upstreamNonStopReason
+		} else if sawToolCall && finishReason == constant.FinishReasonStop {
+			finishReason = constant.FinishReasonToolCalls
 		}
 
 		logger.LogDebug(c, fmt.Sprintf("info.SendResponseCount = %d", info.SendResponseCount))
-		if info.SendResponseCount == 0 {
+		if info.SendResponseCount == 0 && (hasDelta || hasUpstreamFinish) {
 			// send first response
 			emptyResponse := helper.GenerateStartEmptyResponse(id, createAt, info.UpstreamModelName, nil)
 			if response.IsToolCall() {
@@ -1453,16 +1588,12 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 					}
 					emptyResponse.Choices[0].Delta.ToolCalls = copiedToolCalls
 				}
-				finishReason = constant.FinishReasonToolCalls
 				err := handleStream(c, info, emptyResponse)
 				if err != nil {
 					logger.LogError(c, err.Error())
 				}
 
 				response.ClearToolCalls()
-				if response.IsFinished() {
-					response.Choices[0].FinishReason = nil
-				}
 			} else {
 				err := handleStream(c, info, emptyResponse)
 				if err != nil {
@@ -1471,13 +1602,16 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 			}
 		}
 
-		err := handleStream(c, info, response)
-		if err != nil {
-			logger.LogError(c, err.Error())
+		if hasDelta && !finishEmitted {
+			err := handleStream(c, info, response)
+			if err != nil {
+				logger.LogError(c, err.Error())
+			}
 		}
-		if isStop {
+		if hasUpstreamFinish && !finishEmitted {
 			if info.RelayFormat != types.RelayFormatClaude {
 				_ = handleStream(c, info, helper.GenerateStopResponse(id, createAt, info.UpstreamModelName, finishReason))
+				finishEmitted = true
 			}
 		}
 		return true
@@ -1485,6 +1619,14 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 
 	if err != nil {
 		return usage, err
+	}
+
+	clientGone := c != nil && c.Request != nil && c.Request.Context().Err() != nil
+	if info.StreamStatus != nil && info.StreamStatus.EndReason == relaycommon.StreamEndReasonClientGone {
+		clientGone = true
+	}
+	if info.RelayFormat != types.RelayFormatClaude && info.SendResponseCount > 0 && !finishEmitted && !clientGone {
+		_ = handleStream(c, info, helper.GenerateStopResponse(id, createAt, info.UpstreamModelName, finishReason))
 	}
 
 	response := helper.GenerateFinalUsageResponse(id, createAt, info.UpstreamModelName, *usage)
@@ -1551,6 +1693,13 @@ func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 	fullTextResponse := responseGeminiChat2OpenAI(c, &geminiResponse)
 	fullTextResponse.Model = info.UpstreamModelName
 	usage := buildUsageFromGeminiMetadata(geminiResponse.UsageMetadata, info.GetEstimatePromptTokens())
+	if usage.CompletionTokens == 0 {
+		var inlineOutput geminiInlineOutput
+		inlineOutput.observe(&geminiResponse)
+		if inlineOutput.fillZeroCompletion(&usage) {
+			usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+		}
+	}
 
 	fullTextResponse.Usage = usage
 

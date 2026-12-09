@@ -186,6 +186,10 @@ func (info *RelayInfo) InitChannelMeta(c *gin.Context) {
 	// current attempt and may reference storage that has already been closed.
 	info.UpstreamRequestBodySize = 0
 	info.UpstreamRequestGetBody = nil
+	// The stream chunk counter is per attempt; a retry must start from zero.
+	// Per-request state (stream errors, conversion diagnostics, billing
+	// accumulators) is deliberately left untouched.
+	info.SendResponseCount = 0
 
 	channelType := common.GetContextKeyInt(c, constant.ContextKeyChannelType)
 	paramOverride := common.GetContextKeyStringMap(c, constant.ContextKeyChannelParamOverride)

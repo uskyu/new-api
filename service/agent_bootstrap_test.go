@@ -25,6 +25,8 @@ func setupAgentBootstrapTestDB(t *testing.T) *gorm.DB {
 	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	require.NoError(t, err)
+	previousDB := model.DB
+	previousLogDB := model.LOG_DB
 
 	model.DB = db
 	model.LOG_DB = db
@@ -35,6 +37,7 @@ func setupAgentBootstrapTestDB(t *testing.T) *gorm.DB {
 		&model.AgentProfile{},
 		&model.AgentPromoLink{},
 		&model.AgentRebateRecord{},
+		&model.AgentRedemptionRebateRecord{},
 		&model.AgentRebateAdjustment{},
 		&model.AgentRelationship{},
 		&model.AgentUpgradeRequest{},
@@ -49,6 +52,8 @@ func setupAgentBootstrapTestDB(t *testing.T) *gorm.DB {
 		if err == nil {
 			_ = sqlDB.Close()
 		}
+		model.DB = previousDB
+		model.LOG_DB = previousLogDB
 	})
 
 	return db

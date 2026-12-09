@@ -11,7 +11,9 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -461,4 +463,179 @@ func TestCommonClaudeHeadersOperationForwardsEveryBetaValue(t *testing.T) {
 	target := http.Header{}
 	CommonClaudeHeadersOperation(context, &target, &relaycommon.RelayInfo{OriginModelName: "claude-3-5-sonnet"})
 	require.Equal(t, "beta-a,beta-b", target.Get("anthropic-beta"))
+}
+
+func TestClaudeThinkingTokensMapToOpenAIReasoningTokens(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	t.Run("non-stream", func(t *testing.T) {
+		info := &relaycommon.RelayInfo{
+			RelayFormat: types.RelayFormatOpenAI,
+			ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "claude-opus-5-5"},
+		}
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		body := `{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-5",` +
+			`"content":[{"type":"thinking","thinking":"short summary","signature":"sig"},{"type":"text","text":"hi"}],` +
+			`"stop_reason":"end_turn","usage":{"input_tokens":4,"output_tokens":120,"output_tokens_details":{"thinking_tokens":40}}}`
+		claudeInfo := &ClaudeResponseInfo{Usage: &dto.Usage{}}
+		require.Nil(t, HandleClaudeResponseData(c, info, claudeInfo, nil, []byte(body)))
+
+		var resp dto.OpenAITextResponse
+		require.NoError(t, common.Unmarshal(w.Body.Bytes(), &resp))
+		assert.Equal(t, 120, resp.Usage.CompletionTokens)
+		assert.Equal(t, 40, resp.Usage.CompletionTokenDetails.ReasoningTokens)
+	})
+
+	t.Run("stream message_start", func(t *testing.T) {
+		claudeInfo := &ClaudeResponseInfo{Usage: &dto.Usage{}}
+		require.True(t, FormatClaudeResponseInfo(&dto.ClaudeResponse{
+			Type: "message_start",
+			Message: &dto.ClaudeMediaMessage{
+				Usage: &dto.ClaudeUsage{
+					InputTokens:         4,
+					OutputTokens:        120,
+					OutputTokensDetails: &dto.ClaudeOutputTokensDetails{ThinkingTokens: 40},
+				},
+			},
+		}, nil, claudeInfo))
+		assert.Equal(t, 40, claudeInfo.Usage.CompletionTokenDetails.ReasoningTokens)
+	})
+
+	t.Run("stream message_delta", func(t *testing.T) {
+		claudeInfo := &ClaudeResponseInfo{Usage: &dto.Usage{PromptTokens: 4, CompletionTokens: 2}}
+		require.True(t, FormatClaudeResponseInfo(&dto.ClaudeResponse{
+			Type: "message_delta",
+			Usage: &dto.ClaudeUsage{
+				OutputTokens:        300,
+				OutputTokensDetails: &dto.ClaudeOutputTokensDetails{ThinkingTokens: 75},
+			},
+		}, nil, claudeInfo))
+		usage := buildOpenAIStyleUsageFromClaudeUsage(claudeInfo.Usage)
+		assert.Equal(t, 300, usage.CompletionTokens)
+		assert.Equal(t, 75, usage.CompletionTokenDetails.ReasoningTokens)
+	})
+
+	t.Run("stream message_delta reported zero replaces and absent keeps", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			details *dto.ClaudeOutputTokensDetails
+			want    int
+		}{
+			{name: "explicit zero", details: &dto.ClaudeOutputTokensDetails{ThinkingTokens: 0}, want: 0},
+			{name: "absent", details: nil, want: 40},
+		} {
+			claudeInfo := &ClaudeResponseInfo{Usage: &dto.Usage{PromptTokens: 4, CompletionTokens: 50}}
+			claudeInfo.Usage.CompletionTokenDetails.ReasoningTokens = 40
+			require.True(t, FormatClaudeResponseInfo(&dto.ClaudeResponse{
+				Type:  "message_delta",
+				Usage: &dto.ClaudeUsage{OutputTokens: 120, OutputTokensDetails: tc.details},
+			}, nil, claudeInfo))
+			assert.Equal(t, tc.want, claudeInfo.Usage.CompletionTokenDetails.ReasoningTokens, tc.name)
+		}
+	})
+
+	t.Run("bounded by output_tokens", func(t *testing.T) {
+		for _, tc := range []struct{ thinking, output, want int }{
+			{thinking: 500, output: 100, want: 100},
+			{thinking: -5, output: 100, want: 0},
+			{thinking: 250, output: 300, want: 250},
+		} {
+			usage := &dto.ClaudeUsage{
+				InputTokens:         1,
+				OutputTokens:        tc.output,
+				OutputTokensDetails: &dto.ClaudeOutputTokensDetails{ThinkingTokens: tc.thinking},
+			}
+			assert.Equal(t, tc.want, usage.GetThinkingTokens())
+		}
+	})
+}
+
+func TestFlattenClaudeInputSchemaUnion(t *testing.T) {
+	tests := []struct {
+		name      string
+		in        string
+		want      string
+		flattened []string
+	}{
+		{
+			name: "no union keeps the client's bytes",
+			in:   `{"type":"object","properties":{"z":{"type":"string"},"a":{"type":"integer","anyOf":[{"minimum":1}]}},"required":["z"]}`,
+			want: `{"type":"object","properties":{"z":{"type":"string"},"a":{"type":"integer","anyOf":[{"minimum":1}]}},"required":["z"]}`,
+		},
+		{
+			name:      "oneOf with disjoint properties",
+			in:        `{"description":"Update an automation","oneOf":[{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"}},"required":["id","name"]},{"type":"object","properties":{"id":{"type":"string"},"enabled":{"type":"boolean"}},"required":["id","enabled"]}],"additionalProperties":false}`,
+			want:      `{"description":"Update an automation","additionalProperties":false,"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"},"enabled":{"type":"boolean"}},"required":["id"]}`,
+			flattened: []string{"oneOf"},
+		},
+		{
+			name:      "same-name properties with different schemas become anyOf",
+			in:        `{"anyOf":[{"properties":{"when":{"type":"string"}}},{"properties":{"when":{"type":"integer"}}},{"properties":{"when":{ "type" : "string" }}}]}`,
+			want:      `{"type":"object","properties":{"when":{"anyOf":[{"type":"string"},{"type":"integer"}]}}}`,
+			flattened: []string{"anyOf"},
+		},
+		{
+			name:      "allOf required is the union plus the top level's",
+			in:        `{"type":"object","required":["mode"],"properties":{"mode":{"type":"string"}},"allOf":[{"properties":{"a":{"type":"string"}},"required":["a"]},{"properties":{"b":{"type":"string"}},"required":["b","a"]}]}`,
+			want:      `{"type":"object","required":["mode","a","b"],"properties":{"mode":{"type":"string"},"a":{"type":"string"},"b":{"type":"string"}}}`,
+			flattened: []string{"allOf"},
+		},
+		{
+			name:      "branches without properties contribute nothing and empty required is dropped",
+			in:        `{"oneOf":[{"properties":{"id":{"type":"string"}},"required":["id"]},{"required":["id"]},{"type":"object"}]}`,
+			want:      `{"type":"object","properties":{"id":{"type":"string"}}}`,
+			flattened: []string{"oneOf"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, flattened, err := flattenClaudeInputSchemaUnion(json.RawMessage(tt.in))
+			require.NoError(t, err)
+			assert.Equal(t, tt.flattened, flattened)
+			if tt.flattened == nil {
+				assert.Equal(t, tt.want, string(got))
+				return
+			}
+			assert.JSONEq(t, tt.want, string(got))
+		})
+	}
+}
+
+func TestRequestOpenAI2ClaudeMessageFlattensTopLevelOneOf(t *testing.T) {
+	var request dto.GeneralOpenAIRequest
+	require.NoError(t, common.Unmarshal([]byte(`{
+		"model":"claude-3-5-sonnet",
+		"tools":[{
+			"type":"function",
+			"function":{
+				"name":"automation_update",
+				"parameters":{
+					"oneOf":[
+						{"type":"object","properties":{"id":{"type":"string"},"prompt":{"type":"string"}},"required":["id","prompt"]},
+						{"type":"object","properties":{"id":{"type":"string"},"paused":{"type":"boolean"}},"required":["id","paused"]}
+					]
+				}
+			}
+		}]
+	}`), &request))
+
+	claudeRequest, err := RequestOpenAI2ClaudeMessage(nil, request)
+	require.NoError(t, err)
+	tools, ok := claudeRequest.Tools.([]any)
+	require.True(t, ok)
+	require.Len(t, tools, 1)
+	tool, ok := tools[0].(*dto.Tool)
+	require.True(t, ok)
+	require.NotContains(t, tool.InputSchema, "oneOf")
+	require.Equal(t, "object", tool.InputSchema["type"])
+
+	properties, ok := tool.InputSchema["properties"].(map[string]any)
+	require.True(t, ok)
+	require.Len(t, properties, 3)
+	require.Equal(t, map[string]any{"type": "string"}, properties["id"])
+	require.Equal(t, map[string]any{"type": "string"}, properties["prompt"])
+	require.Equal(t, map[string]any{"type": "boolean"}, properties["paused"])
+	require.Equal(t, []any{"id"}, tool.InputSchema["required"])
 }

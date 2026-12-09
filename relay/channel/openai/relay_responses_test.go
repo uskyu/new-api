@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -172,6 +173,92 @@ func TestOaiResponsesStreamHandlerNormalizesUsageAndSendsOneDone(t *testing.T) {
 	require.Equal(t, 1, strings.Count(responseBody, "data: [DONE]"))
 }
 
+func TestOaiResponsesStreamHandlerEstimatesUsageForTruncatedStream(t *testing.T) {
+	service.InitTokenEncoders()
+	oldMode := gin.Mode()
+	gin.SetMode(gin.TestMode)
+	t.Cleanup(func() { gin.SetMode(oldMode) })
+
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+
+	const model = "gpt-test"
+	toolOutput := "plan" + `{"cmd":"ls"}`
+	tests := []struct {
+		name           string
+		body           string
+		wantPrompt     int
+		wantCompletion int
+	}{
+		{
+			name: "tool call stream cut before terminal usage",
+			body: strings.Join([]string{
+				`data: {"type":"response.created","response":{"id":"resp_1","object":"response","created_at":1741382417,"model":"gpt-test","status":"in_progress","output":[]}}`,
+				``,
+				`data: {"type":"response.reasoning_summary_text.delta","item_id":"rs_1","output_index":0,"summary_index":0,"delta":"plan"}`,
+				``,
+				`data: {"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":1,"delta":"{\"cmd\":\"ls\"}"}`,
+				``,
+				`data: {"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"shell","arguments":"{\"cmd\":\"ls\"}"}}`,
+				``,
+			}, "\n"),
+			wantPrompt:     100,
+			wantCompletion: service.CountTextToken(toolOutput, model),
+		},
+		{
+			name: "created only then disconnect bills the prompt",
+			body: strings.Join([]string{
+				`data: {"type":"response.created","response":{"id":"resp_1","object":"response","created_at":1741382417,"model":"gpt-test","status":"in_progress","output":[]}}`,
+				``,
+			}, "\n"),
+			wantPrompt: 100,
+		},
+		{
+			name: "completed without usage estimates from terminal output",
+			body: strings.Join([]string{
+				`data: {"type":"response.completed","response":{"id":"resp_1","object":"response","created_at":1741382417,"model":"gpt-test","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"final answer"}]}]}}`,
+				``,
+			}, "\n"),
+			wantPrompt:     100,
+			wantCompletion: service.CountTextToken("final answer", model),
+		},
+		{
+			name: "explicit failure without usage bills nothing",
+			body: strings.Join([]string{
+				`data: {"type":"response.created","response":{"id":"resp_1","object":"response","created_at":1741382417,"model":"gpt-test","status":"in_progress","output":[]}}`,
+				``,
+				`data: {"type":"response.failed","response":{"id":"resp_1","object":"response","created_at":1741382417,"model":"gpt-test","status":"failed","output":[]}}`,
+				``,
+			}, "\n"),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			resp := &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(tt.body)),
+				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			}
+			info := &relaycommon.RelayInfo{
+				ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: model},
+				IsStream:    true,
+			}
+			info.SetEstimatePromptTokens(100)
+
+			usage, relayErr := OaiResponsesStreamHandler(c, info, resp)
+			require.Nil(t, relayErr)
+			require.Equal(t, tt.wantPrompt, usage.PromptTokens)
+			require.Equal(t, tt.wantCompletion, usage.CompletionTokens)
+			require.Equal(t, tt.wantPrompt+tt.wantCompletion, usage.TotalTokens)
+		})
+	}
+}
+
 func TestOaiResponsesStreamHandlerTimeoutSuppressesDone(t *testing.T) {
 	oldMode := gin.Mode()
 	gin.SetMode(gin.TestMode)
@@ -202,6 +289,79 @@ func TestOaiResponsesStreamHandlerTimeoutSuppressesDone(t *testing.T) {
 	_, relayErr := OaiResponsesStreamHandler(c, info, resp)
 	require.Nil(t, relayErr)
 	require.NotContains(t, recorder.Body.String(), "[DONE]")
+}
+
+func TestOaiResponsesToChatStreamHandlerParallelToolCallsOnce(t *testing.T) {
+	oldMode := gin.Mode()
+	gin.SetMode(gin.TestMode)
+	t.Cleanup(func() { gin.SetMode(oldMode) })
+
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+
+	body := strings.Join([]string{
+		`data: {"type":"response.created","response":{"id":"resp_1","object":"response","created_at":1741382417,"model":"gpt-test","output":[]}}`,
+		``,
+		`data: {"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_0","call_id":"call_0","name":"alpha","arguments":""}}`,
+		``,
+		`data: {"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"beta","arguments":""}}`,
+		``,
+		`data: {"type":"response.function_call_arguments.delta","item_id":"fc_0","output_index":0,"delta":"{\"x\":1}"}`,
+		``,
+		`data: {"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":1,"delta":"{\"y\":2}"}`,
+		``,
+		`data: {"type":"response.completed","response":{"id":"resp_1","object":"response","created_at":1741382417,"model":"gpt-test","output":[{"type":"function_call","id":"fc_0","call_id":"call_0","name":"alpha","arguments":"{\"x\":1}"},{"type":"function_call","id":"fc_1","call_id":"call_1","name":"beta","arguments":"{\"y\":2}"}],"usage":{"input_tokens":3,"output_tokens":4,"total_tokens":7}}}`,
+		``,
+		`data: [DONE]`,
+		``,
+	}, "\n")
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(strings.NewReader(body)),
+		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+	}
+	info := &relaycommon.RelayInfo{
+		ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gpt-test"},
+		IsStream:    true,
+		RelayFormat: types.RelayFormatOpenAI,
+	}
+
+	usage, relayErr := OaiResponsesToChatStreamHandler(c, info, resp)
+	require.Nil(t, relayErr)
+	require.Equal(t, 7, usage.TotalTokens)
+
+	toolArgsByIndex := map[int]string{}
+	var toolChunkCount int
+	var finishReasons []string
+	for _, line := range strings.Split(recorder.Body.String(), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "data: ") || line == "data: [DONE]" {
+			continue
+		}
+		var chunk dto.ChatCompletionsStreamResponse
+		require.NoError(t, common.UnmarshalJsonStr(strings.TrimPrefix(line, "data: "), &chunk))
+		for _, choice := range chunk.Choices {
+			if choice.FinishReason != nil {
+				finishReasons = append(finishReasons, *choice.FinishReason)
+			}
+			for _, tool := range choice.Delta.ToolCalls {
+				toolChunkCount++
+				require.NotNil(t, tool.Index)
+				toolArgsByIndex[*tool.Index] += tool.Function.Arguments
+			}
+		}
+	}
+	require.Equal(t, map[int]string{0: `{"x":1}`, 1: `{"y":2}`}, toolArgsByIndex)
+	require.Equal(t, 4, toolChunkCount)
+	require.Equal(t, []string{"tool_calls"}, finishReasons)
+	require.Equal(t, 1, strings.Count(recorder.Body.String(), `"name":"alpha"`))
+	require.Equal(t, 1, strings.Count(recorder.Body.String(), `"name":"beta"`))
+	require.Equal(t, 1, strings.Count(recorder.Body.String(), "data: [DONE]"))
 }
 
 func TestOaiResponsesToChatStreamHandlesResponseDoneTerminal(t *testing.T) {

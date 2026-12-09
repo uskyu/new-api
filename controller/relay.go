@@ -94,7 +94,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 				// The keepalive may already have committed SSE headers; keep the
 				// final error on the same stream instead of appending JSON.
 				if c.Writer.Written() && strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
-					writeRelayStreamError(c, relayFormat, newAPIError, relayInfo)
+					helper.StreamErrorData(c, relayFormat, newAPIError, relayInfo)
 					return
 				}
 				c.Header("Content-Type", "application/json; charset=utf-8")
@@ -259,27 +259,6 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		retryLogStr := fmt.Sprintf("重试：%s", strings.Trim(strings.Join(strings.Fields(fmt.Sprint(useChannel)), "->"), "[]"))
 		logger.LogInfo(c, retryLogStr)
 	}
-}
-
-// writeRelayStreamError reports a final error on an already-committed SSE
-// response, so clients still receive a structured error frame.
-func writeRelayStreamError(c *gin.Context, format types.RelayFormat, apiError *types.NewAPIError, info *relaycommon.RelayInfo) {
-	if info != nil {
-		// The scanner may never run when the request fails after keepalive
-		// committed SSE headers; retain the failed outcome for the request log.
-		if info.StreamStatus == nil {
-			info.StreamStatus = relaycommon.NewStreamStatus()
-		}
-		info.StreamStatus.RecordError(apiError.Error())
-		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonHandlerStop, apiError)
-	}
-	helper.ExtendWriteDeadline(c)
-	if format == types.RelayFormatClaude {
-		_ = helper.ClaudeData(c, dto.ClaudeResponse{Type: "error", Error: apiError.ToClaudeError()})
-		return
-	}
-	_ = helper.ObjectData(c, gin.H{"error": apiError.ToOpenAIError()})
-	helper.Done(c)
 }
 
 var upgrader = websocket.Upgrader{

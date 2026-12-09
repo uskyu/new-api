@@ -77,6 +77,24 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 	)
 }
 
+// IsModelConfiguredForRequest reports whether the model exists in any group
+// available to this request, regardless of whether its channels are enabled.
+func IsModelConfiguredForRequest(c *gin.Context, group, modelName string) (bool, error) {
+	if c == nil || modelName == "" {
+		return false, nil
+	}
+	groups := []string{group}
+	if group == "auto" {
+		groups = GetUserAutoGroup(common.GetContextKeyString(c, constant.ContextKeyUserGroup))
+	} else if chain := common.GetContextKeyStringSlice(c, constant.ContextKeyFallbackGroupChain); len(chain) > 0 {
+		groups = chain
+	}
+	if len(groups) == 0 {
+		return false, nil
+	}
+	return model.IsModelConfiguredForGroups(groups, modelName)
+}
+
 func selectChannelFromGroupChain(
 	param *RetryParam,
 	groups []string,

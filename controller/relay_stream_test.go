@@ -103,7 +103,7 @@ func TestRelayStreamErrorAfterKeepAlive(t *testing.T) {
 
 			apiError := types.NewErrorWithStatusCode(errors.New("upstream rejected input"), types.ErrorCodeBadResponseStatusCode, http.StatusBadRequest)
 			info := &relaycommon.RelayInfo{}
-			writeRelayStreamError(c, format, apiError, info)
+			helper.StreamErrorData(c, format, apiError, info)
 
 			require.Equal(t, http.StatusOK, recorder.Code)
 			require.Equal(t, "text/event-stream", recorder.Header().Get("Content-Type"))

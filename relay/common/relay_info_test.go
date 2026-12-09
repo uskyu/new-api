@@ -56,3 +56,23 @@ func TestRelayInfoGetFinalRequestRelayFormatNilReceiver(t *testing.T) {
 	var info *RelayInfo
 	require.Equal(t, types.RelayFormat(""), info.GetFinalRequestRelayFormat())
 }
+
+func TestInitChannelMetaResetsPerAttemptStreamState(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)
+
+	info := &RelayInfo{
+		SendResponseCount: 3,
+		StreamStatus:      NewStreamStatus(),
+		LastError:         types.NewError(io.ErrUnexpectedEOF, types.ErrorCodeBadResponseBody),
+	}
+	info.StreamStatus.RecordError("attempt 1 soft error")
+
+	info.InitChannelMeta(c)
+
+	require.Zero(t, info.SendResponseCount)
+	require.NotNil(t, info.StreamStatus)
+	require.True(t, info.StreamStatus.HasErrors())
+	require.Equal(t, 1, info.StreamStatus.TotalErrorCount())
+	require.NotNil(t, info.LastError)
+}

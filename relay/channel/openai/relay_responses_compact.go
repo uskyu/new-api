@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 func OaiResponsesCompactionHandler(c *gin.Context, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
@@ -37,6 +38,14 @@ func OaiResponsesCompactionHandler(c *gin.Context, resp *http.Response) (*dto.Us
 		usage.TotalTokens = compactResp.Usage.TotalTokens
 		if compactResp.Usage.InputTokensDetails != nil {
 			usage.PromptTokensDetails.CachedTokens = compactResp.Usage.InputTokensDetails.CachedTokens
+			usage.PromptTokensDetails.CachedCreationTokens = compactResp.Usage.InputTokensDetails.CachedCreationTokens
+			// OpenAI reports native cache-write usage as cache_write_tokens while
+			// Claude-derived conversions use cached_creation_tokens. Both are
+			// billed at the cache-creation price; keep the larger value so the
+			// same tokens are never counted twice.
+			if cacheWriteTokens := int(gjson.GetBytes(responseBody, "usage.input_tokens_details.cache_write_tokens").Int()); cacheWriteTokens > usage.PromptTokensDetails.CachedCreationTokens {
+				usage.PromptTokensDetails.CachedCreationTokens = cacheWriteTokens
+			}
 		}
 	}
 
