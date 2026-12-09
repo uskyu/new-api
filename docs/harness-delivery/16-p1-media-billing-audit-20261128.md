@@ -4,7 +4,7 @@
 **生产基线**：`harness-api-20261127-7868b83`，A3 `catalog_version=v12`。\
 **审计范围**：media 池 76 个条目（video 49 + plan 17 + image 10）；按唯一模型 ID 去重后同为 76 个。\
 **数据来源**：生产只读 `billing_setting.billing_expr` / `ModelPrice` / `ModelRatio` / `abilities` / `channels` / `harness_settlements` / `harness_ledger_events`，本地代码与生产日志；未对 76 个模型逐个付费调用。\
-**P1-A 状态**：2026-11-28 冻结；A1 已合并 `c6ae2a125`；P1-A 最终研发收口镜像 `harness-api-20261130-975c7f5` 之后，P0-2 镜像 `harness-api-20261130-8acfc39`、PR #3 合并后的 `harness-api-20261201-558fb59`、v1.25 增量维护镜像 `harness-api-20261203-f0930f8` 与参考秒修复镜像 `harness-api-20261203-14cc1e3` 已部署（480P 逻辑 ID 金丝雀；P1-A2 媒体账本按 `harness-gateway` + 三模型受控开启；P0-2/TA、Flash 参数、C03 隔离与参考视频提交前真实时长测量已部署）；研发收口完成，A2 仍待 Harness 联合验收。冻结基线、wire 契约与验收矩阵见 §10。
+**P1-A 状态**：2026-11-28 冻结；A1 已合并 `c6ae2a125`；P1-A 最终研发收口镜像 `harness-api-20261130-975c7f5` 之后，P0-2、PR #3、v1.25 增量维护、参考秒修复镜像 `harness-api-20261203-14cc1e3` 与 GW-001～GW-009 整改镜像 `harness-api-20261209-43ff81c` 已部署（P1-A2 媒体账本白名单已补齐逻辑入口；GW 整改详见 §10.21）；研发收口完成，A2 仍待 Harness 联合验收。冻结基线、wire 契约与验收矩阵见 §10。
 
 ## 1. 结论
 
@@ -873,3 +873,29 @@ TA 零结算修复、PAI C 组实际秒改价、完整表达式对 Harness 开�
 **Nano Banana**
 
 - 文档已有十种比例与尺寸表；本轮未做付费生成抽测，未修改图片接口。
+
+### 10.21 GW-001～GW-009 整改与生产部署（2026-12-09）
+
+- 代码 `43ff81ccd` 已合入 `harness-api`；CI `48255592236` 前后端通过，镜像
+  `harness-api-20261209-43ff81c`（digest
+  `sha256:03de245daa90774152cf38e1ef8790d1a0c28ca94be232c517cbf37c696357f5`）
+  已部署，容器 healthy，`/api/status` 200。
+- 部署前备份：`/opt/new-api/backups/gw-20261209-20261209T082031Z`。
+- 媒体账本生产白名单更新为：
+  `Nano Banana 2.1 1K,seedance2-480p-second-1,seedance2.5-flash-480p-once-2,seedance2-480p-second`；
+  仅影响新请求，历史任务已冻结。
+- 代码修复：Harness 上游 5xx/524 状态归一化；Responses 缺失终态补
+  `response.failed` 且不再判成功；Harness Request/Run ID 在任务首次 Insert 前写入
+  `private_data.execution`，退款结果写持久审计日志；GPT-6.2 参数规则补丁；
+  DeepSeek/Kimi/Moonshot 输出字段兼容；`GET /v1/models` 无凭据
+  `GATEWAY_UNAUTHORIZED`；B1 成片时长 `observed` 探针。
+- 生产验证：公网无凭据 `/v1/models` 返回 401 `GATEWAY_UNAUTHORIZED`；有效普通
+  API Key 返回 200；无效 Key 保持旧 401 空 code。
+- 真实上游请求尝试：`deepseek-flash`、`gpt-6.2-sol`（渠道 65/76/77）均被供应商返回
+  403「用户额度不足，剩余额度 $-0.177342」；网关已正常转发，未产生成功模型用量或
+  扣费。供应商账户充值前无法完成 GW-007/008 成功请求和出站字段验证。
+- 历史核账：GW-001 四笔同步生图均为 trusted without pre-consume，无网关实际预扣；
+  GW-002 Astra 请求 B1/B3 已存在，Harness ID `73a5e7d6-...`，B3 USD 1.559142；
+  GW-003 六笔无 task/ledger/消费记录，12-08 两笔因旧型号无可用渠道直接拒绝，
+  11-24 24 条错误日志 quota 全 0；供应商受理与退款流水仍需供应商确认。
+- 真实 Harness JWT 的 A3/ETag/304、P1-A2 B1/B3 及供应商 CDN 成片探针仍待复测。
