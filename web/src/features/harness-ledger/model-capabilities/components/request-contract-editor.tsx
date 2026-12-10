@@ -16,10 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { ChevronDown } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import type { UseFormReturn } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
-import { Combobox } from '@/components/ui/combobox'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
 import {
   FormControl,
   FormDescription,
@@ -28,153 +34,161 @@ import {
   FormLabel,
   FormMessage,
 } from '@/components/ui/form'
-import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 
-import type { CapabilityFormValues } from '../lib/form'
+import { parseRequestContract, type CapabilityFormValues } from '../lib/form'
+import {
+  MODEL_CAPABILITY_CUSTOM_TEMPLATE_ID,
+  findRequestContractTemplate,
+  matchRequestContractTemplate,
+  requestContractTemplatesForKind,
+} from '../lib/request-contract-templates'
 
 interface RequestContractEditorProps {
   form: UseFormReturn<CapabilityFormValues>
 }
 
-const METHOD_OPTIONS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
-const CONTENT_TYPE_OPTIONS = [
-  'application/json',
-  'multipart/form-data',
-  'application/x-www-form-urlencoded',
-  'text/event-stream',
-] as const
-
 export function RequestContractEditor(props: RequestContractEditorProps) {
   const { t } = useTranslation()
-  const methodOptions = METHOD_OPTIONS.map((method) => ({
-    value: method,
-    label: method,
-  }))
-  const contentTypeOptions = CONTENT_TYPE_OPTIONS.map((contentType) => ({
-    value: contentType,
-    label: contentType,
-  }))
+  const kind = props.form.watch('kind')
+  const selectedTemplateId = props.form.watch('request_contract_template')
+  const templates = requestContractTemplatesForKind(kind)
+  const selectedTemplate = templates.find(
+    (template) => template.id === selectedTemplateId
+  )
+  const templateValue = selectedTemplate
+    ? selectedTemplate.id
+    : MODEL_CAPABILITY_CUSTOM_TEMPLATE_ID
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const hasJsonError = Boolean(
+    props.form.formState.errors.request_contract_json
+  )
+
+  useEffect(() => {
+    if (hasJsonError) setAdvancedOpen(true)
+  }, [hasJsonError])
 
   return (
     <section className='space-y-3'>
       <div className='space-y-1'>
-        <h3 className='text-sm font-semibold'>{t('Request contract')}</h3>
+        <h3 className='text-sm font-semibold'>{t('Request protocol')}</h3>
         <p className='text-muted-foreground text-xs'>
           {t(
-            'Describe how requests for this model are shaped. The common HTTP fields are stored as top-level keys; put any remaining details in the JSON object.'
+            'Choose a gateway protocol template or use a custom request contract. The JSON is stored exactly as request_contract.'
           )}
         </p>
       </div>
 
-      <div className='grid gap-3 sm:grid-cols-3'>
-        <FormField
-          control={props.form.control}
-          name='request_contract_name'
-          render={({ field }) => (
-            <FormItem className='sm:col-span-3'>
-              <FormLabel>{t('Contract name')}</FormLabel>
-              <FormControl>
-                <Input
-                  placeholder={t('e.g. openai_video_edit_v1')}
-                  {...field}
-                />
-              </FormControl>
-              <FormDescription>
-                {t(
-                  'A stable name for this request shape. Use openai_video_edit_v1 for video edit requests that send a top-level url, resolution, and audio_setting without seconds, aspect_ratio, or size.'
-                )}
-              </FormDescription>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-        <FormField
-          control={props.form.control}
-          name='request_contract_path'
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t('Endpoint path')}</FormLabel>
-              <FormControl>
-                <Input
-                  placeholder={t('e.g. /v1/chat/completions')}
-                  {...field}
-                />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-        <FormField
-          control={props.form.control}
-          name='request_contract_method'
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t('HTTP method')}</FormLabel>
-              <FormControl>
-                <Combobox
-                  options={methodOptions}
-                  value={field.value}
-                  onValueChange={(value) => field.onChange(value ?? '')}
-                  allowCustomValue
-                  placeholder={t('Select or type a method')}
-                  className='w-full'
-                />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-        <FormField
-          control={props.form.control}
-          name='request_contract_content_type'
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t('Content type')}</FormLabel>
-              <FormControl>
-                <Combobox
-                  options={contentTypeOptions}
-                  value={field.value}
-                  onValueChange={(value) => field.onChange(value ?? '')}
-                  allowCustomValue
-                  placeholder={t('Select or type a content type')}
-                  className='w-full'
-                />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-      </div>
-
       <FormField
         control={props.form.control}
-        name='request_contract_json'
+        name='request_contract_template'
         render={({ field }) => (
           <FormItem>
-            <FormLabel>{t('Advanced request contract (JSON)')}</FormLabel>
-            <FormControl>
-              <Textarea
-                rows={7}
-                spellCheck={false}
-                className='font-mono text-xs'
-                placeholder={'{\n  "temperature": 0.7\n}'}
-                {...field}
-              />
-            </FormControl>
+            <FormLabel>{t('Protocol template')}</FormLabel>
+            <Select
+              value={templateValue}
+              onValueChange={(value) => {
+                field.onChange(value)
+                if (value === MODEL_CAPABILITY_CUSTOM_TEMPLATE_ID) return
+                const template = findRequestContractTemplate(value)
+                if (!template) return
+                props.form.setValue(
+                  'request_contract_json',
+                  JSON.stringify(template.build(), null, 2),
+                  { shouldDirty: true, shouldValidate: true }
+                )
+              }}
+            >
+              <FormControl>
+                <SelectTrigger className='w-full sm:w-80'>
+                  <SelectValue placeholder={t('Select a protocol template')} />
+                </SelectTrigger>
+              </FormControl>
+              <SelectContent>
+                {templates.map((template) => (
+                  <SelectItem key={template.id} value={template.id}>
+                    {t(template.labelKey)}
+                  </SelectItem>
+                ))}
+                <SelectItem value={MODEL_CAPABILITY_CUSTOM_TEMPLATE_ID}>
+                  {t('Custom protocol')}
+                </SelectItem>
+              </SelectContent>
+            </Select>
             <FormDescription>
-              {t(
-                'Optional JSON object for the remaining contract fields. Do not repeat the endpoint path, method, or content type here.'
-              )}
-              <br />
-              {t(
-                'This object is published to Harness as-is; do not include internal cost, vendor, or channel information.'
-              )}
+              {selectedTemplate
+                ? t(selectedTemplate.descriptionKey)
+                : t(
+                    'The advanced JSON is kept as the stored contract. Open it to edit a custom protocol.'
+                  )}
             </FormDescription>
             <FormMessage />
           </FormItem>
         )}
       />
+
+      <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
+        <CollapsibleTrigger
+          type='button'
+          className='group/trigger hover:bg-muted/40 flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-colors'
+        >
+          <span className='text-sm font-medium'>
+            {t('Advanced request contract (JSON)')}
+          </span>
+          <ChevronDown
+            className='text-muted-foreground size-4 shrink-0 -rotate-90 transition-transform group-data-[panel-open]/trigger:rotate-0'
+            aria-hidden='true'
+          />
+        </CollapsibleTrigger>
+        <CollapsibleContent className='pt-3'>
+          <FormField
+            control={props.form.control}
+            name='request_contract_json'
+            render={({ field }) => (
+              <FormItem>
+                <FormControl>
+                  <Textarea
+                    rows={10}
+                    spellCheck={false}
+                    className='font-mono text-xs'
+                    placeholder={'{\n  "name": "custom_protocol"\n}'}
+                    value={field.value}
+                    onChange={(event) => {
+                      const value = event.target.value
+                      field.onChange(value)
+                      const template = matchRequestContractTemplate(
+                        parseRequestContract(value),
+                        kind
+                      )
+                      props.form.setValue(
+                        'request_contract_template',
+                        template?.id ?? MODEL_CAPABILITY_CUSTOM_TEMPLATE_ID,
+                        { shouldDirty: true }
+                      )
+                    }}
+                    onBlur={field.onBlur}
+                    name={field.name}
+                    ref={field.ref}
+                  />
+                </FormControl>
+                <FormDescription>
+                  {t(
+                    'Publishing this object is intentional; do not include internal cost, vendor, or channel information.'
+                  )}
+                </FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </CollapsibleContent>
+      </Collapsible>
     </section>
   )
 }

@@ -176,6 +176,8 @@ func TestHarnessModelCapabilityCRUDAndUniquePair(t *testing.T) {
 	require.Len(t, items, 1)
 	firstItem := items[0].(map[string]any)
 	assert.Equal(t, "video", firstItem["resource_pool"])
+	assert.Equal(t, "unknown", firstItem["reference_video_billing"],
+		"the list keeps the normalized reference-video billing field")
 
 	statusFiltered := harnessModelCapabilityTestRequest(t, http.MethodGet,
 		"/api/harness/model-capabilities?status=verified", nil)
@@ -186,16 +188,19 @@ func TestHarnessModelCapabilityCRUDAndUniquePair(t *testing.T) {
 	// PUT replaces the row. The path id wins and created_at is preserved.
 	update := harnessModelCapabilityPayload("video", harnessModelCapabilityTestModel, model.ModelCallCapabilityKindVideo)
 	update.Resolutions = model.ModelCallCapabilityStringList{"1080p"}
+	update.ReferenceVideoBilling = model.ModelCallCapabilityReferenceVideoBillingConditionalIO
 	updateResponse := harnessModelCapabilityTestRequest(t, http.MethodPut,
 		fmt.Sprintf("/api/harness/model-capabilities/%d", firstID), update)
 	require.Equal(t, http.StatusOK, updateResponse.Code)
 	updated := harnessModelCapabilityTestData(t, updateResponse)
 	assert.EqualValues(t, firstID, updated["id"])
 	assert.Equal(t, []any{"1080p"}, updated["resolutions"])
+	assert.Equal(t, "conditional_io", updated["reference_video_billing"])
 	stored, err := model.GetModelCallCapabilityById(firstID)
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 	assert.Equal(t, model.ModelCallCapabilityStringList{"1080p"}, stored.Resolutions)
+	assert.Equal(t, "conditional_io", stored.ReferenceVideoBilling)
 
 	// Moving the second row onto the first row's pair must conflict.
 	collision := harnessModelCapabilityPayload("video", harnessModelCapabilityTestModel, model.ModelCallCapabilityKindVideo)
@@ -248,6 +253,8 @@ func TestHarnessModelCapabilityValidation(t *testing.T) {
 	emptyVerificationInputMode.Verification[0].InputMode = ""
 	invalidVerificationInputMode := harnessModelCapabilityPayload("video", "invalid-verification-input-mode", model.ModelCallCapabilityKindVideo)
 	invalidVerificationInputMode.Verification[0].InputMode = "bogus"
+	invalidReferenceVideoBilling := harnessModelCapabilityPayload("video", "invalid-reference-video-billing", model.ModelCallCapabilityKindVideo)
+	invalidReferenceVideoBilling.ReferenceVideoBilling = "per_reference_second"
 
 	tests := []struct {
 		name string
@@ -265,6 +272,7 @@ func TestHarnessModelCapabilityValidation(t *testing.T) {
 		{name: "input modes unique", body: duplicateInputMode, want: "listed more than once"},
 		{name: "verification input mode required", body: emptyVerificationInputMode, want: "input_mode is required"},
 		{name: "verification input mode enum", body: invalidVerificationInputMode, want: "not a valid input mode"},
+		{name: "reference video billing enum", body: invalidReferenceVideoBilling, want: "reference_video_billing"},
 		{
 			name: "request contract must be an object",
 			body: nil,
@@ -293,6 +301,73 @@ func TestHarnessModelCapabilityValidation(t *testing.T) {
 	}
 }
 
+// TestHarnessModelCapabilityDerivesFrameSupportAndBilling pins the compatibility
+// contract: input modes are the source of truth for the legacy frame booleans,
+// reference-video billing is a closed enum normalized from empty, and image_edit
+// is a valid image input mode.
+func TestHarnessModelCapabilityDerivesFrameSupportAndBilling(t *testing.T) {
+	setupHarnessTierCatalogTestDB(t, nil)
+	configureHarnessTierCatalogTiers(t, []setting.HarnessCatalogTier{
+		{ID: "video", DisplayName: "视频", Kind: setting.HarnessCatalogKindVideo},
+		{ID: "image", DisplayName: "图片", Kind: setting.HarnessCatalogKindImage},
+	})
+
+	firstLast := harnessModelCapabilityPayload("video", "first-last-frame-model", model.ModelCallCapabilityKindVideo)
+	firstLast.InputModes = model.ModelCallCapabilityStringList{model.ModelCallCapabilityInputModeFirstLastFrame}
+	firstLast.SupportsFirstFrame = false
+	firstLast.SupportsLastFrame = false
+	firstLast.ReferenceVideoBilling = model.ModelCallCapabilityReferenceVideoBillingSeparateReferencePrice
+	recorder := harnessModelCapabilityTestRequest(t, http.MethodPost,
+		"/api/harness/model-capabilities", firstLast)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	data := harnessModelCapabilityTestData(t, recorder)
+	assert.Equal(t, true, data["supports_first_frame"])
+	assert.Equal(t, true, data["supports_last_frame"])
+	assert.Equal(t, "separate_reference_price", data["reference_video_billing"])
+
+	stored, err := model.GetModelCallCapabilityByPair("first-last-frame-model", "video")
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.True(t, stored.SupportsFirstFrame, "the derived booleans are persisted")
+	assert.True(t, stored.SupportsLastFrame)
+	assert.Equal(t, "separate_reference_price", stored.ReferenceVideoBilling)
+
+	// A stale client value cannot override the modes, and an absent billing mode
+	// is stored as unknown.
+	textOnly := harnessModelCapabilityPayload("video", "text-only-frame-model", model.ModelCallCapabilityKindVideo)
+	textOnly.InputModes = model.ModelCallCapabilityStringList{model.ModelCallCapabilityInputModeTextToVideo}
+	textOnly.SupportsFirstFrame = true
+	textOnly.SupportsLastFrame = true
+	textOnly.ReferenceVideoBilling = ""
+	recorder = harnessModelCapabilityTestRequest(t, http.MethodPost,
+		"/api/harness/model-capabilities", textOnly)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	data = harnessModelCapabilityTestData(t, recorder)
+	assert.Equal(t, false, data["supports_first_frame"])
+	assert.Equal(t, false, data["supports_last_frame"])
+	assert.Equal(t, "unknown", data["reference_video_billing"])
+
+	stored, err = model.GetModelCallCapabilityByPair("text-only-frame-model", "video")
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.False(t, stored.SupportsFirstFrame)
+	assert.False(t, stored.SupportsLastFrame)
+	assert.Equal(t, "unknown", stored.ReferenceVideoBilling)
+
+	// image_edit is accepted alongside the other image input modes.
+	imageEdit := harnessModelCapabilityPayload("image", "image-edit-model", model.ModelCallCapabilityKindImage)
+	imageEdit.InputModes = model.ModelCallCapabilityStringList{
+		model.ModelCallCapabilityInputModeTextToImage,
+		model.ModelCallCapabilityInputModeImageEdit,
+		model.ModelCallCapabilityInputModeReferenceImage,
+	}
+	recorder = harnessModelCapabilityTestRequest(t, http.MethodPost,
+		"/api/harness/model-capabilities", imageEdit)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	data = harnessModelCapabilityTestData(t, recorder)
+	assert.Equal(t, []any{"text_to_image", "image_edit", "reference_image"}, data["input_modes"])
+}
+
 func TestHarnessModelCapabilityImportAndSeed(t *testing.T) {
 	setupHarnessTierCatalogTestDB(t, nil)
 	configureHarnessTierCatalogTiers(t, []setting.HarnessCatalogTier{
@@ -306,6 +381,7 @@ func TestHarnessModelCapabilityImportAndSeed(t *testing.T) {
 	require.NoError(t, model.CreateModelCallCapability(&existing))
 
 	newItem := harnessModelCapabilityPayload("plan", "new-model", model.ModelCallCapabilityKindVideo)
+	newItem.ReferenceVideoBilling = model.ModelCallCapabilityReferenceVideoBillingAdditiveCeil
 	invalid := harnessModelCapabilityPayload("video", "bad-model", model.ModelCallCapabilityKindVideo)
 	invalid.Verification[0].EvidenceRequestID = ""
 
@@ -370,6 +446,12 @@ func TestHarnessModelCapabilityImportAndSeed(t *testing.T) {
 	validErrors, ok := data["errors"].([]any)
 	require.True(t, ok, "errors must be an array")
 	assert.Empty(t, validErrors)
+
+	importedNew, err := model.GetModelCallCapabilityByPair("new-model", "plan")
+	require.NoError(t, err)
+	require.NotNil(t, importedNew)
+	assert.Equal(t, "additive_ceil", importedNew.ReferenceVideoBilling,
+		"import must preserve the reference-video billing mode")
 
 	overwriteItem := harnessModelCapabilityPayload("video", "existing-model", model.ModelCallCapabilityKindVideo)
 	overwriteItem.Resolutions = model.ModelCallCapabilityStringList{"1080p"}

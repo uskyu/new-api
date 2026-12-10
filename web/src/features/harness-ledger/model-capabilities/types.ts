@@ -52,6 +52,7 @@ export interface ModelCapabilityRow {
   request_contract?: Record<string, unknown> | null
   billing_basis?: string | null
   billing_note?: string | null
+  reference_video_billing?: string | null
   verification?: CapabilityVerificationRow[] | null
   internal_vendor?: string | null
   internal_cost?: string | null
@@ -92,12 +93,15 @@ export interface ModelCapabilityInput {
   fixed_durations: number[]
   max_reference_images?: number
   max_reference_videos?: number
-  supports_first_frame: boolean
-  supports_last_frame: boolean
-  supports_audio: boolean
+  // The gateway derives frame support from the declared input modes, so the
+  // console no longer sends these legacy booleans.
+  supports_first_frame?: boolean
+  supports_last_frame?: boolean
+  supports_audio?: boolean
   request_contract: Record<string, unknown>
   billing_basis: string
   billing_note: string
+  reference_video_billing?: string
   verification: CapabilityVerificationRow[]
   internal_vendor: string
   internal_cost: string

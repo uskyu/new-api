@@ -48,6 +48,7 @@ import {
   BillingCapabilityFields,
   GenerationCapabilityFields,
   InternalCapabilityFields,
+  ReferenceLimitsCapabilityFields,
 } from './capability-fields'
 import { RequestContractEditor } from './request-contract-editor'
 import { VerificationEditor } from './verification-editor'
@@ -156,10 +157,13 @@ export function CapabilityFormDialog(props: CapabilityFormDialogProps) {
             </Alert>
           ) : null}
           <BasicCapabilityFields form={form} />
-          <GenerationCapabilityFields form={form} />
-          <RequestContractEditor form={form} />
+          {form.watch('kind') === 'video' ? (
+            <GenerationCapabilityFields form={form} />
+          ) : null}
+          <ReferenceLimitsCapabilityFields form={form} />
           <BillingCapabilityFields form={form} />
           <VerificationEditor form={form} />
+          <RequestContractEditor form={form} />
           <InternalCapabilityFields form={form} />
         </form>
       </Form>

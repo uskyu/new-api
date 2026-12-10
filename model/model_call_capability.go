@@ -51,6 +51,7 @@ const (
 	ModelCallCapabilityInputModeReferenceVideo = "reference_video"
 	ModelCallCapabilityInputModeFirstLastFrame = "first_last_frame"
 	ModelCallCapabilityInputModeTextToImage    = "text_to_image"
+	ModelCallCapabilityInputModeImageEdit      = "image_edit"
 	ModelCallCapabilityInputModeVideoEdit      = "video_edit"
 )
 
@@ -64,7 +65,45 @@ var modelCallCapabilityInputModes = []string{
 	ModelCallCapabilityInputModeReferenceVideo,
 	ModelCallCapabilityInputModeFirstLastFrame,
 	ModelCallCapabilityInputModeTextToImage,
+	ModelCallCapabilityInputModeImageEdit,
 	ModelCallCapabilityInputModeVideoEdit,
+}
+
+// Reference-video billing modes describe how a model's reference-video input
+// participates in billing. The enum is forwarded to the platform by A3, so an
+// empty stored value is reported as "unknown" rather than an empty string.
+const (
+	ModelCallCapabilityReferenceVideoBillingNone                   = "none"
+	ModelCallCapabilityReferenceVideoBillingAdditiveCeil           = "additive_ceil"
+	ModelCallCapabilityReferenceVideoBillingSeparateReferencePrice = "separate_reference_price"
+	ModelCallCapabilityReferenceVideoBillingConditionalIO          = "conditional_io"
+	ModelCallCapabilityReferenceVideoBillingUnknown                = "unknown"
+)
+
+var modelCallCapabilityReferenceVideoBillingValues = []string{
+	ModelCallCapabilityReferenceVideoBillingNone,
+	ModelCallCapabilityReferenceVideoBillingAdditiveCeil,
+	ModelCallCapabilityReferenceVideoBillingSeparateReferencePrice,
+	ModelCallCapabilityReferenceVideoBillingConditionalIO,
+	ModelCallCapabilityReferenceVideoBillingUnknown,
+}
+
+// IsModelCallCapabilityReferenceVideoBilling reports whether value belongs to
+// the closed reference-video billing enum.
+func IsModelCallCapabilityReferenceVideoBilling(value string) bool {
+	return slices.Contains(modelCallCapabilityReferenceVideoBillingValues, value)
+}
+
+// NormalizeModelCallCapabilityReferenceVideoBilling trims and lowercases the
+// value and maps an empty one to "unknown". Membership is still checked by the
+// caller, because an unrecognised value must not silently become "unknown" on
+// write.
+func NormalizeModelCallCapabilityReferenceVideoBilling(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "" {
+		return ModelCallCapabilityReferenceVideoBillingUnknown
+	}
+	return value
 }
 
 // IsModelCallCapabilityInputMode reports whether value belongs to the closed
@@ -87,6 +126,17 @@ func ValidateModelCallCapabilityInputModes(modes []string) error {
 		seen[mode] = struct{}{}
 	}
 	return nil
+}
+
+// DeriveFrameSupportFromInputModes overwrites the legacy first/last frame
+// booleans from the declared input modes. The columns stay in the schema for
+// compatibility, but input modes are the source of truth for both the admin API
+// and the A3 projection.
+func (row *ModelCallCapability) DeriveFrameSupportFromInputModes() {
+	row.SupportsFirstFrame = slices.Contains(row.InputModes, ModelCallCapabilityInputModeFirstFrame) ||
+		slices.Contains(row.InputModes, ModelCallCapabilityInputModeFirstLastFrame)
+	row.SupportsLastFrame = slices.Contains(row.InputModes, ModelCallCapabilityInputModeLastFrame) ||
+		slices.Contains(row.InputModes, ModelCallCapabilityInputModeFirstLastFrame)
 }
 
 // ValidateModelCallCapabilityRow statically validates one capability row.
@@ -116,6 +166,9 @@ func ValidateModelCallCapabilityRow(row ModelCallCapability) error {
 	}
 	if row.DurationMin > row.DurationMax {
 		return errors.New("duration_min must not exceed duration_max")
+	}
+	if referenceVideoBilling := NormalizeModelCallCapabilityReferenceVideoBilling(row.ReferenceVideoBilling); !IsModelCallCapabilityReferenceVideoBilling(referenceVideoBilling) {
+		return errors.New("reference_video_billing must be none, additive_ceil, separate_reference_price, conditional_io or unknown")
 	}
 	if err := ValidateModelCallCapabilityInputModes(row.InputModes); err != nil {
 		return err
@@ -182,6 +235,8 @@ type ModelCallCapability struct {
 
 	BillingBasis string `json:"billing_basis" gorm:"type:varchar(32)"`
 	BillingNote  string `json:"billing_note" gorm:"type:text"`
+
+	ReferenceVideoBilling string `json:"reference_video_billing" gorm:"type:varchar(32)"`
 
 	Verification ModelCallCapabilityVerificationList `json:"verification" gorm:"type:text"`
 
@@ -367,6 +422,7 @@ func ListModelCallCapabilities(query ModelCallCapabilityListQuery) ([]ModelCallC
 		}
 		total := int64(len(matched))
 		rows := modelCallCapabilityPage(matched, page, pageSize)
+		normalizeModelCallCapabilityListRows(rows)
 		return rows, total, nil
 	}
 
@@ -382,7 +438,19 @@ func ListModelCallCapabilities(query ModelCallCapabilityListQuery) ([]ModelCallC
 	if err != nil {
 		return nil, 0, err
 	}
+	normalizeModelCallCapabilityListRows(rows)
 	return rows, total, nil
+}
+
+// normalizeModelCallCapabilityListRows makes the admin list consistent with the
+// current contract without writing anything back: frame support is derived from
+// input modes, and an empty reference-video billing value is reported as
+// "unknown".
+func normalizeModelCallCapabilityListRows(rows []ModelCallCapability) {
+	for index := range rows {
+		rows[index].DeriveFrameSupportFromInputModes()
+		rows[index].ReferenceVideoBilling = NormalizeModelCallCapabilityReferenceVideoBilling(rows[index].ReferenceVideoBilling)
+	}
 }
 
 // hasVerificationStatus reports whether the row claims the given status. A row

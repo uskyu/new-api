@@ -31,16 +31,20 @@
     "supports_last_frame": false,
     "supports_audio": false,
     "request_contract": {
-      "name": "openai_image_v1",
-      "endpoint": "/v1/images/generations",
-      "image_field": "image_with_roles",
-      "image_roles": [
-        "reference_image"
+      "name": "gemini_image_v1",
+      "endpoint": "/v1beta/models/{model}:generateContent",
+      "contents_field": "contents",
+      "parts_field": "contents[].parts",
+      "text_field": "contents[].parts[].text",
+      "response_modalities_field": "generationConfig.responseModalities",
+      "response_modalities": [
+        "IMAGE"
       ],
-      "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
-      "n": 1,
-      "response_format": "b64_json"
+      "candidate_count_field": "generationConfig.candidateCount",
+      "candidate_count": 1,
+      "image_config_field": "generationConfig.imageConfig",
+      "aspect_ratio_field": "generationConfig.imageConfig.aspectRatio",
+      "image_size_field": "generationConfig.imageConfig.imageSize"
     },
     "billing_basis": "per_image",
     "billing_note": "按生成图片张数计费，n=1；不按 Token 或秒重复计费。",
@@ -119,7 +123,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.009/张",
     "internal_note": "Excel/文档 v1.25 当前为同步 generateContent；本档10个比例均有符合样本（含复用1:1历史）；参考图/编辑/并发/失败退款未验收，故 max_reference_images=0；按张计费 n=1。插件仍保留旧异步视频任务路径，接入以现行同步合同为准。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "Nano Banana 2.1 2K",
@@ -153,16 +158,20 @@
     "supports_last_frame": false,
     "supports_audio": false,
     "request_contract": {
-      "name": "openai_image_v1",
-      "endpoint": "/v1/images/generations",
-      "image_field": "image_with_roles",
-      "image_roles": [
-        "reference_image"
+      "name": "gemini_image_v1",
+      "endpoint": "/v1beta/models/{model}:generateContent",
+      "contents_field": "contents",
+      "parts_field": "contents[].parts",
+      "text_field": "contents[].parts[].text",
+      "response_modalities_field": "generationConfig.responseModalities",
+      "response_modalities": [
+        "IMAGE"
       ],
-      "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
-      "n": 1,
-      "response_format": "b64_json"
+      "candidate_count_field": "generationConfig.candidateCount",
+      "candidate_count": 1,
+      "image_config_field": "generationConfig.imageConfig",
+      "aspect_ratio_field": "generationConfig.imageConfig.aspectRatio",
+      "image_size_field": "generationConfig.imageConfig.imageSize"
     },
     "billing_basis": "per_image",
     "billing_note": "按生成图片张数计费，n=1；不按 Token 或秒重复计费。",
@@ -241,7 +250,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.009/张",
     "internal_note": "Excel/文档 v1.25 当前为同步 generateContent；本档10个比例均有符合样本（含复用1:1历史）；参考图/编辑/并发/失败退款未验收，故 max_reference_images=0；按张计费 n=1。插件仍保留旧异步视频任务路径，接入以现行同步合同为准。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "Nano Banana 2.1 4K",
@@ -275,16 +285,20 @@
     "supports_last_frame": false,
     "supports_audio": false,
     "request_contract": {
-      "name": "openai_image_v1",
-      "endpoint": "/v1/images/generations",
-      "image_field": "image_with_roles",
-      "image_roles": [
-        "reference_image"
+      "name": "gemini_image_v1",
+      "endpoint": "/v1beta/models/{model}:generateContent",
+      "contents_field": "contents",
+      "parts_field": "contents[].parts",
+      "text_field": "contents[].parts[].text",
+      "response_modalities_field": "generationConfig.responseModalities",
+      "response_modalities": [
+        "IMAGE"
       ],
-      "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
-      "n": 1,
-      "response_format": "b64_json"
+      "candidate_count_field": "generationConfig.candidateCount",
+      "candidate_count": 1,
+      "image_config_field": "generationConfig.imageConfig",
+      "aspect_ratio_field": "generationConfig.imageConfig.aspectRatio",
+      "image_size_field": "generationConfig.imageConfig.imageSize"
     },
     "billing_basis": "per_image",
     "billing_note": "按生成图片张数计费，n=1；不按 Token 或秒重复计费。",
@@ -363,7 +377,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.011/张",
     "internal_note": "Excel/文档 v1.25 当前为同步 generateContent；本档10个比例均有符合样本（含复用1:1历史）；参考图/编辑/并发/失败退款未验收，故 max_reference_images=0；按张计费 n=1。插件仍保留旧异步视频任务路径，接入以现行同步合同为准。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "Nano Banana Pro 1K",
@@ -397,16 +412,20 @@
     "supports_last_frame": false,
     "supports_audio": false,
     "request_contract": {
-      "name": "openai_image_v1",
-      "endpoint": "/v1/images/generations",
-      "image_field": "image_with_roles",
-      "image_roles": [
-        "reference_image"
+      "name": "gemini_image_v1",
+      "endpoint": "/v1beta/models/{model}:generateContent",
+      "contents_field": "contents",
+      "parts_field": "contents[].parts",
+      "text_field": "contents[].parts[].text",
+      "response_modalities_field": "generationConfig.responseModalities",
+      "response_modalities": [
+        "IMAGE"
       ],
-      "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
-      "n": 1,
-      "response_format": "b64_json"
+      "candidate_count_field": "generationConfig.candidateCount",
+      "candidate_count": 1,
+      "image_config_field": "generationConfig.imageConfig",
+      "aspect_ratio_field": "generationConfig.imageConfig.aspectRatio",
+      "image_size_field": "generationConfig.imageConfig.imageSize"
     },
     "billing_basis": "per_image",
     "billing_note": "按生成图片张数计费，n=1；不按 Token 或秒重复计费。",
@@ -485,7 +504,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.016/张",
     "internal_note": "Excel/文档 v1.25 当前为同步 generateContent；本档10个比例均有符合样本（含复用1:1历史）；参考图/编辑/并发/失败退款未验收，故 max_reference_images=0；按张计费 n=1。插件仍保留旧异步视频任务路径，接入以现行同步合同为准。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "Nano Banana Pro 2K",
@@ -519,16 +539,20 @@
     "supports_last_frame": false,
     "supports_audio": false,
     "request_contract": {
-      "name": "openai_image_v1",
-      "endpoint": "/v1/images/generations",
-      "image_field": "image_with_roles",
-      "image_roles": [
-        "reference_image"
+      "name": "gemini_image_v1",
+      "endpoint": "/v1beta/models/{model}:generateContent",
+      "contents_field": "contents",
+      "parts_field": "contents[].parts",
+      "text_field": "contents[].parts[].text",
+      "response_modalities_field": "generationConfig.responseModalities",
+      "response_modalities": [
+        "IMAGE"
       ],
-      "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
-      "n": 1,
-      "response_format": "b64_json"
+      "candidate_count_field": "generationConfig.candidateCount",
+      "candidate_count": 1,
+      "image_config_field": "generationConfig.imageConfig",
+      "aspect_ratio_field": "generationConfig.imageConfig.aspectRatio",
+      "image_size_field": "generationConfig.imageConfig.imageSize"
     },
     "billing_basis": "per_image",
     "billing_note": "按生成图片张数计费，n=1；不按 Token 或秒重复计费。",
@@ -607,7 +631,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.016/张",
     "internal_note": "Excel/文档 v1.25 当前为同步 generateContent；本档10个比例均有符合样本（含复用1:1历史）；参考图/编辑/并发/失败退款未验收，故 max_reference_images=0；按张计费 n=1。插件仍保留旧异步视频任务路径，接入以现行同步合同为准。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "Nano Banana Pro 4K",
@@ -641,16 +666,20 @@
     "supports_last_frame": false,
     "supports_audio": false,
     "request_contract": {
-      "name": "openai_image_v1",
-      "endpoint": "/v1/images/generations",
-      "image_field": "image_with_roles",
-      "image_roles": [
-        "reference_image"
+      "name": "gemini_image_v1",
+      "endpoint": "/v1beta/models/{model}:generateContent",
+      "contents_field": "contents",
+      "parts_field": "contents[].parts",
+      "text_field": "contents[].parts[].text",
+      "response_modalities_field": "generationConfig.responseModalities",
+      "response_modalities": [
+        "IMAGE"
       ],
-      "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
-      "n": 1,
-      "response_format": "b64_json"
+      "candidate_count_field": "generationConfig.candidateCount",
+      "candidate_count": 1,
+      "image_config_field": "generationConfig.imageConfig",
+      "aspect_ratio_field": "generationConfig.imageConfig.aspectRatio",
+      "image_size_field": "generationConfig.imageConfig.imageSize"
     },
     "billing_basis": "per_image",
     "billing_note": "按生成图片张数计费，n=1；不按 Token 或秒重复计费。",
@@ -729,7 +758,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.016/张",
     "internal_note": "Excel/文档 v1.25 当前为同步 generateContent；本档10个比例均有符合样本（含复用1:1历史）；参考图/编辑/并发/失败退款未验收，故 max_reference_images=0；按张计费 n=1。插件仍保留旧异步视频任务路径，接入以现行同步合同为准。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "gpt-image-2.5-flare",
@@ -767,13 +797,12 @@
     "request_contract": {
       "name": "openai_image_v1",
       "endpoint": "/v1/images/generations",
-      "image_field": "image_with_roles",
-      "image_roles": [
-        "reference_image"
-      ],
-      "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
+      "model_field": "model",
+      "prompt_field": "prompt",
+      "n_field": "n",
       "n": 1,
+      "size_field": "size",
+      "response_format_field": "response_format",
       "response_format": "b64_json"
     },
     "billing_basis": "per_image",
@@ -853,7 +882,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.018/张；n=1",
     "internal_note": "Excel 2026-12-03：同步按张，公共单价×分组倍率1=USD 0.018/张，n=1；静态1K/2K各10比例、4K 6比例（1:1/16:9/9:16/3:2/2:3/4:3）共30组合有成功样本；aspect_ratios 为并集，4K 不支持 3:4/5:4/4:5/21:9；GIF auto 另用独立模板；编辑/n>1/透明背景/长超时退款未验。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "gpt-image-2.5-sunburst",
@@ -891,13 +921,12 @@
     "request_contract": {
       "name": "openai_image_v1",
       "endpoint": "/v1/images/generations",
-      "image_field": "image_with_roles",
-      "image_roles": [
-        "reference_image"
-      ],
-      "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
+      "model_field": "model",
+      "prompt_field": "prompt",
+      "n_field": "n",
       "n": 1,
+      "size_field": "size",
+      "response_format_field": "response_format",
       "response_format": "b64_json"
     },
     "billing_basis": "per_image",
@@ -977,7 +1006,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.018/张；n=1",
     "internal_note": "Excel 2026-12-03：同步按张，公共单价×分组倍率1=USD 0.018/张，n=1；静态1K/2K各10比例、4K 6比例（1:1/16:9/9:16/3:2/2:3/4:3）共30组合有成功样本；aspect_ratios 为并集，4K 不支持 3:4/5:4/4:5/21:9；GIF auto 另用独立模板；编辑/n>1/透明背景/长超时退款未验。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "gpt-image-2.6-flare",
@@ -1015,13 +1045,12 @@
     "request_contract": {
       "name": "openai_image_v1",
       "endpoint": "/v1/images/generations",
-      "image_field": "image_with_roles",
-      "image_roles": [
-        "reference_image"
-      ],
-      "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
+      "model_field": "model",
+      "prompt_field": "prompt",
+      "n_field": "n",
       "n": 1,
+      "size_field": "size",
+      "response_format_field": "response_format",
       "response_format": "b64_json"
     },
     "billing_basis": "per_image",
@@ -1101,7 +1130,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.018/张；n=1",
     "internal_note": "Excel 2026-12-03：同步按张，公共单价×分组倍率1=USD 0.018/张，n=1；静态1K/2K各10比例、4K 6比例（1:1/16:9/9:16/3:2/2:3/4:3）共30组合有成功样本；aspect_ratios 为并集，4K 不支持 3:4/5:4/4:5/21:9；GIF auto 另用独立模板；编辑/n>1/透明背景/长超时退款未验。 2.6-flare GIF16:9/4:5/21:9 使用各自补测成功模板，仍有波动风险。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "gpt-image-2.6-sunburst",
@@ -1139,13 +1169,12 @@
     "request_contract": {
       "name": "openai_image_v1",
       "endpoint": "/v1/images/generations",
-      "image_field": "image_with_roles",
-      "image_roles": [
-        "reference_image"
-      ],
-      "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
+      "model_field": "model",
+      "prompt_field": "prompt",
+      "n_field": "n",
       "n": 1,
+      "size_field": "size",
+      "response_format_field": "response_format",
       "response_format": "b64_json"
     },
     "billing_basis": "per_image",
@@ -1225,7 +1254,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.018/张；n=1",
     "internal_note": "Excel 2026-12-03：同步按张，公共单价×分组倍率1=USD 0.018/张，n=1；静态1K/2K各10比例、4K 6比例（1:1/16:9/9:16/3:2/2:3/4:3）共30组合有成功样本；aspect_ratios 为并集，4K 不支持 3:4/5:4/4:5/21:9；GIF auto 另用独立模板；编辑/n>1/透明背景/长超时退款未验。 2.6-sunburst GIF16:9/4:5/21:9 使用各自补测成功模板，仍有波动风险。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "gemini-omni-1.1-flash-1080p-10s",
@@ -1250,19 +1280,15 @@
     "supports_last_frame": false,
     "supports_audio": false,
     "request_contract": {
-      "name": "openai_video_v1",
+      "name": "openai_video_omni_v1",
       "endpoint": "/v1/videos",
       "image_field": "image_with_roles",
-      "image_roles": [
-        "first_frame",
-        "last_frame",
-        "reference_image"
+      "image_aliases": [
+        "images"
       ],
-      "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
       "size_field": "size",
-      "seconds_field": "seconds",
-      "seconds_type": "integer"
+      "seconds_field": null
     },
     "billing_basis": "per_request",
     "billing_note": "按次固定价，不乘秒数；10秒由 model 锁定；参考图/参考视频不改变单次价（普通型号插件不接受 images）。",
@@ -1278,7 +1304,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.114/次（倍率1已含）",
     "internal_note": "Excel 2026-11-13：1080P 普通10秒固定规格；本次未传 size 实出1920x1080，显式 size 及竖屏未验；2 为 Gemini 系列图片上限，普通型号不接受 images；逐行画幅按实际输出仅列16:9。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "gemini-omni-1.1-flash-1080p-10s-first-last-frame",
@@ -1303,19 +1330,15 @@
     "supports_last_frame": true,
     "supports_audio": false,
     "request_contract": {
-      "name": "openai_video_v1",
+      "name": "openai_video_omni_v1",
       "endpoint": "/v1/videos",
       "image_field": "image_with_roles",
-      "image_roles": [
-        "first_frame",
-        "last_frame",
-        "reference_image"
+      "image_aliases": [
+        "images"
       ],
-      "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
       "size_field": "size",
-      "seconds_field": "seconds",
-      "seconds_type": "integer"
+      "seconds_field": null
     },
     "billing_basis": "per_request",
     "billing_note": "按次固定价，不乘秒数；10秒由 model 锁定；首尾帧两图不单独计费。",
@@ -1331,7 +1354,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.114/次（倍率1已含）",
     "internal_note": "Excel 2026-11-13：1080P 首尾帧10秒，JSON images 顺序传两图，本次真实样本通过；1080P 显式 size/竖屏未验；逐行画幅按实际输出仅列16:9。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "gemini-omni-1.1-flash-720p-10s",
@@ -1359,19 +1383,15 @@
     "supports_last_frame": false,
     "supports_audio": false,
     "request_contract": {
-      "name": "openai_video_v1",
+      "name": "openai_video_omni_v1",
       "endpoint": "/v1/videos",
       "image_field": "image_with_roles",
-      "image_roles": [
-        "first_frame",
-        "last_frame",
-        "reference_image"
+      "image_aliases": [
+        "images"
       ],
-      "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
       "size_field": "size",
-      "seconds_field": "seconds",
-      "seconds_type": "integer"
+      "seconds_field": null
     },
     "billing_basis": "per_request",
     "billing_note": "按次固定价，不乘秒数；10秒由 model 锁定；720p 用 size 1280x720/720x1280（或16:9/9:16），参考图/视频不改变单次价。",
@@ -1394,7 +1414,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.102/次（倍率1已含）",
     "internal_note": "Excel 2026-11-13：720P 普通10秒固定规格，720p 可用 size=1280x720 或 720x1280，不用 aspect_ratio；普通生成本次通过；2 为系列图片上限，普通型号不接受 images。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "gemini-omni-1.1-flash-720p-10s-first-last-frame",
@@ -1422,19 +1443,15 @@
     "supports_last_frame": true,
     "supports_audio": false,
     "request_contract": {
-      "name": "openai_video_v1",
+      "name": "openai_video_omni_v1",
       "endpoint": "/v1/videos",
       "image_field": "image_with_roles",
-      "image_roles": [
-        "first_frame",
-        "last_frame",
-        "reference_image"
+      "image_aliases": [
+        "images"
       ],
-      "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
       "size_field": "size",
-      "seconds_field": "seconds",
-      "seconds_type": "integer"
+      "seconds_field": null
     },
     "billing_basis": "per_request",
     "billing_note": "按次固定价，不乘秒数；10秒由 model 锁定；首尾帧两图不单独计费。",
@@ -1457,7 +1474,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.102/次（倍率1已含）",
     "internal_note": "Excel 2026-11-13：720P 首尾帧10秒，JSON images 按顺序传两图，本次真实样本通过；720p 可用 size=1280x720/720x1280 或 16:9/9:16。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "gemini-omni-1.2-flash-720p-10s",
@@ -1485,19 +1503,15 @@
     "supports_last_frame": false,
     "supports_audio": false,
     "request_contract": {
-      "name": "openai_video_v1",
+      "name": "openai_video_omni_v1",
       "endpoint": "/v1/videos",
       "image_field": "image_with_roles",
-      "image_roles": [
-        "first_frame",
-        "last_frame",
-        "reference_image"
+      "image_aliases": [
+        "images"
       ],
-      "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
       "size_field": "size",
-      "seconds_field": "seconds",
-      "seconds_type": "integer"
+      "seconds_field": null
     },
     "billing_basis": "per_request",
     "billing_note": "按次固定价，不乘秒数；10秒由 model 锁定；720p 用 size 1280x720/720x1280（或16:9/9:16）。",
@@ -1520,7 +1534,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.12/次（倍率1已含）",
     "internal_note": "Excel 2026-11-13：720P 普通10秒固定规格，本次10秒样本通过；2 为系列图片上限，普通型号不接受 images；逐行画幅按 size 声明。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "gemini-omni-1.2-flash-720p-15s",
@@ -1548,19 +1563,15 @@
     "supports_last_frame": false,
     "supports_audio": false,
     "request_contract": {
-      "name": "openai_video_v1",
+      "name": "openai_video_omni_v1",
       "endpoint": "/v1/videos",
       "image_field": "image_with_roles",
-      "image_roles": [
-        "first_frame",
-        "last_frame",
-        "reference_image"
+      "image_aliases": [
+        "images"
       ],
-      "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
       "size_field": "size",
-      "seconds_field": "seconds",
-      "seconds_type": "integer"
+      "seconds_field": null
     },
     "billing_basis": "per_request",
     "billing_note": "按次固定价，不乘秒数；15秒由 model 锁定；720p 用 size 1280x720/720x1280（或16:9/9:16）。",
@@ -1583,7 +1594,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.24/次（倍率1已含）",
     "internal_note": "Excel 2026-11-13：720P 普通15秒固定规格，本次15秒样本通过；按次价格不乘秒；2 为系列图片上限，普通型号不接受 images。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "seedance2-1080p-once",
@@ -1628,7 +1640,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -1884,7 +1895,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "Excel 2026-11-26【停用，仅历史价】USD 1.30/次",
     "internal_note": "Excel 2026-11-26 将 seedance2-1080p-once 标为【停用，仅历史价】USD 1.30/次；生产 A3 2026-12-09 仍列为在售，故按生产清单收录，价格/能力暂用历史行，待生产复核。历史：4–15秒，9图/3视频/3音频，标准入口透传已修复但实单组合未全验；逐行画幅待核。；Excel 标注停用/仅历史价，能力状态置为 unknown 待复核",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "seedance2-720p-once-1",
@@ -1928,7 +1940,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -2135,7 +2146,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.83/次",
     "internal_note": "Excel 2026-11-26：720P 按次，4–15秒，9图/3视频/3音频上游声明，但 2026-11-08 参考视频实测返回 VIDEO_REF_BLOCKED，故 max_reference_videos=0；11/25 图片输入5秒样本通过但采用未证实；按次只收1次；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "seedance2-720p-once-2",
@@ -2179,7 +2191,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -2386,7 +2397,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.68/次",
     "internal_note": "Excel 2026-11-26：720P 按次，4–15秒，上游声明图片9/视频0/音频3；2026-12-02 标注来源暂时下架、暂停选择；插件保留1–60秒 sanity bound，Excel 明确4–15秒；11/25 图片输入样本通过但采用未证实；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "seedance2-720p-once-3",
@@ -2431,7 +2443,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -2687,7 +2698,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.75/次",
     "internal_note": "Excel 2026-11-26：720P 按次，4–15秒，9图/3视频/3音频；11/25 参考视频5秒样本画面不符，但仍按可提交声明；按次只收1次；线路降权；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "seedance2-fast-720p-once-3",
@@ -2732,7 +2744,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -2988,7 +2999,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.40/次",
     "internal_note": "Excel 2026-11-26：Fast 720P 按次，4–15秒，9图/3视频/3音频；11/25 参考视频5秒样本可辨认，按次只收1次；来源自报健康较好；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "seedance2-fast-720p-once-4",
@@ -3033,7 +3045,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -3289,7 +3300,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.49/次",
     "internal_note": "Excel 2026-11-26：Fast 720P 按次，4–15秒，9图/3视频/3音频；11/25 参考视频5秒样本可辨认，按次只收1次；来源自报健康较好；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "seedance2.5-720p-once",
@@ -3334,7 +3346,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -3590,7 +3601,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 1.13/次（生效表达式；公开描述残留1.58，以表达式为准）",
     "internal_note": "Excel 2026-11-26：2.5 720P 按次，5–30秒，30图/10视频/10音频；生效表达式 tier(per_video,1.13)，公开描述残留1.58 以生效表达式为准；11/25 参考视频5秒样本通过但画面利用未证；来源降权；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "seedance2.5-flash-480p-once-2",
@@ -3634,7 +3646,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -3841,7 +3852,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.85/条",
     "internal_note": "Excel 2026-11-26：Flash 480P 按次，5–30秒，图片10/视频0/音频5；官方精确版本映射待核；2026-11-25 图片输入5秒成片854x480，图片主体相符但采用未证实；按次不乘秒；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "seedance2.5-flash-720p-once-2",
@@ -3885,7 +3897,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -4092,7 +4103,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 1.20/条",
     "internal_note": "Excel 2026-11-26：Flash 720P 按次，5–30秒，图片10/视频0/音频5；官方精确版本映射待核；2026-11-25 图片输入5秒成片1280x720，图片主体相符但采用未证实；按次不乘秒；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "wan3-1080p-once",
@@ -4136,7 +4148,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -4357,7 +4368,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.89/次",
     "internal_note": "Excel 2026-11-26：Wan 1080P 按次，2–30秒，10图/5视频/5音频；参考能力待确认，11/25 参考视频样本画面不符；资源每日有限；按次只收1次；6种画幅按系列声明，逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "wan3-720p-once",
@@ -4401,7 +4413,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -4622,7 +4633,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.89/次",
     "internal_note": "Excel 2026-11-26：Wan 720P 按次，2–30秒，10图/5视频/5音频；参考能力待确认，11/25 参考视频样本画面不符；资源每日有限；按次只收1次；6种画幅按系列声明，逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "MiniMax-H3-Max-480p",
@@ -4652,7 +4664,7 @@
     "supports_last_frame": false,
     "supports_audio": false,
     "request_contract": {
-      "name": "openai_video_v1",
+      "name": "openai_video_minimax_v1",
       "endpoint": "/v1/videos",
       "image_field": "image_with_roles",
       "image_roles": [
@@ -4662,9 +4674,12 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
-      "seconds_type": "integer"
+      "seconds_type": "integer",
+      "image_aliases": [
+        "images"
+      ],
+      "resolution_field": "resolution"
     },
     "billing_basis": "billing_second",
     "billing_note": "按实际生成秒计费；参考图不单独计秒；该普通型号插件不接受 images，参考视频/音频未逐项实测。",
@@ -4715,7 +4730,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.012/秒（倍率1已含）",
     "internal_note": "Excel 2026-11-13：480P 普通型号，5–15秒，本次5秒样本通过；普通模式不接受 images，2 为 MiniMax 新系列声明的图片上限（仅首尾帧型号实际可传）；视频/音频参考和多图边界未逐项实测；6种画幅按插件声明，逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "MiniMax-H3-Max-480p-first-last-frame",
@@ -4745,7 +4761,7 @@
     "supports_last_frame": true,
     "supports_audio": false,
     "request_contract": {
-      "name": "openai_video_v1",
+      "name": "openai_video_minimax_v1",
       "endpoint": "/v1/videos",
       "image_field": "image_with_roles",
       "image_roles": [
@@ -4755,9 +4771,12 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
-      "seconds_type": "integer"
+      "seconds_type": "integer",
+      "image_aliases": [
+        "images"
+      ],
+      "resolution_field": "resolution"
     },
     "billing_basis": "billing_second",
     "billing_note": "按实际生成秒计费；首帧/尾帧图片不单独计秒；不混视频或音频参考。",
@@ -4808,7 +4827,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.012/秒（倍率1已含）",
     "internal_note": "Excel 2026-11-13：480P 首尾帧型号，images 按首帧、尾帧顺序，配置1–2图，本次5秒首尾帧样本通过；视频/音频参考未逐项实测；6种画幅按插件声明，逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "MiniMax-H3-Max-768p",
@@ -4838,7 +4858,7 @@
     "supports_last_frame": false,
     "supports_audio": false,
     "request_contract": {
-      "name": "openai_video_v1",
+      "name": "openai_video_minimax_v1",
       "endpoint": "/v1/videos",
       "image_field": "image_with_roles",
       "image_roles": [
@@ -4848,9 +4868,12 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
-      "seconds_type": "integer"
+      "seconds_type": "integer",
+      "image_aliases": [
+        "images"
+      ],
+      "resolution_field": "resolution"
     },
     "billing_basis": "billing_second",
     "billing_note": "按实际生成秒计费；参考图不单独计秒；该普通型号插件不接受 images，参考视频/音频未逐项实测。",
@@ -4901,7 +4924,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.024/秒（倍率1已含）",
     "internal_note": "Excel 2026-11-13：768P 普通型号，5–15秒，本次5秒样本通过；普通模式不接受 images，2 为系列图片上限（仅首尾帧型号实际可传）；视频/音频参考和多图边界未逐项实测；6种画幅按插件声明，逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "MiniMax-H3-Max-768p-first-last-frame",
@@ -4931,7 +4955,7 @@
     "supports_last_frame": true,
     "supports_audio": false,
     "request_contract": {
-      "name": "openai_video_v1",
+      "name": "openai_video_minimax_v1",
       "endpoint": "/v1/videos",
       "image_field": "image_with_roles",
       "image_roles": [
@@ -4941,9 +4965,12 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
-      "seconds_type": "integer"
+      "seconds_type": "integer",
+      "image_aliases": [
+        "images"
+      ],
+      "resolution_field": "resolution"
     },
     "billing_basis": "billing_second",
     "billing_note": "按实际生成秒计费；首帧/尾帧图片不单独计秒；不混视频或音频参考。",
@@ -4994,7 +5021,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.024/秒（倍率1已含）",
     "internal_note": "Excel 2026-11-13：768P 首尾帧型号，images 按首帧、尾帧顺序，配置1–2图，本次5秒首尾帧样本通过；视频/音频参考未逐项实测；6种画幅按插件声明，逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "grok-video1.5-720p-second",
@@ -5035,7 +5063,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -5151,7 +5178,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.03/实际输出秒",
     "internal_note": "Excel 2026-11-12：720P，1–15整数秒，文生/单首帧/最多7张参考图，当前入口不接受视频输入；历史720P基础生成及扣费样本通过；480P 档已停用并排除。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "happyhorse1.1-1080p-second",
@@ -5192,7 +5220,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -5308,7 +5335,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.11/实际输出秒",
     "internal_note": "Excel 2026-11-12：1080P，3–15整数秒，文生/单首帧/最多9张参考图三种模式互斥；基础生成及扣费有历史样本；不同素材组合未视为全部通过。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "happyhorse1.1-720p-edit-second",
@@ -5326,7 +5354,7 @@
     "duration_step": 0,
     "fixed_durations": [],
     "max_reference_images": 0,
-    "max_reference_videos": 1,
+    "max_reference_videos": 0,
     "supports_first_frame": false,
     "supports_last_frame": false,
     "supports_audio": false,
@@ -5354,7 +5382,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.08/计费输出秒",
     "internal_note": "Excel 2026-11-12：独立720P视频编辑入口，action=video-edit，顶层 url 必填 HTTPS 参考视频，audio_setting 仅 origin，不传 seconds/duration/size/ratio/aspect_ratio；2026-11-26 一次5计费输出秒样本净扣 USD 0.40。该行 input_mode 用 reference_video 表示编辑视频输入，与基础生成型号的参考视频能力不同；输出时长随输入视频，3–15 为家族声明上限而非可选参数。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "happyhorse1.1-720p-second",
@@ -5395,7 +5424,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -5511,7 +5539,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.08/实际输出秒",
     "internal_note": "Excel 2026-11-12：720P，3–15整数秒，文生/单首帧/最多9张参考图三种模式互斥；基础生成及扣费有历史样本；不同素材组合未视为全部通过。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "kling4-1080p-second-no-video",
@@ -5553,7 +5582,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -5704,7 +5732,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.29/实际输出秒",
     "internal_note": "Excel 2026-11-12：1080P，3–30整数秒；文生、图片参考或关键帧，最多10图，不接受参考视频；无视频输入历史样本通过，其他素材组合未全验。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "kling4-1080p-second-with-video",
@@ -5744,7 +5773,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -5825,7 +5853,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "I≤O：USD 0.35×O；I>O：USD 0.18×(I+O)（I/O为实际输入/输出秒）",
     "internal_note": "Excel 2026-11-12：1080P with-video 档必须提供参考视频，可联合图片，不与关键帧或音频参考混用；最多10图/5视频；I>O、I<O、I=O 均有真实生成及扣费样本。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "conditional_io"
   },
   {
     "model_name": "kling4-720p-second-no-video",
@@ -5867,7 +5896,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -6018,7 +6046,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.19/实际输出秒",
     "internal_note": "Excel 2026-11-12：720P，3–30整数秒；文生、图片参考或关键帧，最多10图，不接受参考视频；无视频输入历史样本通过，其他素材组合未全验。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "kling4-720p-second-with-video",
@@ -6058,7 +6087,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -6139,7 +6167,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "I≤O：USD 0.23×O；I>O：USD 0.12×(I+O)（I/O为实际输入/输出秒）",
     "internal_note": "Excel 2026-11-12：720P with-video 档必须提供参考视频，可联合图片，不与关键帧或音频参考混用；最多10图/5视频；I>O、I<O、I=O 均有真实生成及扣费样本。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "conditional_io"
   },
   {
     "model_name": "muse-video-720p",
@@ -6182,7 +6211,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -6228,7 +6256,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.012/秒（倍率1已含）",
     "internal_note": "Excel 2026-11-13：仅 muse-video-720p 开放，seconds 为字符串 10/20/30，可用 aspect_ratio；仅10秒文生已测，20/30秒及普通多图未逐项实测；1080P、首尾帧型号已下架；5种画幅按插件声明，逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "seedance2-1080p-second-1",
@@ -6273,7 +6302,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -6529,7 +6557,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.26/计费秒（有参考：ceil(生成秒+实际参考总秒)×0.26；无参考：生成秒×0.26）",
     "internal_note": "Excel 2026-11-25：1080P 一笔5秒参考视频样本通过，成片1920x1080；按计费秒表达式，2026-11-09 5+4.2+4.2→14计费秒样本核验；逐行画幅仅写全比例，按插件集合声明，逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "additive_ceil"
   },
   {
     "model_name": "seedance2-1080p-second-2",
@@ -6574,7 +6603,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -6830,7 +6858,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.26/计费秒（有参考：ceil(生成秒+实际参考总秒)×0.26；无参考：生成秒×0.26）",
     "internal_note": "Excel 2026-11-25：1080P 一笔5秒参考视频样本通过；Excel 未披露时长，插件保留1–60秒 sanity bound，exact 范围待供应确认；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "additive_ceil"
   },
   {
     "model_name": "seedance2-480p-second",
@@ -6875,7 +6904,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -7131,7 +7159,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "Excel 无独立供应价行（待核）",
     "internal_note": "该名为插件 PAI_SECOND 别名，Excel 当前49条按秒明细无独立行，故价格/计费口径待核；能力按 Seedance 2.0 系列声明（9图/3视频、4–15秒）；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "additive_ceil"
   },
   {
     "model_name": "seedance2-480p-second-1",
@@ -7176,7 +7205,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -7432,7 +7460,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.07/计费秒（有参考：ceil(生成秒+实际参考总秒)×0.07；无参考：生成秒×0.07）",
     "internal_note": "Excel 2026-11-25：480P 一笔5秒参考视频样本通过，成片864x496；2026-11-30 改价后 5+5.056→11计费秒样本净扣 USD 0.77；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "additive_ceil"
   },
   {
     "model_name": "seedance2-480p-second-2",
@@ -7477,7 +7506,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -7733,7 +7761,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.08/请求秒",
     "internal_note": "Excel 2026-11-25：480P 一笔5秒参考视频样本通过；Excel 未披露时长，插件保留1–60秒 sanity bound；该行历史计价为请求秒，逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "seedance2-480p-second-3",
@@ -7778,7 +7807,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -8034,7 +8062,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.07/计费秒（有参考：ceil(生成秒+实际参考总秒)×0.07；无参考：生成秒×0.07）",
     "internal_note": "Excel 2026-11-25：480P 一笔5秒参考视频样本通过；2026-11-30 改价后 5+5.056→11计费秒样本净扣 USD 0.77；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "additive_ceil"
   },
   {
     "model_name": "seedance2-480p-second-noref",
@@ -8078,7 +8107,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -8285,7 +8313,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "Excel 无独立供应价行（待核）",
     "internal_note": "该名为插件 -noref canary 别名，Excel 当前明细无独立行和价格，故价格/计费待核；max_reference_videos=0 依据插件仅在请求含 reference_video 时拒绝；图片能力保留；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "seedance2-4k-second",
@@ -8330,7 +8359,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -8586,7 +8614,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.52/计费秒（有参考：ceil(生成秒+实际参考总秒)×0.52；无参考：生成秒×0.52）",
     "internal_note": "Excel 2026-11-25：4K 一笔5秒参考视频样本通过，成片3840x2160；0.52新售价仅保存/回读确认，未新增该价实扣样本；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "additive_ceil"
   },
   {
     "model_name": "seedance2-720p-second-1",
@@ -8631,7 +8660,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -8887,7 +8915,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.07/计费秒（有参考：ceil(生成秒+实际参考总秒)×0.07；无参考：生成秒×0.07）",
     "internal_note": "Excel 2026-11-25：720P 一笔5秒参考视频样本通过；2026-11-30 改价后 5+5.056→11计费秒样本净扣 USD 0.77；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "additive_ceil"
   },
   {
     "model_name": "seedance2-720p-second-2",
@@ -8932,7 +8961,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -9188,7 +9216,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.09/请求秒",
     "internal_note": "Excel 2026-11-25：720P 一笔5秒参考视频样本通过；Excel 未披露时长，插件保留1–60秒 sanity bound；该行历史计价为请求秒；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "seedance2-fast-480p-second-1",
@@ -9233,7 +9262,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -9489,7 +9517,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.05/计费秒（有参考：ceil(生成秒+实际参考总秒)×0.05；无参考：生成秒×0.05）",
     "internal_note": "Excel 2026-11-25：Fast 480P 一笔5秒参考视频样本通过；2026-11-30 改价后 5+5.056→11计费秒样本净扣 USD 0.55；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "additive_ceil"
   },
   {
     "model_name": "seedance2-fast-480p-second-2",
@@ -9534,7 +9563,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -9790,7 +9818,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.07/请求秒",
     "internal_note": "Excel 2026-11-25：Fast 480P 一笔5秒参考视频样本通过；Excel 未披露时长，插件保留1–60秒 sanity bound；该行历史计价为请求秒；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "seedance2-fast-720p-second-1",
@@ -9835,7 +9864,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -10091,7 +10119,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.07/计费秒（有参考：ceil(生成秒+实际参考总秒)×0.07；无参考：生成秒×0.07）",
     "internal_note": "Excel 2026-11-25：Fast 720P 一笔5秒参考视频样本通过；2026-11-30 改价后 5+5.056→11计费秒样本净扣 USD 0.77；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "additive_ceil"
   },
   {
     "model_name": "seedance2-fast-720p-second-2",
@@ -10136,7 +10165,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -10392,7 +10420,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.09/请求秒",
     "internal_note": "Excel 2026-11-25：Fast 720P 一笔5秒参考视频样本通过；Excel 未披露时长，插件保留1–60秒 sanity bound；该行历史计价为请求秒；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "seedance2-mini-480p-second",
@@ -10437,7 +10466,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -10693,7 +10721,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.04/计费秒（有参考：ceil(生成秒+实际参考总秒)×0.04；无参考：生成秒×0.04）",
     "internal_note": "Excel 2026-11-25：Mini 480P 一笔5秒参考视频样本通过；2026-11-09 5+4.2+4.2→14计费秒样本核验；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "additive_ceil"
   },
   {
     "model_name": "seedance2-mini-720p-second",
@@ -10738,7 +10767,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -10994,7 +11022,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.05/计费秒（有参考：ceil(生成秒+实际参考总秒)×0.05；无参考：生成秒×0.05）",
     "internal_note": "Excel 2026-11-25：Mini 720P 一笔5秒参考视频样本通过；2026-11-09 5+4.2+4.2→14计费秒样本核验；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "additive_ceil"
   },
   {
     "model_name": "seedance2.5-1080p-second-1",
@@ -11039,7 +11068,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -11295,7 +11323,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.47/计费秒（有参考：ceil(生成秒+实际参考总秒)×0.47；无参考：生成秒×0.47）",
     "internal_note": "Excel 2026-11-25：1080P 一笔5秒参考视频样本通过；2026-11-09 5+4.2+4.2→14计费秒样本核验；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "additive_ceil"
   },
   {
     "model_name": "seedance2.5-480p-second-1",
@@ -11340,7 +11369,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -11596,7 +11624,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.08/计费秒（有参考：ceil(生成秒+实际参考总秒)×0.08；无参考：生成秒×0.08）",
     "internal_note": "Excel 2026-11-25：480P 一笔5秒参考视频样本通过；2026-11-09 5+4.2+4.2→14计费秒样本核验；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "additive_ceil"
   },
   {
     "model_name": "seedance2.5-480p-second-2",
@@ -11641,7 +11670,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -11897,7 +11925,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.10/请求秒",
     "internal_note": "Excel 2026-11-25：480P 一笔5秒参考视频样本通过；该行历史计价为请求秒；2026-12-02 标注来源暂时下架、暂停选择，网关调用名保留；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "seedance2.5-480p-second-3",
@@ -11942,7 +11971,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -12198,7 +12226,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.08/计费秒（有参考：ceil(生成秒+实际参考总秒)×0.08；无参考：生成秒×0.08）",
     "internal_note": "Excel 2026-11-25：480P 一笔5秒参考视频样本通过；2026-11-09 5+4.2+4.2→14计费秒样本核验；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "additive_ceil"
   },
   {
     "model_name": "seedance2.5-480p-second-4",
@@ -12243,7 +12272,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -12499,7 +12527,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.08/请求秒",
     "internal_note": "Excel 2026-11-25：480P 一笔5秒参考视频样本通过；该行历史计价为请求秒；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "seedance2.5-720p-second-1",
@@ -12544,7 +12573,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -12800,7 +12828,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.12/计费秒（有参考：ceil(生成秒+实际参考总秒)×0.12；无参考：生成秒×0.12）",
     "internal_note": "Excel 2026-11-25：720P 一笔5秒参考视频样本通过；2026-11-30 改价后 5+5.056→11计费秒样本净扣 USD 1.32；2026-11-11 供应声明参考视频时长计入生成时长，当前计量待核；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "additive_ceil"
   },
   {
     "model_name": "seedance2.5-720p-second-2",
@@ -12845,7 +12874,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -13101,7 +13129,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.17/请求秒",
     "internal_note": "Excel 2026-11-25：720P 一笔5秒参考视频样本通过；该行历史计价为请求秒；2026-12-02 标注来源暂时下架、暂停选择；参考能力尚未验证；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "unknown"
   },
   {
     "model_name": "seedance2.5-720p-second-3",
@@ -13146,7 +13175,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -13402,7 +13430,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.12/请求秒",
     "internal_note": "Excel 2026-11-25：720P 一笔5秒参考视频样本通过，但近10条有失败、线路降权；该行历史计价为请求秒；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "seedance2.5-flash-480p-second-1",
@@ -13447,7 +13476,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -13703,7 +13731,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "无参考 USD 0.05/生成秒；带参考 生成秒×0.09＋ceil(实际参考总秒)×0.05",
     "internal_note": "Excel 2026-11-16：公开请求5–30秒，来源声明4–30秒（4秒待核）；参考视频最多5段，仅单个5.055秒参考+5秒生成样本有证据；最新两段式价格仅配置回读，未按新价重跑付费样本；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "separate_reference_price"
   },
   {
     "model_name": "seedance2.5-flash-720p-second-1",
@@ -13748,7 +13777,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -14004,7 +14032,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "无参考 USD 0.06/生成秒；带参考 生成秒×0.13＋ceil(实际参考总秒)×0.065",
     "internal_note": "Excel 2026-11-16：公开请求5–30秒，来源声明4–30秒（4秒待核）；参考视频最多5段，仅单个5.055秒参考+5秒生成样本有证据；最新两段式价格仅配置回读，未按新价重跑付费样本；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "separate_reference_price"
   },
   {
     "model_name": "wan3-1080p-second",
@@ -14048,7 +14077,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -14269,7 +14297,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.12/计费秒（有参考：ceil(生成秒+实际参考总秒)×0.12；无参考：生成秒×0.12）",
     "internal_note": "Excel 2026-11-25：1080P 一笔5秒参考视频样本通过，成片1920x1080；2026-11-09 5+4.2+4.2→14计费秒样本核验；支持2–30整数秒与-1自动时长；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "additive_ceil"
   },
   {
     "model_name": "wan3-480p-second-1",
@@ -14313,7 +14342,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -14534,7 +14562,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.04/计费秒（有参考：ceil(生成秒+实际参考总秒)×0.04；无参考：生成秒×0.04）",
     "internal_note": "Excel 2026-11-25：480P 一笔5秒参考视频样本通过，成片854x480；2026-11-09 5+4.2+4.2→14计费秒样本核验；该行仅列16:9/9:16/1:1/4:3/3:4，adaptive 按系列声明，逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "additive_ceil"
   },
   {
     "model_name": "wan3-480p-second-2",
@@ -14578,7 +14607,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -14799,7 +14827,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.04/计费秒（有参考：ceil(生成秒+实际参考总秒)×0.04；无参考：生成秒×0.04）",
     "internal_note": "Excel 2026-11-25：480P 一笔5秒参考视频样本通过；2026-11-09 5+4.2+4.2→14计费秒样本核验；Excel画幅写全比例，按系列集合声明；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "additive_ceil"
   },
   {
     "model_name": "wan3-720p-second-1",
@@ -14843,7 +14872,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -15064,7 +15092,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.07/计费秒（有参考：ceil(生成秒+实际参考总秒)×0.07；无参考：生成秒×0.07）",
     "internal_note": "Excel 2026-11-25：720P 一笔5秒参考视频样本通过；2026-11-09 5+4.2+4.2→14计费秒样本核验；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "additive_ceil"
   },
   {
     "model_name": "wan3-720p-second-2",
@@ -15108,7 +15137,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -15329,7 +15357,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.07/计费秒（有参考：ceil(生成秒+实际参考总秒)×0.07；无参考：生成秒×0.07）",
     "internal_note": "Excel 2026-11-25：720P 一笔5秒参考视频样本通过；2026-11-09 5+4.2+4.2→14计费秒样本核验；逐行画幅待核。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "additive_ceil"
   },
   {
     "model_name": "wan3.0-video-1080p",
@@ -15373,7 +15402,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -15594,7 +15622,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.16/实际输出秒",
     "internal_note": "Excel 2026-11-12：文生、首尾帧、图片/视频/音频参考；最多10图/5视频/5音频，首尾帧与多模态参考互斥；2026-11-26 2秒样本按输入0/输出2秒净扣，符合预期；单参考5秒样本仅按输出秒收费，其他组合待验。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "wan3.0-video-480p",
@@ -15638,7 +15667,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -15859,7 +15887,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.04/实际输出秒",
     "internal_note": "Excel 2026-11-12：文生、首尾帧、图片/视频/音频参考；最多10图/5视频/5音频，首尾帧与多模态参考互斥；2026-11-26 2秒样本按输入0/输出2秒净扣，符合预期；单参考5秒样本仅按输出秒收费，其他组合待验。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "wan3.0-video-720p",
@@ -15903,7 +15932,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -16124,7 +16152,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.08/实际输出秒",
     "internal_note": "Excel 2026-11-12：文生、首尾帧、图片/视频/音频参考；最多10图/5视频/5音频，首尾帧与多模态参考互斥；2026-11-26 2秒样本按输入0/输出2秒净扣，符合预期；单参考5秒样本仅按输出秒收费，其他组合待验。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "wan3.0-video-prime-1080p",
@@ -16168,7 +16197,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -16389,7 +16417,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.25/实际输出秒",
     "internal_note": "Excel 2026-11-12：文生、首尾帧、图片/视频/音频参考；最多10图/5视频/5音频，首尾帧与多模态参考互斥；2026-11-26 2秒样本按输入0/输出2秒净扣，符合预期；单参考5秒样本仅按输出秒收费，其他组合待验。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "wan3.0-video-prime-480p",
@@ -16433,7 +16462,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -16654,7 +16682,8 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.07/实际输出秒",
     "internal_note": "Excel 2026-11-12：文生、首尾帧、图片/视频/音频参考；最多10图/5视频/5音频，首尾帧与多模态参考互斥；2026-11-26 2秒样本按输入0/输出2秒净扣，符合预期；单参考5秒样本仅按输出秒收费，其他组合待验。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   },
   {
     "model_name": "wan3.0-video-prime-720p",
@@ -16698,7 +16727,6 @@
       ],
       "video_field": "video_with_roles",
       "aspect_ratio_field": "aspect_ratio",
-      "size_field": "size",
       "seconds_field": "seconds",
       "seconds_type": "integer"
     },
@@ -16919,6 +16947,7 @@
     "internal_vendor": "供应商声明",
     "internal_cost": "USD 0.13/实际输出秒",
     "internal_note": "Excel 2026-11-12：文生、首尾帧、图片/视频/音频参考；最多10图/5视频/5音频，首尾帧与多模态参考互斥；2026-11-26 2秒样本按输入0/输出2秒净扣，符合预期；单参考5秒样本仅按输出秒收费，其他组合待验。",
-    "source": "excel+supplier_doc"
+    "source": "excel+supplier_doc",
+    "reference_video_billing": "none"
   }
 ]

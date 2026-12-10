@@ -88,8 +88,9 @@ func TestModelCallCapabilityJSONColumnsRoundTripAcrossDialects(t *testing.T) {
 					"prompt_field": "prompt",
 					"mode":         "text_to_video",
 				},
-				BillingBasis: ModelCallCapabilityBillingSecond,
-				BillingNote:  "billed per generated second",
+				BillingBasis:          ModelCallCapabilityBillingSecond,
+				BillingNote:           "billed per generated second",
+				ReferenceVideoBilling: ModelCallCapabilityReferenceVideoBillingSeparateReferencePrice,
 				Verification: ModelCallCapabilityVerificationList{{
 					InputMode:         "text_to_video",
 					AspectRatio:       "16:9",
@@ -117,6 +118,7 @@ func TestModelCallCapabilityJSONColumnsRoundTripAcrossDialects(t *testing.T) {
 			assert.Equal(t, row.RequestContract, stored.RequestContract)
 			assert.Equal(t, row.Verification, stored.Verification)
 			assert.Equal(t, row.BillingBasis, stored.BillingBasis)
+			assert.Equal(t, "separate_reference_price", stored.ReferenceVideoBilling)
 			assert.True(t, stored.SupportsFirstFrame)
 			assert.True(t, stored.SupportsAudio)
 
@@ -185,6 +187,101 @@ func TestModelCallCapabilityJSONValueScanShapes(t *testing.T) {
 	require.NoError(t, err)
 	require.IsType(t, "", value)
 	assert.Contains(t, value.(string), `"status":"verified"`)
+}
+
+// TestModelCallCapabilityReferenceVideoBillingValidation pins the closed enum:
+// empty is still valid and reported as unknown, while an unrecognised value must
+// fail the static row contract.
+func TestModelCallCapabilityReferenceVideoBillingValidation(t *testing.T) {
+	validRow := ModelCallCapability{
+		ModelName:    "reference-video-billing-model",
+		ResourcePool: "video",
+		Kind:         ModelCallCapabilityKindVideo,
+		InputModes:   ModelCallCapabilityStringList{ModelCallCapabilityInputModeTextToVideo},
+		BillingBasis: ModelCallCapabilityBillingSecond,
+	}
+	for _, value := range []string{
+		"",
+		ModelCallCapabilityReferenceVideoBillingNone,
+		ModelCallCapabilityReferenceVideoBillingAdditiveCeil,
+		ModelCallCapabilityReferenceVideoBillingSeparateReferencePrice,
+		ModelCallCapabilityReferenceVideoBillingConditionalIO,
+		ModelCallCapabilityReferenceVideoBillingUnknown,
+	} {
+		row := validRow
+		row.ReferenceVideoBilling = value
+		require.NoError(t, ValidateModelCallCapabilityRow(row), "value %q must validate", value)
+	}
+
+	invalid := validRow
+	invalid.ReferenceVideoBilling = "per_reference"
+	require.ErrorContains(t, ValidateModelCallCapabilityRow(invalid), "reference_video_billing")
+}
+
+// TestListModelCallCapabilitiesDerivesFrameSupportInMemory pins the admin-list
+// projection: legacy frame booleans are derived from input modes in the returned
+// rows only, and an empty reference-video billing mode is reported as unknown
+// without being written back.
+func TestListModelCallCapabilitiesDerivesFrameSupportInMemory(t *testing.T) {
+	db := openModelCallCapabilityDB(t, "sqlite")
+	previous := DB
+	DB = db
+	t.Cleanup(func() { DB = previous })
+
+	firstLast := ModelCallCapability{
+		ModelName:    "list-frame-model",
+		ResourcePool: "video",
+		Kind:         ModelCallCapabilityKindVideo,
+		InputModes:   ModelCallCapabilityStringList{ModelCallCapabilityInputModeFirstLastFrame},
+		// Deliberately stale stored values.
+		SupportsFirstFrame: false,
+		SupportsLastFrame:  false,
+		BillingBasis:       ModelCallCapabilityBillingSecond,
+	}
+	require.NoError(t, CreateModelCallCapability(&firstLast))
+
+	textOnly := ModelCallCapability{
+		ModelName:             "list-text-model",
+		ResourcePool:          "video",
+		Kind:                  ModelCallCapabilityKindVideo,
+		InputModes:            ModelCallCapabilityStringList{ModelCallCapabilityInputModeTextToVideo},
+		SupportsFirstFrame:    true,
+		SupportsLastFrame:     true,
+		BillingBasis:          ModelCallCapabilityBillingSecond,
+		ReferenceVideoBilling: ModelCallCapabilityReferenceVideoBillingNone,
+	}
+	require.NoError(t, CreateModelCallCapability(&textOnly))
+
+	rows, total, err := ListModelCallCapabilities(ModelCallCapabilityListQuery{Page: 1, PageSize: 10})
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, total)
+	byName := make(map[string]ModelCallCapability, len(rows))
+	for _, row := range rows {
+		byName[row.ModelName] = row
+	}
+
+	firstLastRow := byName[firstLast.ModelName]
+	assert.True(t, firstLastRow.SupportsFirstFrame)
+	assert.True(t, firstLastRow.SupportsLastFrame)
+	assert.Equal(t, ModelCallCapabilityReferenceVideoBillingUnknown, firstLastRow.ReferenceVideoBilling)
+
+	textOnlyRow := byName[textOnly.ModelName]
+	assert.False(t, textOnlyRow.SupportsFirstFrame)
+	assert.False(t, textOnlyRow.SupportsLastFrame)
+	assert.Equal(t, ModelCallCapabilityReferenceVideoBillingNone, textOnlyRow.ReferenceVideoBilling)
+
+	storedFirstLast, err := GetModelCallCapabilityById(firstLast.ID)
+	require.NoError(t, err)
+	require.NotNil(t, storedFirstLast)
+	assert.False(t, storedFirstLast.SupportsFirstFrame, "the list must not persist derived booleans")
+	assert.False(t, storedFirstLast.SupportsLastFrame)
+	assert.Equal(t, "", storedFirstLast.ReferenceVideoBilling, "an empty billing mode stays empty in the database")
+
+	storedTextOnly, err := GetModelCallCapabilityById(textOnly.ID)
+	require.NoError(t, err)
+	require.NotNil(t, storedTextOnly)
+	assert.True(t, storedTextOnly.SupportsFirstFrame)
+	assert.True(t, storedTextOnly.SupportsLastFrame)
 }
 
 // TestModelCallCapabilitySeedRowsValidate pins the compiled seed's shape: every

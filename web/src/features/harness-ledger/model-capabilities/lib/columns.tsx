@@ -273,34 +273,43 @@ export function useModelCapabilityColumns(
           )
         }
         return (
-          <div className='flex flex-wrap items-center gap-1'>
-            {counts.verified > 0 ? (
-              <StatusBadge
-                variant={
-                  MODEL_CAPABILITY_VERIFICATION_PRESENTATION.verified.variant
-                }
-                label={t('{{count}} verified', { count: counts.verified })}
-                copyable={false}
-              />
-            ) : null}
-            {counts.declared > 0 ? (
-              <StatusBadge
-                variant={
-                  MODEL_CAPABILITY_VERIFICATION_PRESENTATION.declared.variant
-                }
-                label={t('{{count}} declared', { count: counts.declared })}
-                copyable={false}
-              />
-            ) : null}
-            {counts.unknown > 0 ? (
-              <StatusBadge
-                variant={
-                  MODEL_CAPABILITY_VERIFICATION_PRESENTATION.unknown.variant
-                }
-                label={t('{{count}} unknown', { count: counts.unknown })}
-                copyable={false}
-              />
-            ) : null}
+          <div className='flex flex-wrap items-center gap-1 text-xs tabular-nums'>
+            <StatusBadge
+              type='text'
+              variant={
+                MODEL_CAPABILITY_VERIFICATION_PRESENTATION.verified.variant
+              }
+              label={t('Verified {{count}}', {
+                count: formatNumber(counts.verified, locale),
+              })}
+              copyable={false}
+            />
+            <span className='text-muted-foreground' aria-hidden='true'>
+              /
+            </span>
+            <StatusBadge
+              type='text'
+              variant={
+                MODEL_CAPABILITY_VERIFICATION_PRESENTATION.declared.variant
+              }
+              label={t('Declared {{count}}', {
+                count: formatNumber(counts.declared, locale),
+              })}
+              copyable={false}
+            />
+            <span className='text-muted-foreground' aria-hidden='true'>
+              /
+            </span>
+            <StatusBadge
+              type='text'
+              variant={
+                MODEL_CAPABILITY_VERIFICATION_PRESENTATION.unknown.variant
+              }
+              label={t('Unknown {{count}}', {
+                count: formatNumber(counts.unknown, locale),
+              })}
+              copyable={false}
+            />
           </div>
         )
       },

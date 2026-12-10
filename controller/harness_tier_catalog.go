@@ -104,6 +104,8 @@ type harnessModelCapability struct {
 
 	BillingBasis string `json:"billing_basis,omitempty"`
 
+	ReferenceVideoBilling string `json:"reference_video_billing,omitempty"`
+
 	Verification []harnessModelCapabilityVerification `json:"verification"`
 }
 
@@ -117,8 +119,16 @@ type harnessModelCapabilityVerification struct {
 }
 
 // harnessModelCapabilityFromRow projects a stored row onto the public contract.
-// Internal procurement fields are intentionally not copied.
+// Internal procurement fields are intentionally not copied. Frame support is
+// derived from input modes so legacy rows whose booleans disagree still publish
+// the call shape the modes actually describe.
 func harnessModelCapabilityFromRow(row model.ModelCallCapability) harnessModelCapability {
+	referenceVideoBilling := model.NormalizeModelCallCapabilityReferenceVideoBilling(row.ReferenceVideoBilling)
+	if !model.IsModelCallCapabilityReferenceVideoBilling(referenceVideoBilling) {
+		// Keep the public enum closed even if an old database value predates it.
+		referenceVideoBilling = model.ModelCallCapabilityReferenceVideoBillingUnknown
+	}
+	row.DeriveFrameSupportFromInputModes()
 	verification := make([]harnessModelCapabilityVerification, 0, len(row.Verification))
 	for _, entry := range row.Verification {
 		verification = append(verification, harnessModelCapabilityVerification{
@@ -138,23 +148,24 @@ func harnessModelCapabilityFromRow(row model.ModelCallCapability) harnessModelCa
 		})
 	}
 	return harnessModelCapability{
-		ResourcePool:       row.ResourcePool,
-		Kind:               row.Kind,
-		InputModes:         []string(row.InputModes),
-		AspectRatios:       []string(row.AspectRatios),
-		Resolutions:        []string(row.Resolutions),
-		DurationMin:        row.DurationMin,
-		DurationMax:        row.DurationMax,
-		DurationStep:       row.DurationStep,
-		FixedDurations:     []int(row.FixedDurations),
-		MaxReferenceImages: row.MaxReferenceImages,
-		MaxReferenceVideos: row.MaxReferenceVideos,
-		SupportsFirstFrame: row.SupportsFirstFrame,
-		SupportsLastFrame:  row.SupportsLastFrame,
-		SupportsAudio:      row.SupportsAudio,
-		RequestContract:    map[string]any(row.RequestContract),
-		BillingBasis:       row.BillingBasis,
-		Verification:       verification,
+		ResourcePool:          row.ResourcePool,
+		Kind:                  row.Kind,
+		InputModes:            []string(row.InputModes),
+		AspectRatios:          []string(row.AspectRatios),
+		Resolutions:           []string(row.Resolutions),
+		DurationMin:           row.DurationMin,
+		DurationMax:           row.DurationMax,
+		DurationStep:          row.DurationStep,
+		FixedDurations:        []int(row.FixedDurations),
+		MaxReferenceImages:    row.MaxReferenceImages,
+		MaxReferenceVideos:    row.MaxReferenceVideos,
+		SupportsFirstFrame:    row.SupportsFirstFrame,
+		SupportsLastFrame:     row.SupportsLastFrame,
+		SupportsAudio:         row.SupportsAudio,
+		RequestContract:       map[string]any(row.RequestContract),
+		BillingBasis:          row.BillingBasis,
+		ReferenceVideoBilling: referenceVideoBilling,
+		Verification:          verification,
 	}
 }
 

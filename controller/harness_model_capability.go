@@ -90,6 +90,10 @@ func normalizeHarnessModelCapability(row *model.ModelCallCapability, config sett
 	default:
 		return errors.New("billing_basis must be billing_second, per_request, per_image or token")
 	}
+	row.ReferenceVideoBilling = model.NormalizeModelCallCapabilityReferenceVideoBilling(row.ReferenceVideoBilling)
+	if !model.IsModelCallCapabilityReferenceVideoBilling(row.ReferenceVideoBilling) {
+		return errors.New("reference_video_billing must be none, additive_ceil, separate_reference_price, conditional_io or unknown")
+	}
 	if row.DurationMin > row.DurationMax {
 		return errors.New("duration_min must not exceed duration_max")
 	}
@@ -100,6 +104,9 @@ func normalizeHarnessModelCapability(row *model.ModelCallCapability, config sett
 	if err := model.ValidateModelCallCapabilityInputModes(row.InputModes); err != nil {
 		return err
 	}
+	// Input modes are the source of truth. The legacy boolean columns stay in
+	// the schema, but a client-supplied value must not contradict the modes.
+	row.DeriveFrameSupportFromInputModes()
 
 	for index := range row.Verification {
 		entry := &row.Verification[index]
@@ -123,7 +130,7 @@ func normalizeHarnessModelCapability(row *model.ModelCallCapability, config sett
 		}
 		// An empty input mode cannot describe which calling convention the
 		// evidence row proved, so it is rejected for every status, including
-		// video_edit: the mode itself is one of the eight enum values.
+		// video_edit: the mode itself is one of the nine enum values.
 		if entry.InputMode == "" {
 			return fmt.Errorf("verification[%d].input_mode is required", index)
 		}

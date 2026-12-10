@@ -518,6 +518,91 @@ func TestGetHarnessTierCatalogPublishesCapabilitiesPerPool(t *testing.T) {
 	}
 }
 
+// TestGetHarnessTierCatalogDerivesFrameSupportAndReferenceVideoBilling pins the
+// legacy-row compatibility contract: A3 derives first/last frame support from
+// input modes even when the stored booleans disagree, publishes
+// reference_video_billing as a closed enum (empty becomes unknown), and exposes
+// no internal procurement fields.
+func TestGetHarnessTierCatalogDerivesFrameSupportAndReferenceVideoBilling(t *testing.T) {
+	const (
+		frameModel  = "frame-derived-model"
+		legacyModel = "legacy-boolean-model"
+	)
+
+	setupHarnessTierCatalogTestDB(t, map[string][]string{
+		"video": {frameModel, legacyModel},
+	})
+	priceHarnessTierCatalogModels(t, frameModel, legacyModel)
+	configureHarnessTierCatalogTiers(t, []setting.HarnessCatalogTier{
+		{ID: "video", DisplayName: "视频", Kind: setting.HarnessCatalogKindVideo},
+	})
+
+	frameRow := model.ModelCallCapability{
+		ModelName:    frameModel,
+		ResourcePool: "video",
+		Kind:         model.ModelCallCapabilityKindVideo,
+		InputModes:   model.ModelCallCapabilityStringList{model.ModelCallCapabilityInputModeFirstLastFrame},
+		// The stored booleans are stale and must not override the modes.
+		SupportsFirstFrame:    false,
+		SupportsLastFrame:     false,
+		ReferenceVideoBilling: model.ModelCallCapabilityReferenceVideoBillingConditionalIO,
+		InternalVendor:        "a3-internal-vendor",
+		InternalCost:          "a3-internal-cost",
+		InternalNote:          "a3-internal-note",
+	}
+	require.NoError(t, model.CreateModelCallCapability(&frameRow))
+
+	legacyRow := model.ModelCallCapability{
+		ModelName:    legacyModel,
+		ResourcePool: "video",
+		Kind:         model.ModelCallCapabilityKindVideo,
+		InputModes:   model.ModelCallCapabilityStringList{model.ModelCallCapabilityInputModeTextToVideo},
+		// Legacy rows may still carry booleans that no input mode supports.
+		SupportsFirstFrame: true,
+		SupportsLastFrame:  true,
+		// The column predates this field, so it is empty.
+		ReferenceVideoBilling: "",
+		InternalVendor:        "a3-legacy-internal-vendor",
+	}
+	require.NoError(t, model.CreateModelCallCapability(&legacyRow))
+
+	recorder := requestHarnessTierCatalog(t, "", true)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	_, items := catalogItems(t, recorder)
+	require.Len(t, items, 1)
+	videoCapabilities := modelCapabilities(t, items[0])
+
+	require.Contains(t, videoCapabilities, frameModel)
+	frame := videoCapabilities[frameModel]
+	assert.Equal(t, true, frame["supports_first_frame"],
+		"first_last_frame must derive first-frame support")
+	assert.Equal(t, true, frame["supports_last_frame"],
+		"first_last_frame must derive last-frame support")
+	assert.Equal(t, "conditional_io", frame["reference_video_billing"])
+
+	require.Contains(t, videoCapabilities, legacyModel)
+	legacy := videoCapabilities[legacyModel]
+	assert.NotContains(t, legacy, "supports_first_frame",
+		"a stale true boolean must not survive when text_to_video is the only mode")
+	assert.NotContains(t, legacy, "supports_last_frame")
+	assert.Equal(t, "unknown", legacy["reference_video_billing"],
+		"an empty reference-video billing mode is published as unknown")
+
+	serialized := recorder.Body.String()
+	for _, forbidden := range []string{
+		"internal_vendor",
+		"internal_cost",
+		"internal_note",
+		"a3-internal",
+		"a3-legacy-internal",
+		"updated_by",
+		"billing_note",
+	} {
+		assert.NotContains(t, serialized, forbidden,
+			"A3 must not publish the internal field %q", forbidden)
+	}
+}
+
 // TestGetHarnessTierCatalogDoesNotPublishProcurementNotes is the P0-1
 // regression: billing and verification notes are operator free text and can
 // contain procurement prices or source-document names, so none of them may reach

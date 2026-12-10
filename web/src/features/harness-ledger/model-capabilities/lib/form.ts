@@ -22,6 +22,7 @@ import {
   MODEL_CAPABILITY_BILLING_BASIS_OPTIONS,
   MODEL_CAPABILITY_KIND_OPTIONS,
   isModelCapabilityInputMode,
+  isModelCapabilityReferenceVideoBilling,
 } from '../constants'
 import type {
   CapabilityVerificationRow,
@@ -29,6 +30,10 @@ import type {
   ModelCapabilityInput,
   ModelCapabilityRow,
 } from '../types'
+import {
+  MODEL_CAPABILITY_CUSTOM_TEMPLATE_ID,
+  matchRequestContractTemplate,
+} from './request-contract-templates'
 
 export interface CapabilityVerificationFormRow {
   input_mode: string
@@ -53,16 +58,12 @@ export interface CapabilityFormValues {
   fixed_durations: string[]
   max_reference_images: string
   max_reference_videos: string
-  supports_first_frame: boolean
-  supports_last_frame: boolean
   supports_audio: boolean
-  request_contract_path: string
-  request_contract_method: string
-  request_contract_content_type: string
-  request_contract_name: string
+  request_contract_template: string
   request_contract_json: string
   billing_basis: string
   billing_note: string
+  reference_video_billing: string
   verification: CapabilityVerificationFormRow[]
   internal_vendor: string
   internal_cost: string
@@ -170,13 +171,8 @@ export const capabilityFormSchema = z
     fixed_durations: fixedDurationsSchema,
     max_reference_images: optionalNonNegativeIntegerText,
     max_reference_videos: optionalNonNegativeIntegerText,
-    supports_first_frame: z.boolean(),
-    supports_last_frame: z.boolean(),
     supports_audio: z.boolean(),
-    request_contract_path: z.string().trim(),
-    request_contract_method: z.string().trim(),
-    request_contract_content_type: z.string().trim(),
-    request_contract_name: z.string().trim(),
+    request_contract_template: z.string(),
     request_contract_json: z
       .string()
       .refine(
@@ -195,6 +191,13 @@ export const capabilityFormSchema = z
         'Select a valid billing basis'
       ),
     billing_note: z.string(),
+    reference_video_billing: z
+      .string()
+      .refine(
+        (value) =>
+          value === '' || isModelCapabilityReferenceVideoBilling(value),
+        'Select a valid reference-video billing mode'
+      ),
     verification: verificationSchema,
     internal_vendor: z.string().trim(),
     internal_cost: z.string().trim(),
@@ -202,6 +205,10 @@ export const capabilityFormSchema = z
     source: z.string().trim(),
   })
   .superRefine((values, ctx) => {
+    // Image rows hide duration fields; stale hidden values must not block saving.
+    if (values.kind !== 'video') {
+      return
+    }
     if (
       !isNumericText(values.duration_min) ||
       !isNumericText(values.duration_max)
@@ -230,16 +237,12 @@ export const DEFAULT_CAPABILITY_FORM_VALUES: CapabilityFormValues = {
   fixed_durations: [],
   max_reference_images: '',
   max_reference_videos: '',
-  supports_first_frame: false,
-  supports_last_frame: false,
   supports_audio: false,
-  request_contract_path: '',
-  request_contract_method: '',
-  request_contract_content_type: '',
-  request_contract_name: '',
+  request_contract_template: MODEL_CAPABILITY_CUSTOM_TEMPLATE_ID,
   request_contract_json: '',
   billing_basis: '',
   billing_note: '',
+  reference_video_billing: '',
   verification: [],
   internal_vendor: '',
   internal_cost: '',
@@ -314,39 +317,19 @@ function verificationRowToForm(
 export function modelCapabilityToFormValues(
   row: ModelCapabilityRow
 ): CapabilityFormValues {
-  const contract = isRecord(row.request_contract)
-    ? { ...row.request_contract }
-    : {}
-  let path = ''
-  let method = ''
-  let contentType = ''
-  let contractName = ''
-  if (typeof contract.path === 'string') {
-    path = contract.path
-    delete contract.path
-  }
-  if (typeof contract.method === 'string') {
-    method = contract.method
-    delete contract.method
-  }
-  if (typeof contract.content_type === 'string') {
-    contentType = contract.content_type
-    delete contract.content_type
-  }
-  if (typeof contract.name === 'string') {
-    contractName = contract.name
-    delete contract.name
-  }
-  const hasAdvancedContract = Object.keys(contract).length > 0
+  const kind = MODEL_CAPABILITY_KIND_OPTIONS.includes(
+    (row.kind ?? '') as (typeof MODEL_CAPABILITY_KIND_OPTIONS)[number]
+  )
+    ? (row.kind ?? '')
+    : 'video'
+  const contract = isRecord(row.request_contract) ? row.request_contract : {}
+  const template = matchRequestContractTemplate(contract, kind)
+  const referenceVideoBilling = row.reference_video_billing ?? ''
 
   return {
     model_name: row.model_name ?? '',
     resource_pool: row.resource_pool ?? '',
-    kind: MODEL_CAPABILITY_KIND_OPTIONS.includes(
-      (row.kind ?? '') as (typeof MODEL_CAPABILITY_KIND_OPTIONS)[number]
-    )
-      ? (row.kind ?? '')
-      : 'video',
+    kind,
     input_modes: (row.input_modes ?? []).filter(isModelCapabilityInputMode),
     aspect_ratios: row.aspect_ratios ?? [],
     resolutions: row.resolutions ?? [],
@@ -356,18 +339,18 @@ export function modelCapabilityToFormValues(
     fixed_durations: (row.fixed_durations ?? []).map(String),
     max_reference_images: numberToText(row.max_reference_images),
     max_reference_videos: numberToText(row.max_reference_videos),
-    supports_first_frame: Boolean(row.supports_first_frame),
-    supports_last_frame: Boolean(row.supports_last_frame),
     supports_audio: Boolean(row.supports_audio),
-    request_contract_path: path,
-    request_contract_method: method,
-    request_contract_content_type: contentType,
-    request_contract_name: contractName,
-    request_contract_json: hasAdvancedContract
-      ? JSON.stringify(contract, null, 2)
-      : '',
+    request_contract_template:
+      template?.id ?? MODEL_CAPABILITY_CUSTOM_TEMPLATE_ID,
+    request_contract_json:
+      Object.keys(contract).length > 0 ? JSON.stringify(contract, null, 2) : '',
     billing_basis: row.billing_basis ?? '',
     billing_note: row.billing_note ?? '',
+    reference_video_billing: isModelCapabilityReferenceVideoBilling(
+      referenceVideoBilling
+    )
+      ? referenceVideoBilling
+      : '',
     verification: (row.verification ?? []).map(verificationRowToForm),
     internal_vendor: row.internal_vendor ?? '',
     internal_cost: numberToText(row.internal_cost),
@@ -398,34 +381,28 @@ function normalizeList(values: string[]): string[] {
 export function formValuesToModelCapabilityInput(
   values: CapabilityFormValues
 ): ModelCapabilityInput {
+  const kind = values.kind.trim()
+  const isVideo = kind === 'video'
   const contract = parseRequestContract(values.request_contract_json) ?? {}
-  const path = values.request_contract_path.trim()
-  const method = values.request_contract_method.trim()
-  const contentType = values.request_contract_content_type.trim()
-  const contractName = values.request_contract_name.trim()
-  if (path) contract.path = path
-  if (method) contract.method = method
-  if (contentType) contract.content_type = contentType
-  if (contractName) contract.name = contractName
 
   const payload: ModelCapabilityInput = {
     model_name: values.model_name.trim(),
     resource_pool: values.resource_pool.trim(),
-    kind: values.kind.trim(),
+    kind,
     input_modes: normalizeList(values.input_modes).filter(
       isModelCapabilityInputMode
     ),
     aspect_ratios: normalizeList(values.aspect_ratios),
     resolutions: normalizeList(values.resolutions),
-    fixed_durations: values.fixed_durations
-      .map((value) => Number(value.trim()))
-      .filter(
-        (value) =>
-          Number.isFinite(value) && value >= 0 && Number.isInteger(value)
-      ),
-    supports_first_frame: values.supports_first_frame,
-    supports_last_frame: values.supports_last_frame,
-    supports_audio: values.supports_audio,
+    fixed_durations: isVideo
+      ? values.fixed_durations
+          .map((value) => Number(value.trim()))
+          .filter(
+            (value) =>
+              Number.isFinite(value) && value >= 0 && Number.isInteger(value)
+          )
+      : [],
+    supports_audio: isVideo ? values.supports_audio : false,
     request_contract: contract,
     billing_basis: values.billing_basis.trim(),
     billing_note: values.billing_note,
@@ -446,19 +423,26 @@ export function formValuesToModelCapabilityInput(
     source: values.source.trim(),
   }
 
-  const durationMin = optionalNumber(values.duration_min)
-  const durationMax = optionalNumber(values.duration_max)
-  const durationStep = optionalNumber(values.duration_step)
   const maxReferenceImages = optionalNumber(values.max_reference_images)
-  const maxReferenceVideos = optionalNumber(values.max_reference_videos)
-  if (durationMin !== undefined) payload.duration_min = durationMin
-  if (durationMax !== undefined) payload.duration_max = durationMax
-  if (durationStep !== undefined) payload.duration_step = durationStep
   if (maxReferenceImages !== undefined) {
     payload.max_reference_images = maxReferenceImages
   }
-  if (maxReferenceVideos !== undefined) {
-    payload.max_reference_videos = maxReferenceVideos
+
+  if (isVideo) {
+    const durationMin = optionalNumber(values.duration_min)
+    const durationMax = optionalNumber(values.duration_max)
+    const durationStep = optionalNumber(values.duration_step)
+    const maxReferenceVideos = optionalNumber(values.max_reference_videos)
+    if (durationMin !== undefined) payload.duration_min = durationMin
+    if (durationMax !== undefined) payload.duration_max = durationMax
+    if (durationStep !== undefined) payload.duration_step = durationStep
+    if (maxReferenceVideos !== undefined) {
+      payload.max_reference_videos = maxReferenceVideos
+    }
+    const referenceVideoBilling = values.reference_video_billing.trim()
+    if (isModelCapabilityReferenceVideoBilling(referenceVideoBilling)) {
+      payload.reference_video_billing = referenceVideoBilling
+    }
   }
 
   return payload
