@@ -283,6 +283,7 @@ export function useModelCapabilityColumns(
                 count: formatNumber(counts.verified, locale),
               })}
               copyable={false}
+              className='text-xs'
             />
             <span className='text-muted-foreground' aria-hidden='true'>
               /
@@ -296,6 +297,7 @@ export function useModelCapabilityColumns(
                 count: formatNumber(counts.declared, locale),
               })}
               copyable={false}
+              className='text-xs'
             />
             <span className='text-muted-foreground' aria-hidden='true'>
               /
@@ -309,6 +311,7 @@ export function useModelCapabilityColumns(
                 count: formatNumber(counts.unknown, locale),
               })}
               copyable={false}
+              className='text-xs'
             />
           </div>
         )

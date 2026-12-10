@@ -74,7 +74,7 @@ export const MODEL_CAPABILITY_REQUEST_CONTRACT_TEMPLATES: RequestContractTemplat
       kind: 'video',
       labelKey: 'Omni video protocol',
       descriptionKey:
-        'Image inputs with the images alias, aspect ratio, and a fixed-term size.',
+        'Image inputs with the images alias, aspect ratio, and a fixed 720p size.',
       build: () => ({
         name: 'openai_video_omni_v1',
         endpoint: '/v1/videos',
