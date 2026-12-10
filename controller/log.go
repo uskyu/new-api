@@ -8,6 +8,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 
 	"github.com/gin-gonic/gin"
 )
@@ -132,7 +133,7 @@ func GetGroupedErrorLogs(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	groups, total, err := model.GetGroupedErrorLogs(params.StartTimestamp, params.EndTimestamp, params.ModelName, params.Username, params.TokenName, params.UserId, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), params.Channel, params.Group, params.RequestId, params.Keyword, params.Status, params.ErrorType, params.StatusCode)
+	groups, total, err := service.GetErrorWorkbenchUserGroups(params.StartTimestamp, params.EndTimestamp, params.ModelName, params.Username, params.TokenName, params.UserId, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), params.Channel, params.Group, params.RequestId, params.Keyword, params.Status, params.ErrorType, params.StatusCode)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -153,7 +154,7 @@ func GetErrorLogsGroupedByError(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	groups, total, truncated, err := model.GetErrorLogsGroupedByError(params.StartTimestamp, params.EndTimestamp, params.ModelName, params.Username, params.TokenName, params.UserId, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), params.Channel, params.Group, params.RequestId, params.Keyword, params.ErrorType, params.StatusCode)
+	groups, total, truncated, err := service.GetErrorWorkbenchErrorGroups(params.StartTimestamp, params.EndTimestamp, params.ModelName, params.Username, params.TokenName, params.UserId, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), params.Channel, params.Group, params.RequestId, params.Keyword, params.ErrorType, params.StatusCode)
 	if err != nil {
 		common.ApiError(c, err)
 		return

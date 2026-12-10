@@ -45,9 +45,10 @@ func getErrorLogAggregate(userId int) (count int64, latest int64, err error) {
 		Count  int64 `gorm:"column:count"`
 		Latest int64 `gorm:"column:latest"`
 	}
+	startTimestamp, endTimestamp := clampErrorLogTimeRange(0, 0)
 	err = LOG_DB.Model(&Log{}).
 		Select("COUNT(*) AS count, COALESCE(MAX(created_at), 0) AS latest").
-		Where("type = ? AND user_id = ?", LogTypeError, userId).
+		Where("type = ? AND user_id = ? AND created_at >= ? AND created_at <= ?", LogTypeError, userId, startTimestamp, endTimestamp).
 		Scan(&aggregate).Error
 	if err != nil {
 		return 0, 0, err

@@ -374,13 +374,34 @@ func fillLogChannelNames(logs []*Log) error {
 	return nil
 }
 
-const logSearchCountLimit = 10000
+const (
+	logSearchCountLimit           = 10000
+	ErrorWorkbenchLookbackSeconds = int64(24 * 60 * 60)
+)
+
+func clampErrorLogTimeRange(startTimestamp int64, endTimestamp int64) (int64, int64) {
+	return clampErrorLogTimeRangeAt(startTimestamp, endTimestamp, common.GetTimestamp())
+}
+
+func clampErrorLogTimeRangeAt(startTimestamp int64, endTimestamp int64, now int64) (int64, int64) {
+	lookbackStart := now - ErrorWorkbenchLookbackSeconds
+	if startTimestamp < lookbackStart {
+		startTimestamp = lookbackStart
+	}
+	if endTimestamp == 0 || endTimestamp > now {
+		endTimestamp = now
+	}
+	return startTimestamp, endTimestamp
+}
 
 // applyErrorLogFilters builds the shared filter chain for error log queries.
 // userId >= 0 filters by the target user; -1 means no user filter.
 // errorType and statusCode are matched against the JSON text in logs.other.
 func applyErrorLogFilters(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, channel int, group string, requestId string, keyword string, errorType string, statusCode int) (*gorm.DB, error) {
-	tx := LOG_DB.Model(&Log{}).Where("logs.type = ?", LogTypeError)
+	startTimestamp, endTimestamp = clampErrorLogTimeRange(startTimestamp, endTimestamp)
+	tx := LOG_DB.Model(&Log{}).
+		Where("logs.type = ?", LogTypeError).
+		Where("logs.created_at >= ? AND logs.created_at <= ?", startTimestamp, endTimestamp)
 
 	var err error
 	if tx, err = applyExplicitLogTextFilter(tx, "logs.model_name", modelName); err != nil {
@@ -397,12 +418,6 @@ func applyErrorLogFilters(startTimestamp int64, endTimestamp int64, modelName st
 	}
 	if requestId != "" {
 		tx = tx.Where("logs.request_id = ?", requestId)
-	}
-	if startTimestamp != 0 {
-		tx = tx.Where("logs.created_at >= ?", startTimestamp)
-	}
-	if endTimestamp != 0 {
-		tx = tx.Where("logs.created_at <= ?", endTimestamp)
 	}
 	if channel != 0 {
 		tx = tx.Where("logs.channel_id = ?", channel)

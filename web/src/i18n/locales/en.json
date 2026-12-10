@@ -3645,6 +3645,9 @@
     "复制导入链接": "Copy import link",
     "导入链接已复制，可粘贴到浏览器地址栏打开": "Import link copied. Paste it into the browser address bar to open it.",
     "未能自动唤起 CC Switch。请确认已安装，或复制导入链接后手动打开。": "Could not open CC Switch automatically. Make sure it is installed, or copy the import link and open it manually.",
-    "部分完成 {{completed}}/{{total}}": "Partially handled {{completed}}/{{total}}"
+    "部分完成 {{completed}}/{{total}}": "Partially handled {{completed}}/{{total}}",
+    "复制排查摘要": "Copy troubleshooting summary",
+    "用户 ID": "User ID",
+    "仅显示最近24小时": "Shows errors from the last 24 hours only"
   }
 }

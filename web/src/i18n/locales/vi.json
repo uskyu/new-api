@@ -4100,6 +4100,8 @@
     "复制导入链接": "Sao chép liên kết nhập",
     "导入链接已复制，可粘贴到浏览器地址栏打开": "Đã sao chép liên kết nhập. Hãy dán vào thanh địa chỉ trình duyệt để mở.",
     "未能自动唤起 CC Switch。请确认已安装，或复制导入链接后手动打开。": "Không thể tự động mở CC Switch. Hãy kiểm tra đã cài đặt, hoặc sao chép liên kết nhập và mở thủ công.",
-    "部分完成 {{completed}}/{{total}}": "Hoàn tất một phần {{completed}}/{{total}}"
+    "部分完成 {{completed}}/{{total}}": "Hoàn tất một phần {{completed}}/{{total}}",
+    "复制排查摘要": "Sao chép tóm tắt chẩn đoán",
+    "仅显示最近24小时": "Chỉ hiển thị lỗi trong 24 giờ qua"
   }
 }

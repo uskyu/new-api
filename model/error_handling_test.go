@@ -113,8 +113,15 @@ func TestGroupedErrorLogsHandlingStatusTransitions(t *testing.T) {
 	require.Equal(t, ErrorHandlingStatusPending, systemGroup.Status)
 	require.Zero(t, systemGroup.LastHandlerId)
 
-	// A new error after handling makes the group pending again.
-	newErrorAt := state.LastHandledAt + 1
+	// A new error after handling makes the group pending again. Wait for the
+	// clock to pass the handled timestamp first so the error is not in the future;
+	// the workbench window never includes future records.
+	deadline := time.Now().Add(3 * time.Second)
+	for common.GetTimestamp() <= state.LastHandledAt && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+	}
+	newErrorAt := common.GetTimestamp()
+	require.Greater(t, newErrorAt, state.LastHandledAt)
 	require.NoError(t, DB.Create(&Log{
 		UserId:    21,
 		Username:  "status-user",
@@ -131,11 +138,8 @@ func TestGroupedErrorLogsHandlingStatusTransitions(t *testing.T) {
 	require.Equal(t, "handler-a", userGroup.LastHandlerName)
 	require.EqualValues(t, state.LastHandledAt, userGroup.LastHandledAt)
 
-	// Re-handling after the clock passes the new error makes it completed.
-	deadline := time.Now().Add(3 * time.Second)
-	for common.GetTimestamp() <= newErrorAt && time.Now().Before(deadline) {
-		time.Sleep(100 * time.Millisecond)
-	}
+	// Re-handling now makes it completed because the new error is no longer
+	// newer than the handling timestamp.
 	state, err = MarkErrorUserHandled(21, 302, "handler-b", "second note")
 	require.NoError(t, err)
 

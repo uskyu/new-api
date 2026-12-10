@@ -3553,6 +3553,9 @@
     "复制导入链接": "Copier le lien d'importation",
     "导入链接已复制，可粘贴到浏览器地址栏打开": "Lien d'importation copié. Collez-le dans la barre d'adresse du navigateur pour l'ouvrir.",
     "未能自动唤起 CC Switch。请确认已安装，或复制导入链接后手动打开。": "Impossible d'ouvrir CC Switch automatiquement. Vérifiez qu'il est installé, ou copiez le lien d'importation et ouvrez-le manuellement.",
-    "部分完成 {{completed}}/{{total}}": "Partiellement traité {{completed}}/{{total}}"
+    "部分完成 {{completed}}/{{total}}": "Partiellement traité {{completed}}/{{total}}",
+    "复制排查摘要": "Copier le résumé de diagnostic",
+    "用户 ID": "ID utilisateur",
+    "仅显示最近24小时": "Affiche uniquement les erreurs des dernières 24 heures"
   }
 }

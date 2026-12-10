@@ -5,6 +5,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 
 	"github.com/gin-gonic/gin"
 )
@@ -44,6 +45,7 @@ func HandleErrorUser(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	service.InvalidateErrorWorkbenchSummaryCache()
 	common.ApiSuccess(c, state)
 }
 
@@ -88,6 +90,7 @@ func BatchHandleErrorUsers(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	service.InvalidateErrorWorkbenchSummaryCache()
 	common.ApiSuccess(c, gin.H{
 		"handled_count": len(handledUserIds),
 		"user_ids":      handledUserIds,

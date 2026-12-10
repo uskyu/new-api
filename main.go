@@ -113,6 +113,9 @@ func main() {
 	// Closed support conversation attachment retention cleanup task
 	service.StartSupportAttachmentCleanupTask()
 
+	// Error workbench default summary cache refresh task
+	service.StartErrorWorkbenchSummaryRefreshTask()
+
 	// Subscription quota reset task (daily/weekly/monthly/custom)
 	service.StartSubscriptionQuotaResetTask()
 	service.StartQuickLoginCleanup()

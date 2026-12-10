@@ -108,6 +108,92 @@ func TestGetErrorLogsOnlyReturnsErrorTypeAndSupportsFilters(t *testing.T) {
 	require.Len(t, paged, 2)
 }
 
+func TestErrorWorkbenchEnforcesRolling24HourWindow(t *testing.T) {
+	setupAgentTestDB(t, TestDBDialectSQLite)
+
+	now := common.GetTimestamp()
+	oldTimestamp := now - ErrorWorkbenchLookbackSeconds - 1
+	recentTimestamp := now - 1
+	futureTimestamp := now + 60
+	errorOther := common.MapToJsonStr(map[string]any{
+		"error_type":  "upstream_error",
+		"error_code":  "timeout",
+		"status_code": 502,
+	})
+	logs := []*Log{
+		{UserId: 101, Username: "old-only", CreatedAt: oldTimestamp, Type: LogTypeError, Content: "older than 24 hours", Other: errorOther},
+		{UserId: 202, Username: "recent-a", CreatedAt: oldTimestamp, Type: LogTypeError, Content: "old row for recent user", Other: errorOther},
+		{UserId: 202, Username: "recent-a", CreatedAt: recentTimestamp, Type: LogTypeError, Content: "recent error a", Other: errorOther},
+		{UserId: 303, Username: "future-only", CreatedAt: futureTimestamp, Type: LogTypeError, Content: "future row", Other: errorOther},
+		{UserId: 404, Username: "recent-b", CreatedAt: oldTimestamp, Type: LogTypeError, Content: "old row for batch user", Other: errorOther},
+		{UserId: 404, Username: "recent-b", CreatedAt: recentTimestamp, Type: LogTypeError, Content: "recent error b", Other: errorOther},
+		{UserId: 404, Username: "recent-b", CreatedAt: futureTimestamp, Type: LogTypeError, Content: "future row for batch user", Other: errorOther},
+	}
+	require.NoError(t, DB.Create(&logs).Error)
+
+	windowStart := now - ErrorWorkbenchLookbackSeconds
+	clampedStart, clampedEnd := clampErrorLogTimeRangeAt(windowStart, now+100, now)
+	require.Equal(t, windowStart, clampedStart)
+	require.Equal(t, now, clampedEnd)
+	clampedStart, clampedEnd = clampErrorLogTimeRangeAt(0, 0, now)
+	require.Equal(t, windowStart, clampedStart)
+	require.Equal(t, now, clampedEnd)
+
+	wideList, total, err := GetErrorLogs(now-10*ErrorWorkbenchLookbackSeconds, now+10*ErrorWorkbenchLookbackSeconds, "", "", "", -1, 0, 100, 0, "", "", "", "", 0)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, total)
+	require.Len(t, wideList, 2)
+	for _, log := range wideList {
+		require.GreaterOrEqual(t, log.CreatedAt, now-ErrorWorkbenchLookbackSeconds)
+		require.LessOrEqual(t, log.CreatedAt, now)
+	}
+
+	defaultList, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", 0)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, total)
+	require.Len(t, defaultList, 2)
+
+	userGroups, total, err := GetGroupedErrorLogs(now-10*ErrorWorkbenchLookbackSeconds, now+10*ErrorWorkbenchLookbackSeconds, "", "", "", -1, 0, 100, 0, "", "", "", "", "", 0)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, total)
+	require.Len(t, userGroups, 2)
+	for _, group := range userGroups {
+		require.EqualValues(t, 1, group.ErrorCount)
+		require.Equal(t, recentTimestamp, group.LastErrorAt)
+	}
+
+	errorGroups, total, _, err := GetErrorLogsGroupedByError(now-10*ErrorWorkbenchLookbackSeconds, now+10*ErrorWorkbenchLookbackSeconds, "", "", "", -1, 0, 100, 0, "", "", "", "", 0)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, total)
+	require.Len(t, errorGroups, 1)
+	require.EqualValues(t, 2, errorGroups[0].ErrorCount)
+	require.Equal(t, 2, errorGroups[0].UserCount)
+
+	_, err = MarkErrorUserHandled(101, 501, "handler", "")
+	require.Error(t, err)
+	state, err := MarkErrorUserHandled(202, 501, "handler", "")
+	require.NoError(t, err)
+	require.EqualValues(t, 1, state.LastHandledErrorCount)
+	require.Equal(t, recentTimestamp, state.LastHandledLatestErrorAt)
+
+	handledUserIds, err := MarkErrorUsersHandled([]int{202, 404}, 502, "batch-handler", "")
+	require.NoError(t, err)
+	require.Equal(t, []int{202, 404}, handledUserIds)
+	for _, userId := range handledUserIds {
+		state, err := GetErrorUserHandlingState(userId)
+		require.NoError(t, err)
+		require.NotNil(t, state)
+		require.EqualValues(t, 1, state.LastHandledErrorCount)
+		require.Equal(t, recentTimestamp, state.LastHandledLatestErrorAt)
+	}
+	_, err = MarkErrorUserHandled(303, 501, "handler", "")
+	require.Error(t, err)
+
+	var retainedLogCount int64
+	require.NoError(t, LOG_DB.Model(&Log{}).Count(&retainedLogCount).Error)
+	require.EqualValues(t, len(logs), retainedLogCount)
+}
+
 func TestGetErrorLogsFiltersByErrorTypeAndStatusCode(t *testing.T) {
 	setupAgentTestDB(t, TestDBDialectSQLite)
 
@@ -455,8 +541,15 @@ func TestGetGroupedErrorLogsFiltersByHandlingStatus(t *testing.T) {
 	require.Nil(t, findErrorLogGroup(pending, 31))
 	require.NotNil(t, findErrorLogGroup(pending, 0))
 
-	// A newer error after the handling time reopens the group.
-	newErrorAt := state.LastHandledAt + 1
+	// A newer error after the handling time reopens the group. Wait for the clock
+	// to pass the handled timestamp first so the error is not in the future; the
+	// workbench window never includes future records.
+	deadline := time.Now().Add(3 * time.Second)
+	for common.GetTimestamp() <= state.LastHandledAt && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+	}
+	newErrorAt := common.GetTimestamp()
+	require.Greater(t, newErrorAt, state.LastHandledAt)
 	require.NoError(t, DB.Create(&Log{
 		UserId:    31,
 		Username:  "status-user",
@@ -479,11 +572,7 @@ func TestGetGroupedErrorLogsFiltersByHandlingStatus(t *testing.T) {
 	require.EqualValues(t, 0, total)
 	require.Empty(t, completed)
 
-	// Handle the reopened errors once the clock passes the new error timestamp.
-	deadline := time.Now().Add(3 * time.Second)
-	for common.GetTimestamp() < newErrorAt && time.Now().Before(deadline) {
-		time.Sleep(50 * time.Millisecond)
-	}
+	// Handle the reopened errors; the new error is no longer in the future.
 	state, err = MarkErrorUserHandled(31, 402, "handler-b", "second note")
 	require.NoError(t, err)
 

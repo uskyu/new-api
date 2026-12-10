@@ -547,6 +547,24 @@ func TestErrorUserHandlingPermissionsAndHistory(t *testing.T) {
 	}
 	require.NoError(t, db.Create(&logs).Error)
 
+	groupedRouter := newSupportWorkbenchTestRouter(t, "/api/log/errors/grouped", common.PermissionErrorLogRead, GetGroupedErrorLogs)
+	initialGroupedResponse := decodeSupportWorkbenchResponse(t, performSupportWorkbenchGET(
+		t, groupedRouter, "/api/log/errors/grouped?p=1&page_size=100", common.RoleSupportUser, supportUser.Id,
+	))
+	require.Equal(t, true, initialGroupedResponse["success"])
+	initialData := initialGroupedResponse["data"].(map[string]any)
+	initialItems := initialData["items"].([]any)
+	var initialTargetGroup map[string]any
+	for _, rawGroup := range initialItems {
+		group := rawGroup.(map[string]any)
+		if group["user_id"] == float64(commonUser.Id) {
+			initialTargetGroup = group
+			break
+		}
+	}
+	require.NotNil(t, initialTargetGroup)
+	require.Equal(t, model.ErrorHandlingStatusPending, initialTargetGroup["status"])
+
 	handleRouter := newSupportWorkbenchTestRouterWithMethod(t, http.MethodPost, "/api/support/error-users/:user_id/handle", common.PermissionErrorLogHandle, HandleErrorUser)
 	handlePath := fmt.Sprintf("/api/support/error-users/%d/handle", commonUser.Id)
 
@@ -616,7 +634,6 @@ func TestErrorUserHandlingPermissionsAndHistory(t *testing.T) {
 	require.Equal(t, false, response["success"])
 
 	// The grouped endpoint reports the user as completed with the latest handler.
-	groupedRouter := newSupportWorkbenchTestRouter(t, "/api/log/errors/grouped", common.PermissionErrorLogRead, GetGroupedErrorLogs)
 	response = decodeSupportWorkbenchResponse(t, performSupportWorkbenchGET(
 		t, groupedRouter, "/api/log/errors/grouped?p=1&page_size=100", common.RoleSupportUser, supportUser.Id,
 	))

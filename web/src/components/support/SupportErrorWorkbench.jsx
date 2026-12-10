@@ -67,7 +67,7 @@ const GROUP_PAGE_SIZE = 20;
 const ERROR_GROUP_PAGE_SIZE = 20;
 const EXPANDED_ERROR_LIMIT = 100;
 const REDEMPTION_PAGE_SIZE = 50;
-const DEFAULT_RANGE_DAYS = 7;
+const MAX_DATE_RANGE_MS = 24 * 60 * 60 * 1000;
 
 const ERROR_STATUS_OPTIONS = [
   { value: '', label: '全部状态' },
@@ -111,13 +111,41 @@ const resolveErrorMessage = (error, fallback) => {
   return fallback;
 };
 
-const createDefaultDateRange = () => {
-  const end = new Date();
-  const start = new Date();
-  start.setDate(start.getDate() - (DEFAULT_RANGE_DAYS - 1));
-  start.setHours(0, 0, 0, 0);
+const normalizeDateRange = (range, fallback = []) => {
+  const now = Date.now();
+  const minTime = now - MAX_DATE_RANGE_MS;
+  const toBoundedDate = (value, fallbackTime) => {
+    const timestamp =
+      value === null || value === undefined || value === ''
+        ? fallbackTime
+        : value instanceof Date
+          ? value.getTime()
+          : new Date(value).getTime();
+    return new Date(
+      Math.min(
+        now,
+        Math.max(
+          minTime,
+          Number.isFinite(timestamp) ? timestamp : fallbackTime,
+        ),
+      ),
+    );
+  };
+  const fallbackStart = fallback[0]?.getTime?.() ?? minTime;
+  const fallbackEnd = fallback[1]?.getTime?.() ?? now;
+  const start = toBoundedDate(range?.[0], fallbackStart);
+  const end = toBoundedDate(range?.[1], fallbackEnd);
+  if (start > end) {
+    if (range?.[0] && !range?.[1]) {
+      return [start, new Date(start)];
+    }
+    return [new Date(end), end];
+  }
   return [start, end];
 };
+
+const createDefaultDateRange = () =>
+  normalizeDateRange([Date.now() - MAX_DATE_RANGE_MS, Date.now()]);
 
 const createDefaultDraft = () => ({
   dateRange: createDefaultDateRange(),
@@ -152,7 +180,7 @@ const toTimestamp = (value) => {
 
 const buildQuery = (draft) => {
   const query = {};
-  const range = Array.isArray(draft.dateRange) ? draft.dateRange : [];
+  const range = normalizeDateRange(draft.dateRange);
   const startTimestamp = toTimestamp(range[0]);
   const endTimestamp = toTimestamp(range[1]);
   if (startTimestamp !== null) {
@@ -552,6 +580,11 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
 
   const groupRequestRef = useRef(0);
   const errorGroupRequestRef = useRef(0);
+  const summaryRequestCountRef = useRef(0);
+  const autoRefreshPendingRef = useRef(false);
+  const dateRangeCustomizedRef = useRef(false);
+  const groupsLoadedRef = useRef(false);
+  const errorGroupsLoadedRef = useRef(false);
   const handlingUserRef = useRef(0);
   const splitContainerRef = useRef(null);
   const [leftPaneWidth, setLeftPaneWidth] = useState(() => {
@@ -609,19 +642,22 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
     (left, right) => right.handledAt - left.handledAt,
   );
   const latestHandling = sortedHandlingHistory[0];
+  const handlingStateHandledAt = Number(handlingState?.lastHandledAt) || 0;
+  const latestHistoryHandledAt = Number(latestHandling?.handledAt) || 0;
+  const activeGroupHandledAt = Number(activeGroup?.lastHandledAt) || 0;
+  const lastHandledAt = Math.max(
+    handlingStateHandledAt,
+    latestHistoryHandledAt,
+    activeGroupHandledAt,
+  );
   const lastHandlerName =
-    handlingState?.lastHandlerName ||
-    latestHandling?.handlerName ||
-    (latestHandling?.handlerId > 0 ? `#${latestHandling.handlerId}` : '') ||
-    activeGroup?.lastHandlerName ||
-    '';
-  const lastHandledAt =
-    Number(
-      handlingState?.lastHandledAt ||
-        latestHandling?.handledAt ||
-        activeGroup?.lastHandledAt ||
-        0,
-    ) || 0;
+    activeGroupHandledAt > handlingStateHandledAt
+      ? activeGroup?.lastHandlerName || ''
+      : handlingState?.lastHandlerName ||
+        latestHandling?.handlerName ||
+        (latestHandling?.handlerId > 0 ? `#${latestHandling.handlerId}` : '') ||
+        activeGroup?.lastHandlerName ||
+        '';
   const groupHandlingStatus =
     activeGroup?.status === 'completed'
       ? 'completed'
@@ -796,6 +832,7 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
 
   const handleReset = () => {
     const defaults = createDefaultDraft();
+    dateRangeCustomizedRef.current = false;
     setDraft(defaults);
     setGroupPage(1);
     setErrorGroupPage(1);
@@ -1020,8 +1057,48 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
   };
 
   useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      if (
+        document.visibilityState !== 'visible' ||
+        summaryRequestCountRef.current > 0 ||
+        autoRefreshPendingRef.current
+      ) {
+        return;
+      }
+      autoRefreshPendingRef.current = true;
+      if (!dateRangeCustomizedRef.current) {
+        const nextDateRange = createDefaultDateRange();
+        setDraft((previous) => ({ ...previous, dateRange: nextDateRange }));
+        setQuery((previous) => ({
+          ...previous,
+          start_timestamp: toTimestamp(nextDateRange[0]),
+          end_timestamp: toTimestamp(nextDateRange[1]),
+        }));
+      }
+      setRefreshToken((value) => value + 1);
+    }, 60000);
+    return () => {
+      window.clearInterval(intervalId);
+      autoRefreshPendingRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (groupMode !== 'user') {
+      return undefined;
+    }
+    if (
+      autoRefreshPendingRef.current &&
+      document.visibilityState !== 'visible'
+    ) {
+      autoRefreshPendingRef.current = false;
+      return undefined;
+    }
+    const isAutoRefresh = autoRefreshPendingRef.current;
+    autoRefreshPendingRef.current = false;
     const requestId = groupRequestRef.current + 1;
     groupRequestRef.current = requestId;
+    summaryRequestCountRef.current += 1;
     setGroupsLoading(true);
     const loadGroups = async () => {
       try {
@@ -1047,19 +1124,23 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
             : [];
         const items = rawItems.map(normalizeGroupItem);
         setGroups(items);
-        setSelectedUserIds((previous) =>
-          previous.filter((id) => items.some((group) => group.userId === id)),
-        );
+        if (!isAutoRefresh) {
+          setSelectedUserIds((previous) =>
+            previous.filter((id) => items.some((group) => group.userId === id)),
+          );
+        }
         setGroupTotal(Number(data.total ?? items.length));
       } catch (error) {
         if (requestId === groupRequestRef.current) {
-          setGroups([]);
-          setSelectedUserIds([]);
-          setGroupTotal(0);
           showError(resolveErrorMessage(error, t('加载错误日志分组失败')));
         }
       } finally {
+        summaryRequestCountRef.current = Math.max(
+          0,
+          summaryRequestCountRef.current - 1,
+        );
         if (requestId === groupRequestRef.current) {
+          groupsLoadedRef.current = true;
           setGroupsLoading(false);
         }
       }
@@ -1070,14 +1151,23 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
         groupRequestRef.current += 1;
       }
     };
-  }, [groupPage, query, refreshToken, t]);
+  }, [groupMode, groupPage, query, refreshToken, t]);
 
   useEffect(() => {
     if (groupMode !== 'error') {
       return undefined;
     }
+    if (
+      autoRefreshPendingRef.current &&
+      document.visibilityState !== 'visible'
+    ) {
+      autoRefreshPendingRef.current = false;
+      return undefined;
+    }
+    autoRefreshPendingRef.current = false;
     const requestId = errorGroupRequestRef.current + 1;
     errorGroupRequestRef.current = requestId;
+    summaryRequestCountRef.current += 1;
     setErrorGroupsLoading(true);
     const loadErrorGroups = async () => {
       try {
@@ -1105,17 +1195,34 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
             : [];
         const items = rawItems.map(normalizeErrorGroupItem);
         setErrorGroups(items);
+        setSelectedErrorGroupUser((previous) => {
+          if (!previous) {
+            return previous;
+          }
+          for (const group of items) {
+            const latestUser = group.users.find(
+              (item) =>
+                getErrorGroupUserKey(item) === getErrorGroupUserKey(previous),
+            );
+            if (latestUser) {
+              return latestUser;
+            }
+          }
+          return previous;
+        });
         setErrorGroupTotal(Number(data.total ?? items.length));
         setErrorGroupsTruncated(Boolean(data.truncated));
       } catch (error) {
         if (requestId === errorGroupRequestRef.current) {
-          setErrorGroups([]);
-          setErrorGroupTotal(0);
-          setErrorGroupsTruncated(false);
           showError(resolveErrorMessage(error, t('加载错误日志分组失败')));
         }
       } finally {
+        summaryRequestCountRef.current = Math.max(
+          0,
+          summaryRequestCountRef.current - 1,
+        );
         if (requestId === errorGroupRequestRef.current) {
+          errorGroupsLoadedRef.current = true;
           setErrorGroupsLoading(false);
         }
       }
@@ -1491,7 +1598,11 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
   };
 
   const renderErrorGroupList = () => {
-    if (errorGroupsLoading && errorGroups.length === 0) {
+    if (
+      errorGroupsLoading &&
+      errorGroups.length === 0 &&
+      !errorGroupsLoadedRef.current
+    ) {
       return (
         <div className='flex justify-center py-10'>
           <Spin />
@@ -1619,7 +1730,7 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
   };
 
   const renderGroupList = () => {
-    if (groupsLoading && groups.length === 0) {
+    if (groupsLoading && groups.length === 0 && !groupsLoadedRef.current) {
       return (
         <div className='flex justify-center py-10'>
           <Spin />
@@ -2065,6 +2176,16 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
     const meta = getErrorMeta(selectedError.other);
     const content = String(selectedError.content || '');
     const requestId = selectedError.request_id || '';
+    const summary = [
+      `${t('用户名')}: ${selectedError.username || user?.username || activeGroup?.username || '-'}`,
+      `${t('用户 ID')}: ${selectedError.user_id || user?.id || activeUserId || '-'}`,
+      `${t('时间')}: ${selectedError.created_at ? formatDateTime(selectedError.created_at) : '-'}`,
+      `${t('模型')}: ${selectedError.model_name || '-'}`,
+      `${t('Request ID')}: ${requestId || '-'}`,
+      `${t('错误类型')}: ${meta.errorType || t('未知错误')}`,
+      `${t('状态码')}: ${meta.statusCode || '-'}`,
+      `${t('错误内容')}: ${truncateContent(content, 300) || t('无错误内容')}`,
+    ].join('\n');
 
     return (
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 16 }}>
@@ -2085,14 +2206,25 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
           <Text strong style={{ fontSize: 16 }}>
             {t('错误详情')}
           </Text>
-          <Button
-            size='small'
-            type='primary'
-            theme='light'
-            onClick={handleViewSimilarErrors}
-          >
-            {t('查看同类错误')}
-          </Button>
+          <div className='flex items-center gap-2 flex-wrap'>
+            <Button
+              size='small'
+              type='tertiary'
+              theme='light'
+              icon={<Copy size={14} />}
+              onClick={() => handleCopyValue(summary, t('已复制'))}
+            >
+              {t('复制排查摘要')}
+            </Button>
+            <Button
+              size='small'
+              type='primary'
+              theme='light'
+              onClick={handleViewSimilarErrors}
+            >
+              {t('查看同类错误')}
+            </Button>
+          </div>
         </div>
         <Divider margin='10px 0' />
         <DetailRow label={t('时间')}>
@@ -2283,6 +2415,9 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
               <Button size='small' type='tertiary' onClick={handleReset}>
                 {t('取消限定')}
               </Button>
+              <Text type='tertiary' size='small' className='ml-auto'>
+                {t('仅显示最近24小时')}
+              </Text>
             </div>
             <div className='flex items-center justify-between gap-2 mb-2'>
               <Text type='tertiary' size='small'>
@@ -2313,14 +2448,29 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
                   type='dateTimeRange'
                   format='yyyy-MM-dd HH:mm'
                   value={draft.dateRange}
-                  onChange={(value) =>
+                  onChange={(value) => {
+                    dateRangeCustomizedRef.current = true;
                     updateDraft(
                       'dateRange',
-                      Array.isArray(value) && value.length === 2 ? value : null,
-                    )
-                  }
+                      normalizeDateRange(value, draft.dateRange),
+                    );
+                  }}
+                  disabledDate={(date) => {
+                    const now = new Date();
+                    const firstAllowedDate = new Date(
+                      now.getTime() - MAX_DATE_RANGE_MS,
+                    );
+                    firstAllowedDate.setHours(0, 0, 0, 0);
+                    const lastAllowedDate = new Date(now);
+                    lastAllowedDate.setHours(0, 0, 0, 0);
+                    const candidateDate = new Date(date);
+                    candidateDate.setHours(0, 0, 0, 0);
+                    return (
+                      candidateDate < firstAllowedDate ||
+                      candidateDate > lastAllowedDate
+                    );
+                  }}
                   placeholder={[t('开始时间'), t('结束时间')]}
-                  showClear
                   size='small'
                   style={{ width: '100%' }}
                 />
