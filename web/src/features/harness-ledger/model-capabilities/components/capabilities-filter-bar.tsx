@@ -23,21 +23,7 @@ import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 
-import {
-  MODEL_CAPABILITY_KIND_LABEL_KEYS,
-  MODEL_CAPABILITY_KIND_OPTIONS,
-  MODEL_CAPABILITY_RESOURCE_POOL_OPTIONS,
-  MODEL_CAPABILITY_VERIFICATION_PRESENTATION,
-  MODEL_CAPABILITY_VERIFICATION_STATUS_VALUES,
-} from '../constants'
 import type { CapabilityListFilters } from '../types'
 
 interface CapabilitiesFilterBarProps {
@@ -47,13 +33,9 @@ interface CapabilitiesFilterBarProps {
   total: number
 }
 
-const ALL_VALUES = 'all'
-
 const EMPTY_FILTERS: CapabilityListFilters = {
   keyword: '',
   resourcePool: '',
-  kind: '',
-  status: '',
 }
 
 export function CapabilitiesFilterBar(props: CapabilitiesFilterBarProps) {
@@ -69,9 +51,7 @@ export function CapabilitiesFilterBar(props: CapabilitiesFilterBarProps) {
   const submit = () => {
     props.onApply({
       keyword: draft.keyword.trim(),
-      resourcePool: draft.resourcePool.trim(),
-      kind: draft.kind.trim(),
-      status: draft.status,
+      resourcePool: props.filters.resourcePool,
     })
   }
 
@@ -81,20 +61,8 @@ export function CapabilitiesFilterBar(props: CapabilitiesFilterBarProps) {
   }
 
   const hasActiveFilters = Boolean(
-    props.filters.keyword ||
-    props.filters.resourcePool ||
-    props.filters.kind ||
-    props.filters.status
+    props.filters.keyword || props.filters.resourcePool
   )
-
-  const kindOptions: string[] = [...MODEL_CAPABILITY_KIND_OPTIONS]
-  const resourcePoolOptions: string[] = [
-    ...MODEL_CAPABILITY_RESOURCE_POOL_OPTIONS,
-  ]
-  if (draft.resourcePool && !resourcePoolOptions.includes(draft.resourcePool)) {
-    resourcePoolOptions.push(draft.resourcePool)
-  }
-  const statusOptions = MODEL_CAPABILITY_VERIFICATION_STATUS_VALUES
 
   return (
     <div className='flex flex-wrap items-end gap-2'>
@@ -121,105 +89,6 @@ export function CapabilitiesFilterBar(props: CapabilitiesFilterBarProps) {
             if (event.key === 'Enter') submit()
           }}
         />
-      </div>
-
-      <div className='flex min-w-[150px] flex-col gap-1'>
-        <span className='text-muted-foreground text-[11px] font-medium'>
-          {t('Resource pool')}
-        </span>
-        <Select
-          value={draft.resourcePool || ALL_VALUES}
-          onValueChange={(value) =>
-            setDraft((previous) => ({
-              ...previous,
-              resourcePool: !value || value === ALL_VALUES ? '' : value,
-            }))
-          }
-        >
-          <SelectTrigger className='h-8 w-[140px] text-xs'>
-            <SelectValue>
-              {draft.resourcePool || t('All resource pools')}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL_VALUES}>
-              {t('All resource pools')}
-            </SelectItem>
-            {resourcePoolOptions.map((pool) => (
-              <SelectItem key={pool} value={pool}>
-                {pool}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-
-      <div className='flex flex-col gap-1'>
-        <span className='text-muted-foreground text-[11px] font-medium'>
-          {t('Type')}
-        </span>
-        <Select
-          value={draft.kind || ALL_VALUES}
-          onValueChange={(value) =>
-            setDraft((previous) => ({
-              ...previous,
-              kind: !value || value === ALL_VALUES ? '' : value,
-            }))
-          }
-        >
-          <SelectTrigger className='h-8 w-[140px] text-xs'>
-            <SelectValue>
-              {draft.kind
-                ? t(MODEL_CAPABILITY_KIND_LABEL_KEYS[draft.kind] ?? draft.kind)
-                : t('All types')}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL_VALUES}>{t('All types')}</SelectItem>
-            {kindOptions.map((kind) => (
-              <SelectItem key={kind} value={kind}>
-                {t(MODEL_CAPABILITY_KIND_LABEL_KEYS[kind] ?? kind)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-
-      <div className='flex flex-col gap-1'>
-        <span className='text-muted-foreground text-[11px] font-medium'>
-          {t('Verification status')}
-        </span>
-        <Select
-          value={draft.status || ALL_VALUES}
-          onValueChange={(value) =>
-            setDraft((previous) => ({
-              ...previous,
-              status:
-                !value || value === ALL_VALUES
-                  ? ''
-                  : (value as CapabilityListFilters['status']),
-            }))
-          }
-        >
-          <SelectTrigger className='h-8 w-[150px] text-xs'>
-            <SelectValue>
-              {draft.status
-                ? t(
-                    MODEL_CAPABILITY_VERIFICATION_PRESENTATION[draft.status]
-                      .labelKey
-                  )
-                : t('All statuses')}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL_VALUES}>{t('All statuses')}</SelectItem>
-            {statusOptions.map((status) => (
-              <SelectItem key={status} value={status}>
-                {t(MODEL_CAPABILITY_VERIFICATION_PRESENTATION[status].labelKey)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
       </div>
 
       <Button size='sm' className='h-8' onClick={submit}>

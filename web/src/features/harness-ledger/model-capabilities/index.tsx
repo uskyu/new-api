@@ -49,8 +49,6 @@ import type { CapabilityListFilters, ModelCapabilityRow } from './types'
 const EMPTY_FILTERS: CapabilityListFilters = {
   keyword: '',
   resourcePool: '',
-  kind: '',
-  status: '',
 }
 
 export function ModelCapabilitiesPage() {
@@ -70,8 +68,6 @@ export function ModelCapabilitiesPage() {
       pageSize,
       filters.keyword,
       filters.resourcePool,
-      filters.kind,
-      filters.status,
     ],
     meta: { errorToast: false },
     queryFn: async () => {
@@ -114,7 +110,19 @@ export function ModelCapabilitiesPage() {
     () => ({ onEdit: openEdit, onDelete: openDelete }),
     [openEdit, openDelete]
   )
-  const columns = useModelCapabilityColumns(columnActions)
+  // The resource-pool header doubles as the quick filter, so the table and the
+  // toolbar stay in sync through this one setter.
+  const onResourcePoolFilterChange = useCallback(
+    (value: string) => {
+      setFilters((previous) => ({ ...previous, resourcePool: value }))
+      setPageIndex(0)
+    },
+    []
+  )
+  const columns = useModelCapabilityColumns(columnActions, {
+    value: filters.resourcePool,
+    onChange: onResourcePoolFilterChange,
+  })
 
   const pagination = useMemo<PaginationState>(
     () => ({ pageIndex, pageSize }),

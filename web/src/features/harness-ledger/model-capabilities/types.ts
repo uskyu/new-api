@@ -75,8 +75,6 @@ export interface ModelCapabilityPage {
 export interface CapabilityListFilters {
   keyword: string
   resourcePool: string
-  kind: string
-  status: CapabilityVerificationStatus | ''
 }
 
 // Optional numeric fields are omitted from the payload when unset. That lets

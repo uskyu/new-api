@@ -21,9 +21,14 @@ import { useTranslation } from 'react-i18next'
 
 import { BadgeListCell } from '@/components/data-table'
 import { DataTableRowActionMenu } from '@/components/data-table/core/row-action-menu'
-import { StatusBadge } from '@/components/status-badge'
 import { Badge } from '@/components/ui/badge'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+} from '@/components/ui/select'
 import { toIntlLocale } from '@/i18n/languages'
 import {
   formatNumber,
@@ -31,16 +36,60 @@ import {
   formatTimestampToDate,
 } from '@/lib/format'
 
-import {
-  MODEL_CAPABILITY_INPUT_MODE_LABEL_KEYS,
-  MODEL_CAPABILITY_KIND_LABEL_KEYS,
-  MODEL_CAPABILITY_VERIFICATION_PRESENTATION,
-} from '../constants'
-import type { CapabilityVerificationStatus, ModelCapabilityRow } from '../types'
+import { MODEL_CAPABILITY_INPUT_MODE_LABEL_KEYS } from '../constants'
+import type { ModelCapabilityRow } from '../types'
 
 export interface ModelCapabilityColumnActions {
   onEdit: (row: ModelCapabilityRow) => void
   onDelete: (row: ModelCapabilityRow) => void
+}
+
+// The list groups capability rows by the resource pool the operator configured,
+// so the pool column is also the header filter: choosing a value there narrows
+// the table instead of making the user reach for the toolbar Select. "all"
+// restores the unfiltered list. Plan shares the video capability kind, which is
+// why the cell shows the pool value rather than repeating "video".
+const ALL_RESOURCE_POOLS = 'all'
+const RESOURCE_POOL_COLUMN_VALUES = ['video', 'image', 'plan'] as const
+
+export interface ModelCapabilityResourcePoolFilter {
+  value: string
+  onChange: (value: string) => void
+}
+
+function ResourcePoolHeader(props: {
+  value: string
+  onChange: (value: string) => void
+  label: string
+}) {
+  return (
+    <div className='flex items-center gap-1'>
+      <span>{props.label}</span>
+      <Select
+        value={props.value || ALL_RESOURCE_POOLS}
+        onValueChange={(value) =>
+          props.onChange(!value || value === ALL_RESOURCE_POOLS ? '' : value)
+        }
+      >
+        <SelectTrigger
+          aria-label={props.label}
+          className='h-6 w-[72px] border-0 bg-transparent px-1 text-xs focus:ring-0 focus-visible:ring-0'
+        >
+          <span className='truncate'>
+            {props.value || ALL_RESOURCE_POOLS}
+          </span>
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={ALL_RESOURCE_POOLS}>all</SelectItem>
+          {RESOURCE_POOL_COLUMN_VALUES.map((pool) => (
+            <SelectItem key={pool} value={pool}>
+              {pool}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  )
 }
 
 function formatUpdatedAt(value: number | string | null | undefined): string {
@@ -62,7 +111,8 @@ function formatUpdatedAt(value: number | string | null | undefined): string {
 }
 
 export function useModelCapabilityColumns(
-  actions: ModelCapabilityColumnActions
+  actions: ModelCapabilityColumnActions,
+  resourcePoolFilter?: ModelCapabilityResourcePoolFilter
 ): ColumnDef<ModelCapabilityRow, unknown>[] {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
@@ -89,7 +139,15 @@ export function useModelCapabilityColumns(
     },
     {
       accessorKey: 'resource_pool',
-      header: t('Resource pool'),
+      header: resourcePoolFilter
+        ? () => (
+            <ResourcePoolHeader
+              value={resourcePoolFilter.value}
+              onChange={resourcePoolFilter.onChange}
+              label={t('Resource pool')}
+            />
+          )
+        : t('Resource pool'),
       size: 140,
       cell: ({ row }) =>
         row.original.resource_pool ? (
@@ -99,22 +157,6 @@ export function useModelCapabilityColumns(
         ) : (
           <span className='text-muted-foreground text-xs'>-</span>
         ),
-    },
-    {
-      accessorKey: 'kind',
-      header: t('Type'),
-      size: 120,
-      cell: ({ row }) => {
-        const kind = row.original.kind
-        if (!kind) {
-          return <span className='text-muted-foreground text-xs'>-</span>
-        }
-        return (
-          <Badge variant='outline'>
-            {t(MODEL_CAPABILITY_KIND_LABEL_KEYS[kind] ?? kind)}
-          </Badge>
-        )
-      },
     },
     {
       id: 'input_modes',
@@ -243,76 +285,6 @@ export function useModelCapabilityColumns(
                 })}
               </span>
             ) : null}
-          </div>
-        )
-      },
-    },
-    {
-      id: 'verification',
-      header: t('Verification'),
-      size: 190,
-      cell: ({ row }) => {
-        const counts: Record<CapabilityVerificationStatus, number> = {
-          verified: 0,
-          declared: 0,
-          unknown: 0,
-        }
-        for (const entry of row.original.verification ?? []) {
-          if (entry.status === 'verified' || entry.status === 'declared') {
-            counts[entry.status] += 1
-          } else {
-            counts.unknown += 1
-          }
-        }
-        const total = counts.verified + counts.declared + counts.unknown
-        if (total === 0) {
-          return (
-            <span className='text-muted-foreground text-xs'>
-              {t('Not recorded')}
-            </span>
-          )
-        }
-        return (
-          <div className='flex flex-wrap items-center gap-1 text-xs tabular-nums'>
-            <StatusBadge
-              type='text'
-              variant={
-                MODEL_CAPABILITY_VERIFICATION_PRESENTATION.verified.variant
-              }
-              label={t('Verified {{count}}', {
-                count: formatNumber(counts.verified, locale),
-              })}
-              copyable={false}
-              className='text-xs'
-            />
-            <span className='text-muted-foreground' aria-hidden='true'>
-              /
-            </span>
-            <StatusBadge
-              type='text'
-              variant={
-                MODEL_CAPABILITY_VERIFICATION_PRESENTATION.declared.variant
-              }
-              label={t('Declared {{count}}', {
-                count: formatNumber(counts.declared, locale),
-              })}
-              copyable={false}
-              className='text-xs'
-            />
-            <span className='text-muted-foreground' aria-hidden='true'>
-              /
-            </span>
-            <StatusBadge
-              type='text'
-              variant={
-                MODEL_CAPABILITY_VERIFICATION_PRESENTATION.unknown.variant
-              }
-              label={t('Unknown {{count}}', {
-                count: formatNumber(counts.unknown, locale),
-              })}
-              copyable={false}
-              className='text-xs'
-            />
           </div>
         )
       },

@@ -16,10 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { StatusVariant } from '@/components/status-badge'
-
-import type { CapabilityVerificationStatus } from './types'
-
 export const DEFAULT_MODEL_CAPABILITIES_PAGE_SIZE = 20
 
 export const MODEL_CAPABILITIES_QUERY_KEY = [
@@ -83,9 +79,6 @@ export const MODEL_CAPABILITY_REFERENCE_VIDEO_BILLING_OPTIONS = [
   'unknown',
 ] as const
 
-export const MODEL_CAPABILITY_VERIFICATION_STATUS_VALUES: CapabilityVerificationStatus[] =
-  ['verified', 'declared', 'unknown']
-
 export const MODEL_CAPABILITY_KIND_LABEL_KEYS: Record<string, string> = {
   video: 'Video',
   image: 'Image',
@@ -120,15 +113,6 @@ export const MODEL_CAPABILITY_REFERENCE_VIDEO_BILLING_LABEL_KEYS: Record<
   separate_reference_price: 'Two-stage reference billing',
   conditional_io: 'Conditional input/output billing',
   unknown: 'Unknown',
-}
-
-export const MODEL_CAPABILITY_VERIFICATION_PRESENTATION: Record<
-  CapabilityVerificationStatus,
-  { labelKey: string; variant: StatusVariant }
-> = {
-  verified: { labelKey: 'Verified', variant: 'success' },
-  declared: { labelKey: 'Declared', variant: 'warning' },
-  unknown: { labelKey: 'Unknown', variant: 'neutral' },
 }
 
 export function isModelCapabilityInputMode(value: string): boolean {

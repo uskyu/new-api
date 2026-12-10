@@ -76,12 +76,6 @@ export async function fetchModelCapabilities(
   if (query.resourcePool.trim()) {
     params.set('resource_pool', query.resourcePool.trim())
   }
-  if (query.kind.trim()) {
-    params.set('kind', query.kind.trim())
-  }
-  if (query.status) {
-    params.set('status', query.status)
-  }
   const res = await api.get(
     `/api/harness/model-capabilities?${params.toString()}`
   )

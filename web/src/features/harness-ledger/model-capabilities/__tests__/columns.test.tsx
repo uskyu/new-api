@@ -133,47 +133,30 @@ describe('model capability table cells', () => {
     )
   })
 
-  it('summarizes every verification status instead of only declared entries', () => {
+  it('does not publish a separate verification or kind column', () => {
+    let columnIds: string[] = []
+    function ColumnProbe() {
+      const columns = useModelCapabilityColumns({
+        onEdit: () => undefined,
+        onDelete: () => undefined,
+      })
+      columnIds = columns.map((column) => column.id ?? '')
+      return null
+    }
+    render(<ColumnProbe />)
+
+    expect(columnIds).not.toContain('verification')
+    expect(columnIds).not.toContain('kind')
+  })
+
+  it('renders the resource pool as the single English type column', () => {
     render(
       <CellPreview
-        row={capabilityRow({
-          verification: [
-            {
-              input_mode: 'text_to_video',
-              aspect_ratio: '16:9',
-              resolution: '',
-              status: 'verified',
-              evidence_request_id: 'req_1',
-              note: '',
-            },
-            {
-              input_mode: 'text_to_video',
-              aspect_ratio: '9:16',
-              resolution: '',
-              status: 'declared',
-              evidence_request_id: '',
-              note: '',
-            },
-            {
-              input_mode: 'reference_image',
-              aspect_ratio: '1:1',
-              resolution: '',
-              status: 'unknown',
-              evidence_request_id: '',
-              note: '',
-            },
-          ],
-        })}
-        ids={['verification']}
+        row={capabilityRow({ resource_pool: 'plan', kind: 'video' })}
+        ids={['resource_pool']}
       />
     )
 
-    const cell = screen.getByTestId('cell-verification')
-    expect(cell).toHaveTextContent('Verified 1')
-    expect(cell).toHaveTextContent('Declared 1')
-    expect(cell).toHaveTextContent('Unknown 1')
-    expect(cell.textContent).toMatch(
-      /Verified 1\s*\/\s*Declared 1\s*\/\s*Unknown 1/
-    )
+    expect(screen.getByTestId('cell-resource_pool')).toHaveTextContent('plan')
   })
 })
