@@ -90,9 +90,16 @@ func normalizeHarnessModelCapability(row *model.ModelCallCapability, config sett
 	default:
 		return errors.New("billing_basis must be billing_second, per_request, per_image or token")
 	}
-	row.ReferenceVideoBilling = model.NormalizeModelCallCapabilityReferenceVideoBilling(row.ReferenceVideoBilling)
-	if !model.IsModelCallCapabilityReferenceVideoBilling(row.ReferenceVideoBilling) {
-		return errors.New("reference_video_billing must be none, additive_ceil, separate_reference_price, conditional_io or unknown")
+	if row.Kind == model.ModelCallCapabilityKindImage {
+		// Image models have no reference-video billing dimension; keeping the
+		// field at "none" avoids an omitted form field becoming "unknown" on
+		// every image-row edit.
+		row.ReferenceVideoBilling = model.ModelCallCapabilityReferenceVideoBillingNone
+	} else {
+		row.ReferenceVideoBilling = model.NormalizeModelCallCapabilityReferenceVideoBilling(row.ReferenceVideoBilling)
+		if !model.IsModelCallCapabilityReferenceVideoBilling(row.ReferenceVideoBilling) {
+			return errors.New("reference_video_billing must be none, additive_ceil, separate_reference_price, conditional_io or unknown")
+		}
 	}
 	if row.DurationMin > row.DurationMax {
 		return errors.New("duration_min must not exceed duration_max")
