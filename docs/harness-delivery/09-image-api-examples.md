@@ -1,8 +1,8 @@
 # 图片生成调用样例（GPT Image 同步 / Nano Banana Gemini 同步）
 
-**版本**：V0.16（2026-11-30 修订）
-**日期**：2026-11-14（2026-11-17、2026-11-23、2026-11-25、2026-11-30 修订）
-**对应网关版本**：`harness-api-20261130-975c7f5`（2026-11-30 生产；图片 MIME 归一化已补）
+**版本**：V0.17（2026-12-10 修订）
+**日期**：2026-11-14（2026-11-17、2026-11-23、2026-11-25、2026-11-30、2026-12-10 修订）
+**对应网关版本**：`harness-api-20261210-962ad11`（2026-12-10 生产；图片端点与价格未变，本轮未用 Harness JWT 复测 A3）
 **适用对象**：Harness 后端与图片生成联调
 
 本文只说明图片生成调用。图片池 `image` 当前有 10 个模型，按协议分为两类：
@@ -17,6 +17,11 @@ GPT Image 2.5/2.6 使用同步 `POST /v1/images/generations`；Nano Banana 的�
 > Nano Banana 2.1 1K 公网 44.7 秒返回 200，4K 公网 109.5 秒返回 200；4K 响应约 26.9MB。
 > 历史样本的 `inlineData.mimeType` 曾标为 `image/png` 而实际文件头是 JPEG（`ffd8ffe0`）；
 > 2026-11-30 起网关已按实际字节归一化，接收端仍建议按文件头复核。
+
+> **2026-12-10 合同名校准**：A3 `model_capabilities.<模型>.request_contract.name` 是合同名的权威来源。
+> 本轮 6 个 Nano Banana 行均为 `gemini_image_v1`，4 个 GPT Image 行均为 `openai_image_v1`；端点、请求字段
+> 与价格均未变化。本轮未用 Harness JWT 复测线上 A3 HTTP/ETag/304（当前无可用 JWT），文中的请求样例与
+> 历史实测结论保持不变。
 
 ---
 
@@ -37,6 +42,16 @@ GPT Image 2.5/2.6 使用同步 `POST /v1/images/generations`；Nano Banana 的�
 | 8 | `gpt-image-2.5-sunburst` | GPT Image 同步 | 0.018 |
 | 9 | `gpt-image-2.6-flare` | GPT Image 同步 | 0.018 |
 | 10 | `gpt-image-2.6-sunburst` | GPT Image 同步 | 0.018 |
+
+### 1.1 合同名映射（2026-12-10）
+
+| 模型系列 | A3 行数 | A3 `request_contract.name` | 端点 |
+| --- | ---: | --- | --- |
+| Nano Banana 2.1 / Pro | 6 | `gemini_image_v1` | 同步 `POST /v1beta/models/{URL编码模型}:generateContent` |
+| GPT Image 2.5 / 2.6 | 4 | `openai_image_v1` | 同步 `POST /v1/images/generations` |
+
+合同名以 A3 `model_capabilities.<模型>.request_contract.name` 为准；端点与本文第 3、4 节样例一致，
+本轮未改价格和请求字段。
 
 模型 id 必须按 A3 返回值原样传给 `model`（Nano Banana 的 id 含空格）。
 `X-Route-Group: image` 是图片池的池选择头，所有图片生成提交调用都要携带，不能省略。
@@ -242,3 +257,4 @@ curl -sS -X POST "http://<gateway>/v1beta/models/Nano%20Banana%202.1%201K:genera
 | V0.14 | 2026-11-23 | 按第 11、12 号文档校准 A3 `catalog_version=10` 与 Nano Banana 4/6 记录；强化正式同步协议、无 task id、`X-Route-Group: image`、长超时、524/500 后先查 B3/产物、PNG/JPEG 文件头识别，以及 B3 `billing_basis=token` 字段限制。 |
 | V0.15 | 2026-11-25 | 记录公网 1K/4K 实测、OpenResty 600 秒超时修复、MIME 仍标错与 GPT Image 供应商 524；4K 响应约 26.9MB。 |
 | V0.16 | 2026-11-30 | 更新生产镜像 975；说明 Gemini 图片 MIME 已按实际字节归一化，历史样本仍建议按文件头复核。 |
+| V0.17 | 2026-12-10 | A3 合同名校准：6 个 Nano Banana 行均为 `gemini_image_v1`，4 个 GPT Image 行均为 `openai_image_v1`；新增系列/行数/合同名/端点映射表。端点、请求字段与价格未变；未用 Harness JWT 复测线上 A3 HTTP/ETag/304。 |

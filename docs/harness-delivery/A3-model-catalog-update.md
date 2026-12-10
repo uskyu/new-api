@@ -1,6 +1,6 @@
 # Harness × New API｜A3 模型目录结构更新
 
-**日期**：2026-11-14（2026-11-08 初版，2026-11-14 更新，2026-11-17 增量补充，2026-11-23 口径校准，2026-11-25 目录对齐）
+**日期**：2026-11-14（2026-11-08 初版，2026-11-14 更新，2026-11-17 增量补充，2026-11-23 口径校准，2026-11-25 目录对齐，2026-12-10 能力字段更新）
 **适用对象**：Harness 后端与模型列表页面
 **变更范围**：仅模型目录 A3 及模型选择方式；B1/B3 账本接口沿用现有对接规范。
 
@@ -17,6 +17,26 @@
 > 返回样例中的 `catalog_version` 为 `"7"`；`audio` 池仍为空。图片调用方式见
 > [09-image-api-examples.md](./09-image-api-examples.md)。2026-11-08 的目录结构与
 > 分区规则不变。
+
+> **2026-12-10 能力字段更新**：生产镜像 `ghcr.io/uskyu/new-api:harness-api-20261210-962ad11`
+> （commit `962ad1140`，CI `48496184260`，镜像构建 `48496142997`）。生产库 `model_call_capabilities`
+> 共 **77 行**：`video` 50、`plan` 17、`image` 10。媒体池的 `model_capabilities` 已改为扁平能力字段：
+> `reference_video_billing` 为枚举 `none` / `additive_ceil` / `separate_reference_price` /
+> `conditional_io` / `unknown`，图片行固定 `none`，其余行存储值为空时投影为 `unknown`；
+> `input_modes` 为 9 值闭集（新增 `image_edit`）；`supports_first_frame` / `supports_last_frame`
+> 由 `input_modes` 派生，数据库旧布尔列保留但不再是权威来源；供应商、成本、内部备注、来源和
+> 操作人字段不对外暴露。77 行为能力注册表行数；A3 只对当前上架且可计费的媒体模型返回
+> `model_capabilities` 条目。77 行的 `reference_video_billing` 分布为 `none` 52、`additive_ceil` 20、
+> `conditional_io` 2、`separate_reference_price` 2、`unknown` 1。
+>
+> 本轮 `request_contract.name` 共 6 个：`openai_video_v1` 56 条视频条目、`openai_video_minimax_v1`
+> 4 条（MiniMax）、`openai_video_omni_v1` 6 条（Gemini Omni）、`openai_video_edit_v1` 1 条、
+> `openai_image_v1` 4 条（GPT Image）、`gemini_image_v1` 6 条（Nano Banana）。Nano Banana 的合同名是
+> `gemini_image_v1`，GPT Image 的合同名是 `openai_image_v1`，以 A3 `request_contract.name` 为准。
+>
+> 本轮**未用 Harness JWT 复测线上 A3 HTTP/ETag/304**（当前无可用 JWT）；上述 77 行数量、字段值
+> 与 A3 投影规则已按生产库和代码核对。不能据此宣称全部媒体模型已完成生成验收：HappyHorse/Grok
+> 仍待上游确认（上游进度约 99%），fast3 9:16 比例异常仍未关闭。
 
 ## 1. 本次调整
 
@@ -128,16 +148,79 @@ Authorization: Bearer <HARNESS_JWT>
 }
 ```
 
+### 3.1 媒体池 `model_capabilities` 字段（2026-12-10）
+
+历史 JSON 保持不变；媒体池（`kind=video` 或 `kind=image`，含 `kind=video` 的 `plan` 池）现在按模型返回
+`model_capabilities`，以 `models[]` 中的模型 ID 为键。非媒体池和空池不返回该字段；未出现在 `models[]`
+的能力行不会返回；媒体池内已上架但没有能力行的模型仍会得到一个最小的 `unknown` 条目，供 Harness
+区分“未配置”和“未上架”。
+
+| 字段 | 说明 |
+| --- | --- |
+| `resource_pool` / `kind` | 该能力行所属资源池与媒体类型 |
+| `input_modes` | 9 值闭集：`text_to_video`、`first_frame`、`last_frame`、`reference_image`、`reference_video`、`first_last_frame`、`text_to_image`、`image_edit`、`video_edit` |
+| `aspect_ratios` / `resolutions` | 该模型声明支持的比例与分辨率 |
+| `duration_min` / `duration_max` / `duration_step` | 连续时长范围与步长 |
+| `fixed_durations` | 固定时长档位；与连续范围互斥使用 |
+| `max_reference_images` / `max_reference_videos` | 参考图/参考视频数量上限 |
+| `supports_first_frame` / `supports_last_frame` | 由 `input_modes` 派生：`first_frame` 或 `first_last_frame` 为 true 时首帧为 true；`last_frame` 或 `first_last_frame` 为 true 时尾帧为 true。数据库旧布尔列保留，但不再作为权威来源 |
+| `supports_audio` | 是否支持音频 |
+| `request_contract` | 对外请求合同，含 `name`、`endpoint` 与字段映射；合同名见 2026-12-10 说明 |
+| `billing_basis` | `billing_second` / `per_request` / `per_image` / `token` |
+| `reference_video_billing` | 扁平枚举：`none` / `additive_ceil` / `separate_reference_price` / `conditional_io` / `unknown`；图片行固定 `none`，空存储值投影为 `unknown` |
+| `verification[]` | 逐条按 `input_mode` + `aspect_ratio`（以及可选 `resolution`）记录 `status` / `evidence_request_id` / `verified_at`；没有证据时返回一条 `status=unknown`，不会被省略 |
+
+A3 投影不包含 `internal_vendor`、`internal_cost`、`billing_note`、`internal_note`、`source`、`updated_by`
+等内部字段，也不包含 `verification[].note` 自由文本。
+
+以下为投影后的示例片段（`verification` 仅截取一条，实际按 `input_mode` + `aspect_ratio` 逐条返回）：
+
+```json
+{
+  "model_capabilities": {
+    "seedance2-480p-second-1": {
+      "resource_pool": "video",
+      "kind": "video",
+      "input_modes": ["text_to_video", "first_frame", "last_frame", "reference_image", "reference_video"],
+      "aspect_ratios": ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16", "adaptive"],
+      "resolutions": ["480p"],
+      "duration_min": 4,
+      "duration_max": 15,
+      "duration_step": 1,
+      "max_reference_images": 9,
+      "max_reference_videos": 3,
+      "supports_first_frame": true,
+      "supports_last_frame": true,
+      "supports_audio": true,
+      "request_contract": {
+        "name": "openai_video_v1",
+        "endpoint": "/v1/videos",
+        "image_field": "image_with_roles",
+        "video_field": "video_with_roles",
+        "aspect_ratio_field": "aspect_ratio",
+        "seconds_field": "seconds"
+      },
+      "billing_basis": "billing_second",
+      "reference_video_billing": "additive_ceil",
+      "verification": [
+        {"input_mode": "text_to_video", "aspect_ratio": "16:9", "status": "declared"}
+      ]
+    }
+  }
+}
+```
+
 ## 4. Harness 接入要点
 
 | 展示分区 | 使用的 `data[].id` | 识别规则 | 调用头 |
 | --- | --- | --- | --- |
 | 文字模型 | `chat` | `kind=text` | 不传 `X-Route-Group` |
-| 图片生成模型 | `image` | `kind=image` | 当前 10 个模型；传 `X-Route-Group: image`。GPT Image 4 个走同步 `POST /v1/images/generations`，Nano Banana 6 个走 Gemini 同步 `POST /v1beta/models/{URL编码模型}:generateContent` |
+| 图片生成模型 | `image` | `kind=image` | 当前 10 个模型；传 `X-Route-Group: image`。A3 `model_capabilities.<模型>.request_contract.name` 是合同名权威来源：GPT Image 4 个为 `openai_image_v1`，走同步 `POST /v1/images/generations`；Nano Banana 6 个为 `gemini_image_v1`，走 Gemini 同步 `POST /v1beta/models/{URL编码模型}:generateContent` |
 | 视频模型 | `video` | `kind=video`，无 `per_call` | `X-Route-Group: video` |
 | Plan 计划 | `plan` | `billing=per_call`，独立于视频列表 | `X-Route-Group: plan` |
 
 - 每个分区直接展开 `models[]`，无需再建立第二层分组；`models: []` 表示暂无可用模型。
+- 媒体池的逐模型能力与合同名以 `model_capabilities` 为准；顶层 `capabilities[]` 仍是池级端点类型汇总，不能替代逐模型判断。
 - `audio` 目前仅保留接口结构，不进入展示。未来如果接入语音，优先根据实际业务引入 TTS；**本次不要求定义 TTS/ASR 二级分类，也不承诺语音接口可用**。
 - 旧 `/api/harness/catalog` 的 `groups[]` 结构**不再作为 Harness 的模型列表对接依据**。
 - B1/B3 账本、关联 ID 和 JWT 的详细规则请继续参考既有联调文档；本说明只替换模型列表部分。
