@@ -1,15 +1,16 @@
 # Harness 网关接口交付包
 
-**版本**：V1.9（2026-12-10 修订）\
+**版本**：V2.0（2026-12-10 修订）\
 **测试 Base URL**：`https://testapi.soloai.chat`\
-**对应网关版本**：`harness-api-20261210-962ad11`（2026-12-10 生产；commit `962ad1140`，CI `48496184260`、镜像构建 `48496142997` 通过；能力注册表 77 行；A3 真实 JWT 待复测）\
+**对应网关版本**：`harness-api-20261210-ba8c76b`（2026-12-10 生产；commit `ba8c76bd6`，镜像构建 `48582641878`、打包 `48582641420` 通过；能力注册表 77 行，含 `max_reference_audios` / `supports_auto_duration`；A3 真实 JWT 待复测）\
 **A3 目录版本**：2026-11-27 实测 `catalog_version=v12`；2026-11-30 金丝雀新增 2 个 480P 逻辑 ID（video 口径 51）；2026-12-03 隔离 C03 暂停型号后 video 口径 50、Plan 16、总数 106；2026-12-10 能力注册表 77 行（video 50 / plan 17 / image 10），`reference_video_billing`、9 个 `input_modes` 与图片合同名已校准；实际 `catalog_version` 与 HTTP 目录以 Harness 真实 JWT 复测为准\
-**B4 接口版本**：`interface_version=v2`（与本文档 V1.9 不是同一版本号）\
+**B4 接口版本**：`interface_version=v2`（与本文档 V2.0 不是同一版本号）\
 **本次主交付**：[联调反馈差异与处理指引 V1.0（DOCX）](./releases/Harness_联调反馈差异与处理指引_V1.0_2026-11-23.docx) —— 只讲差异、处理动作和复测标准；完整手册为参考\
 **2026-12-10 能力交付物**：[模型能力清单 V2（XLSX）](./releases/Harness_模型能力清单_20261210_V2.xlsx) / [模型能力与视频验收 V2（DOCX）](./releases/Harness_模型能力与视频验收_20261210_V2.docx) —— 当前能力交付物，2026-11-23 版本转为历史\
 **2026-11-27 增量**：[V2.3 复测问题修复与证据报告](./15-v23-retest-remediation-20261127.md) —— TVC 8 次请求的预扣/退款凭证、22+7 停用清单、P0 修复范围\
 **2026-12-10 增量**：媒体能力注册表扁平化（9 个 `input_modes`、`reference_video_billing`、帧支持由输入模式派生）；图片合同名校准为 Nano Banana `gemini_image_v1` / GPT Image `openai_image_v1`；生产库 77 行（video 50 / plan 17 / image 10）；CI 与镜像构建通过。线上 A3 真实 JWT 未复测；能力表单类型切换残留缺陷待修；HappyHorse/Grok 待上游确认\
 **2026-12-10 补充**：A3 向后兼容地新增 `max_reference_audios`（0 表示不接受参考音频）与 `supports_auto_duration`（仅供应商接受 `seconds=-1` 时为 true，区别于 `aspect_ratios: adaptive`）两个可选字段；管理页收敛为纯供应商规格编辑器，日常表单只维护模型规格，验证记录、证据 ID、计费元数据、请求合同模板/JSON、内部供应商与成本字段隐藏但仍存储且保存时原样保留；该页只维护供应商规格，A3 自动同步；V2 XLSX/DOCX 生成于这两个字段之前，待代码验证后重新生成\
+**2026-12-10 列表精简**：能力列表移除验证列与验证状态筛选，资源池与类型合并为单一英文列，表头下拉可直接切换 `all` / `video` / `image` / `plan`（实测 77 / 10 / 17）；生产已部署 `ba8c76b` 并回填 77 行新字段（48 行参考音频上限大于 0，6 行自动时长）\
 **首次交付日期**：2026-10-25
 
 ---
