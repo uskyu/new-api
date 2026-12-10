@@ -465,7 +465,6 @@ func TestGetHarnessTierCatalogPublishesCapabilitiesPerPool(t *testing.T) {
 	assert.Equal(t, []any{"text_to_video"}, videoShared["input_modes"])
 	assert.Equal(t, []any{"720p"}, videoShared["resolutions"])
 	assert.Equal(t, "billing_second", videoShared["billing_basis"])
-
 	// A routable, priced model with no row still advertises its existence as
 	// unknown rather than disappearing from the map.
 	require.Contains(t, videoCapabilities, unconfiguredModel)
@@ -491,6 +490,10 @@ func TestGetHarnessTierCatalogPublishesCapabilitiesPerPool(t *testing.T) {
 	require.Contains(t, imageCapabilities, imageModel)
 	assert.Equal(t, "image", imageCapabilities[imageModel]["kind"])
 	assert.Equal(t, []any{"1024x1024"}, imageCapabilities[imageModel]["resolutions"])
+	// Reference audio and automatic duration are video-only spec fields, so an
+	// image row must project the zero values and omit them from the wire object.
+	assert.NotContains(t, imageCapabilities[imageModel], "max_reference_audios")
+	assert.NotContains(t, imageCapabilities[imageModel], "supports_auto_duration")
 
 	// Chat and audio pools keep their text model lists but carry no media
 	// capability objects: the field stays omitted for backward compatibility.
@@ -1070,6 +1073,105 @@ func TestBuildHarnessTierCatalogOmitsUnpricedModels(t *testing.T) {
 	assert.Equal(t, []string{"priced-model"}, items[0].Models,
 		"only the priced model is advertised")
 	assert.Equal(t, []string{"chat", "stream", "tools"}, items[0].Capabilities)
+}
+
+// TestGetHarnessTierCatalogProjectsAudioLimitAndAutoDuration pins the additive
+// A3 spec fields: a video row publishes its reference-audio limit and automatic
+// duration support, while an image row publishes neither because both are
+// video-only concepts. Internal procurement fields stay hidden in both cases.
+func TestGetHarnessTierCatalogProjectsAudioLimitAndAutoDuration(t *testing.T) {
+	const (
+		videoModel = "audio-limit-video-model"
+		imageModel = "audio-limit-image-model"
+	)
+
+	setupHarnessTierCatalogTestDB(t, map[string][]string{
+		"video": {videoModel},
+		"image": {imageModel},
+	})
+	priceHarnessTierCatalogModels(t, videoModel, imageModel)
+	configureHarnessTierCatalogTiers(t, []setting.HarnessCatalogTier{
+		{ID: "video", DisplayName: "视频", Kind: setting.HarnessCatalogKindVideo},
+		{ID: "image", DisplayName: "图片生成", Kind: setting.HarnessCatalogKindImage},
+	})
+
+	videoRow := model.ModelCallCapability{
+		ModelName:            videoModel,
+		ResourcePool:         "video",
+		Kind:                 model.ModelCallCapabilityKindVideo,
+		InputModes:           model.ModelCallCapabilityStringList{model.ModelCallCapabilityInputModeTextToVideo},
+		Resolutions:          model.ModelCallCapabilityStringList{"720p"},
+		MaxReferenceAudios:   5,
+		SupportsAutoDuration: true,
+		BillingBasis:         model.ModelCallCapabilityBillingSecond,
+		Verification: model.ModelCallCapabilityVerificationList{{
+			InputMode: model.ModelCallCapabilityInputModeTextToVideo,
+			Status:    model.ModelCallCapabilityStatusDeclared,
+		}},
+		InternalVendor: "audio-limit-internal-vendor",
+		InternalCost:   "0.30",
+		InternalNote:   "audio-limit internal note",
+	}
+	require.NoError(t, model.CreateModelCallCapability(&videoRow))
+
+	// The image row carries the normalized 0/false values the controller forces
+	// for image rows; A3 must project exactly those and omit them from the wire.
+	imageRow := model.ModelCallCapability{
+		ModelName:            imageModel,
+		ResourcePool:         "image",
+		Kind:                 model.ModelCallCapabilityKindImage,
+		InputModes:           model.ModelCallCapabilityStringList{model.ModelCallCapabilityInputModeTextToImage},
+		Resolutions:          model.ModelCallCapabilityStringList{"1024x1024"},
+		MaxReferenceAudios:   0,
+		SupportsAutoDuration: false,
+		Verification: model.ModelCallCapabilityVerificationList{{
+			InputMode: model.ModelCallCapabilityInputModeTextToImage,
+			Status:    model.ModelCallCapabilityStatusDeclared,
+		}},
+		InternalVendor: "audio-limit-image-internal-vendor",
+	}
+	require.NoError(t, model.CreateModelCallCapability(&imageRow))
+
+	recorder := requestHarnessTierCatalog(t, "", true)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	_, items := catalogItems(t, recorder)
+	byID := make(map[string]map[string]any, len(items))
+	for _, item := range items {
+		byID[item["id"].(string)] = item
+	}
+
+	video := modelCapabilities(t, byID["video"])[videoModel]
+	assert.EqualValues(t, 5, video["max_reference_audios"])
+	assert.Equal(t, true, video["supports_auto_duration"])
+
+	image := modelCapabilities(t, byID["image"])[imageModel]
+	assert.Equal(t, "image", image["kind"])
+	assert.NotContains(t, image, "max_reference_audios",
+		"an image row's audio limit is zero and therefore omitted")
+	assert.NotContains(t, image, "supports_auto_duration",
+		"an image row cannot support automatic duration")
+
+	// The projection itself carries the stored zeros, not only an omitted key.
+	projectedImage := harnessModelCapabilityFromRow(imageRow)
+	assert.Zero(t, projectedImage.MaxReferenceAudios)
+	assert.False(t, projectedImage.SupportsAutoDuration)
+	projectedVideo := harnessModelCapabilityFromRow(videoRow)
+	assert.Equal(t, 5, projectedVideo.MaxReferenceAudios)
+	assert.True(t, projectedVideo.SupportsAutoDuration)
+
+	serialized := recorder.Body.String()
+	for _, forbidden := range []string{
+		"audio-limit-internal-vendor",
+		"audio-limit-image-internal-vendor",
+		"0.30",
+		"audio-limit internal note",
+		"internal_vendor",
+		"internal_cost",
+		"internal_note",
+	} {
+		assert.NotContains(t, serialized, forbidden,
+			"A3 must not publish the internal field %q", forbidden)
+	}
 }
 
 // TestGetHarnessHealthStatusBranches pins B4's three states and the exact body.

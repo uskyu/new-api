@@ -46,6 +46,8 @@ export interface ModelCapabilityRow {
   fixed_durations?: number[] | null
   max_reference_images?: number | null
   max_reference_videos?: number | null
+  max_reference_audios?: number | null
+  supports_auto_duration?: boolean | null
   supports_first_frame?: boolean | null
   supports_last_frame?: boolean | null
   supports_audio?: boolean | null
@@ -93,6 +95,11 @@ export interface ModelCapabilityInput {
   fixed_durations: number[]
   max_reference_images?: number
   max_reference_videos?: number
+  // Sent for every row: video/plan carries the configured limit (0 means the
+  // model rejects reference audio), image rows always send 0.
+  max_reference_audios: number
+  // Sent for every row: true only when the provider accepts seconds=-1.
+  supports_auto_duration: boolean
   // The gateway derives frame support from the declared input modes, so the
   // console no longer sends these legacy booleans.
   supports_first_frame?: boolean

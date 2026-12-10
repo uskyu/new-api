@@ -368,6 +368,185 @@ func TestHarnessModelCapabilityDerivesFrameSupportAndBilling(t *testing.T) {
 	assert.Equal(t, []any{"text_to_image", "image_edit", "reference_image"}, data["input_modes"])
 }
 
+// TestHarnessModelCapabilityAudioLimitAndPruning covers the two spec fields and
+// the stale-evidence rule: a negative audio limit is rejected, image rows are
+// forced to 0/false, and every evidence row whose input mode, aspect ratio or
+// resolution is no longer declared is dropped for every status.
+func TestHarnessModelCapabilityAudioLimitAndPruning(t *testing.T) {
+	setupHarnessTierCatalogTestDB(t, nil)
+	configureHarnessTierCatalogTiers(t, []setting.HarnessCatalogTier{
+		{ID: "video", DisplayName: "视频", Kind: setting.HarnessCatalogKindVideo},
+		{ID: "image", DisplayName: "图片", Kind: setting.HarnessCatalogKindImage},
+	})
+
+	negativeAudio := harnessModelCapabilityPayload("video", "negative-audio-model", model.ModelCallCapabilityKindVideo)
+	negativeAudio.MaxReferenceAudios = -1
+	recorder := harnessModelCapabilityTestRequest(t, http.MethodPost,
+		"/api/harness/model-capabilities", negativeAudio)
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
+	body := harnessModelCapabilityTestEnvelope(t, recorder)
+	assert.Contains(t, body["message"], "max_reference_audios")
+
+	// A video row may advertise either audio limit and either auto-duration value.
+	video := harnessModelCapabilityPayload("video", "audio-video-model", model.ModelCallCapabilityKindVideo)
+	video.MaxReferenceAudios = 5
+	video.SupportsAutoDuration = true
+	recorder = harnessModelCapabilityTestRequest(t, http.MethodPost,
+		"/api/harness/model-capabilities", video)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	data := harnessModelCapabilityTestData(t, recorder)
+	assert.EqualValues(t, 5, data["max_reference_audios"])
+	assert.Equal(t, true, data["supports_auto_duration"])
+
+	// An image row is forced to 0/false even when the client sends other values.
+	image := harnessModelCapabilityPayload("image", "audio-image-model", model.ModelCallCapabilityKindImage)
+	image.InputModes = model.ModelCallCapabilityStringList{model.ModelCallCapabilityInputModeTextToImage}
+	image.MaxReferenceAudios = 4
+	image.SupportsAutoDuration = true
+	image.Verification[0].InputMode = model.ModelCallCapabilityInputModeTextToImage
+	recorder = harnessModelCapabilityTestRequest(t, http.MethodPost,
+		"/api/harness/model-capabilities", image)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	data = harnessModelCapabilityTestData(t, recorder)
+	assert.EqualValues(t, 0, data["max_reference_audios"])
+	assert.Equal(t, false, data["supports_auto_duration"])
+
+	storedImage, err := model.GetModelCallCapabilityByPair("audio-image-model", "image")
+	require.NoError(t, err)
+	require.NotNil(t, storedImage)
+	assert.Zero(t, storedImage.MaxReferenceAudios)
+	assert.False(t, storedImage.SupportsAutoDuration)
+
+	// Stale evidence: one entry per mismatch, plus two valid entries that must
+	// survive. The stale verified entry proves the rule is independent of status.
+	pruned := harnessModelCapabilityPayload("video", "stale-evidence-model", model.ModelCallCapabilityKindVideo)
+	pruned.InputModes = model.ModelCallCapabilityStringList{
+		model.ModelCallCapabilityInputModeTextToVideo,
+		model.ModelCallCapabilityInputModeFirstFrame,
+	}
+	pruned.AspectRatios = model.ModelCallCapabilityStringList{"16:9"}
+	pruned.Resolutions = model.ModelCallCapabilityStringList{"720p"}
+	pruned.Verification = model.ModelCallCapabilityVerificationList{
+		{ // kept
+			InputMode:         model.ModelCallCapabilityInputModeTextToVideo,
+			AspectRatio:       "16:9",
+			Resolution:        "720p",
+			Status:            model.ModelCallCapabilityStatusVerified,
+			EvidenceRequestID: "req-kept",
+		},
+		{ // dropped: input mode no longer declared
+			InputMode: model.ModelCallCapabilityInputModeReferenceImage,
+			Status:    model.ModelCallCapabilityStatusDeclared,
+		},
+		{ // dropped: aspect ratio no longer declared
+			InputMode:   model.ModelCallCapabilityInputModeFirstFrame,
+			AspectRatio: "9:16",
+			Status:      model.ModelCallCapabilityStatusDeclared,
+		},
+		{ // dropped: resolution no longer declared, even though it is verified
+			InputMode:         model.ModelCallCapabilityInputModeFirstFrame,
+			Resolution:        "1080p",
+			Status:            model.ModelCallCapabilityStatusVerified,
+			EvidenceRequestID: "req-stale",
+		},
+		{ // kept: empty aspect ratio and resolution fit any spec
+			InputMode: model.ModelCallCapabilityInputModeFirstFrame,
+			Status:    model.ModelCallCapabilityStatusDeclared,
+		},
+	}
+	recorder = harnessModelCapabilityTestRequest(t, http.MethodPost,
+		"/api/harness/model-capabilities", pruned)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	storedPruned, err := model.GetModelCallCapabilityByPair("stale-evidence-model", "video")
+	require.NoError(t, err)
+	require.NotNil(t, storedPruned)
+	require.Len(t, storedPruned.Verification, 2, "only evidence fitting the declared spec survives")
+	assert.Equal(t, "req-kept", storedPruned.Verification[0].EvidenceRequestID)
+	assert.Equal(t, model.ModelCallCapabilityStatusDeclared, storedPruned.Verification[1].Status)
+	assert.Equal(t, model.ModelCallCapabilityInputModeFirstFrame, storedPruned.Verification[1].InputMode)
+}
+
+// TestHarnessModelCapabilityUpdatePreservesHiddenFields pins update semantics for
+// a console that no longer renders contract, billing or procurement fields: an
+// empty incoming value keeps the stored one, and omitted verification is carried
+// over before pruning.
+func TestHarnessModelCapabilityUpdatePreservesHiddenFields(t *testing.T) {
+	setupHarnessTierCatalogTestDB(t, nil)
+	configureHarnessTierCatalogTiers(t, []setting.HarnessCatalogTier{
+		{ID: "video", DisplayName: "视频", Kind: setting.HarnessCatalogKindVideo},
+	})
+
+	created := harnessModelCapabilityPayload("video", "preserve-model", model.ModelCallCapabilityKindVideo)
+	created.MaxReferenceAudios = 5
+	created.SupportsAutoDuration = true
+	require.NoError(t, model.CreateModelCallCapability(&created))
+	require.Positive(t, created.ID)
+
+	// The hidden fields are all omitted from the update payload.
+	update := model.ModelCallCapability{
+		ModelName:          "preserve-model",
+		ResourcePool:       "video",
+		Kind:               model.ModelCallCapabilityKindVideo,
+		InputModes:         model.ModelCallCapabilityStringList{model.ModelCallCapabilityInputModeTextToVideo},
+		AspectRatios:       model.ModelCallCapabilityStringList{"16:9"},
+		Resolutions:        model.ModelCallCapabilityStringList{"720p"},
+		DurationMin:        5,
+		DurationMax:        10,
+		DurationStep:       5,
+		MaxReferenceImages: 1,
+		MaxReferenceAudios: 5,
+	}
+	recorder := harnessModelCapabilityTestRequest(t, http.MethodPut,
+		fmt.Sprintf("/api/harness/model-capabilities/%d", created.ID), update)
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	stored, err := model.GetModelCallCapabilityById(created.ID)
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.Equal(t, created.RequestContract, stored.RequestContract, "an empty contract keeps the stored contract")
+	assert.Equal(t, model.ModelCallCapabilityBillingSecond, stored.BillingBasis, "an empty billing basis keeps the stored one")
+	assert.Equal(t, "billed per generated second", stored.BillingNote, "an empty billing note keeps the stored one")
+	assert.Equal(t, "internal-vendor", stored.InternalVendor, "internal fields are kept together")
+	assert.Equal(t, "0.10", stored.InternalCost)
+	assert.Equal(t, "never publish", stored.InternalNote)
+	assert.Equal(t, "test", stored.Source)
+	require.Len(t, stored.Verification, 1, "omitted verification is carried over and still fits the spec")
+	assert.Equal(t, model.ModelCallCapabilityStatusVerified, stored.Verification[0].Status)
+	assert.Equal(t, "req-evidence-1", stored.Verification[0].EvidenceRequestID)
+
+	// An explicitly empty verification list and empty internal fields still
+	// replace the stored values; preservation only fills omitted fields.
+	cleared := map[string]any{
+		"model_name":      "preserve-model",
+		"resource_pool":   "video",
+		"kind":            "video",
+		"input_modes":     []string{model.ModelCallCapabilityInputModeTextToVideo},
+		"aspect_ratios":   []string{"16:9"},
+		"resolutions":     []string{"720p"},
+		"duration_min":    5,
+		"duration_max":    10,
+		"duration_step":   5,
+		"verification":    []any{},
+		"internal_vendor": "replacement-vendor",
+		"internal_cost":   "0.20",
+		"internal_note":   "replacement note",
+		"source":          "manual",
+	}
+	recorder = harnessModelCapabilityTestRequest(t, http.MethodPut,
+		fmt.Sprintf("/api/harness/model-capabilities/%d", created.ID), cleared)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	stored, err = model.GetModelCallCapabilityById(created.ID)
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.Empty(t, stored.Verification, "an explicit empty list clears evidence")
+	assert.Equal(t, "replacement-vendor", stored.InternalVendor,
+		"a partially supplied internal field set replaces the stored values")
+	assert.Equal(t, "manual", stored.Source)
+	// Contract and billing are still empty in the request, so they stay stored.
+	assert.Equal(t, created.RequestContract, stored.RequestContract)
+	assert.Equal(t, model.ModelCallCapabilityBillingSecond, stored.BillingBasis)
+}
+
 func TestHarnessModelCapabilityImportAndSeed(t *testing.T) {
 	setupHarnessTierCatalogTestDB(t, nil)
 	configureHarnessTierCatalogTiers(t, []setting.HarnessCatalogTier{

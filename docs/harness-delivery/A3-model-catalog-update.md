@@ -1,6 +1,6 @@
 # Harness × New API｜A3 模型目录结构更新
 
-**日期**：2026-11-14（2026-11-08 初版，2026-11-14 更新，2026-11-17 增量补充，2026-11-23 口径校准，2026-11-25 目录对齐，2026-12-10 能力字段更新）
+**日期**：2026-11-14（2026-11-08 初版，2026-11-14 更新，2026-11-17 增量补充，2026-11-23 口径校准，2026-11-25 目录对齐，2026-12-10 能力字段更新与后续增量）
 **适用对象**：Harness 后端与模型列表页面
 **变更范围**：仅模型目录 A3 及模型选择方式；B1/B3 账本接口沿用现有对接规范。
 
@@ -162,9 +162,10 @@ Authorization: Bearer <HARNESS_JWT>
 | `aspect_ratios` / `resolutions` | 该模型声明支持的比例与分辨率 |
 | `duration_min` / `duration_max` / `duration_step` | 连续时长范围与步长 |
 | `fixed_durations` | 固定时长档位；与连续范围互斥使用 |
-| `max_reference_images` / `max_reference_videos` | 参考图/参考视频数量上限 |
+| `max_reference_images` / `max_reference_videos` / `max_reference_audios` | 参考图/参考视频/参考音频数量上限；`max_reference_audios=0` 表示不接受参考音频 |
 | `supports_first_frame` / `supports_last_frame` | 由 `input_modes` 派生：`first_frame` 或 `first_last_frame` 为 true 时首帧为 true；`last_frame` 或 `first_last_frame` 为 true 时尾帧为 true。数据库旧布尔列保留，但不再作为权威来源 |
 | `supports_audio` | 是否支持音频 |
+| `supports_auto_duration` | 是否接受 `seconds=-1`（由供应商自动决定时长）；只有 true 时才可用自动时长，与 `aspect_ratios: adaptive` 是两件事 |
 | `request_contract` | 对外请求合同，含 `name`、`endpoint` 与字段映射；合同名见 2026-12-10 说明 |
 | `billing_basis` | `billing_second` / `per_request` / `per_image` / `token` |
 | `reference_video_billing` | 扁平枚举：`none` / `additive_ceil` / `separate_reference_price` / `conditional_io` / `unknown`；图片行固定 `none`，空存储值投影为 `unknown` |
@@ -173,7 +174,7 @@ Authorization: Bearer <HARNESS_JWT>
 A3 投影不包含 `internal_vendor`、`internal_cost`、`billing_note`、`internal_note`、`source`、`updated_by`
 等内部字段，也不包含 `verification[].note` 自由文本。
 
-以下为投影后的示例片段（`verification` 仅截取一条，实际按 `input_mode` + `aspect_ratio` 逐条返回）：
+以下为投影后的示例片段（`verification` 仅截取一条，实际按 `input_mode` + `aspect_ratio` 逐条返回；该片段取自 2026-12-10 能力字段更新，未包含 3.2 的两个新增字段，`max_reference_audios` / `supports_auto_duration` 以 3.2 字段表和实际响应为准）：
 
 ```json
 {
@@ -209,6 +210,19 @@ A3 投影不包含 `internal_vendor`、`internal_cost`、`billing_note`、`inter
   }
 }
 ```
+
+### 3.2 2026-12-10 后续增量：两个能力字段与表单收敛
+
+A3 新增两个**可选、向后兼容**的能力字段：旧客户端忽略即可，现有字段、计费、路由、转发均不变；生产响应要等包含该改动的镜像部署后才带这两个字段：
+
+| 字段 | 类型 | 语义 |
+| --- | --- | --- |
+| `max_reference_audios` | number | 参考音频数量上限；`0` 表示不接受参考音频 |
+| `supports_auto_duration` | boolean | 仅当供应商接受 `seconds=-1` 时为 `true`，表示可由供应商自动决定时长；与 `aspect_ratios` 含 `adaptive` 是两件事：后者指画面比例自适应，不代表时长为自动 |
+
+管理页同步收敛为**纯供应商规格编辑器**：日常表单只保留模型 ID、资源池、派生类型、输入模式、分辨率、宽高比、时长范围或固定时长、自动时长（仅视频），以及最大参考图/视频/音频数（视频、音频相关模型）；图片行隐藏仅视频字段。时长步长在表单中隐藏（新行默认 1，已有值保留）；验证记录、证据请求 ID、计费元数据、请求合同模板/JSON、内部供应商与成本字段不再参与日常编辑，但仍保留存储并在保存时原样保留；请求合同仅对新行自动匹配，未知图片合同不做猜测。声明的规格不再匹配时自动清理过期验证条目，已有证据不要求人工维护。该页只维护供应商规格，A3 自动同步，不承担认证、定价或协议开发职责。
+
+> V2 XLSX/DOCX 能力交付物生成于上述两个字段之前，尚不包含 `max_reference_audios` / `supports_auto_duration`；待代码验证通过后重新生成，本文档不宣称它们已包含这两个字段。
 
 ## 4. Harness 接入要点
 

@@ -95,10 +95,12 @@ type harnessModelCapability struct {
 
 	MaxReferenceImages int `json:"max_reference_images,omitempty"`
 	MaxReferenceVideos int `json:"max_reference_videos,omitempty"`
+	MaxReferenceAudios int `json:"max_reference_audios,omitempty"`
 
-	SupportsFirstFrame bool `json:"supports_first_frame,omitempty"`
-	SupportsLastFrame  bool `json:"supports_last_frame,omitempty"`
-	SupportsAudio      bool `json:"supports_audio,omitempty"`
+	SupportsFirstFrame   bool `json:"supports_first_frame,omitempty"`
+	SupportsLastFrame    bool `json:"supports_last_frame,omitempty"`
+	SupportsAudio        bool `json:"supports_audio,omitempty"`
+	SupportsAutoDuration bool `json:"supports_auto_duration,omitempty"`
 
 	RequestContract map[string]any `json:"request_contract,omitempty"`
 
@@ -159,9 +161,11 @@ func harnessModelCapabilityFromRow(row model.ModelCallCapability) harnessModelCa
 		FixedDurations:        []int(row.FixedDurations),
 		MaxReferenceImages:    row.MaxReferenceImages,
 		MaxReferenceVideos:    row.MaxReferenceVideos,
+		MaxReferenceAudios:    row.MaxReferenceAudios,
 		SupportsFirstFrame:    row.SupportsFirstFrame,
 		SupportsLastFrame:     row.SupportsLastFrame,
 		SupportsAudio:         row.SupportsAudio,
+		SupportsAutoDuration:  row.SupportsAutoDuration,
 		RequestContract:       map[string]any(row.RequestContract),
 		BillingBasis:          row.BillingBasis,
 		ReferenceVideoBilling: referenceVideoBilling,

@@ -139,14 +139,6 @@ export const MODEL_CAPABILITY_REQUEST_CONTRACT_TEMPLATES: RequestContractTemplat
     },
   ]
 
-export function requestContractTemplatesForKind(
-  kind: string
-): RequestContractTemplate[] {
-  return MODEL_CAPABILITY_REQUEST_CONTRACT_TEMPLATES.filter(
-    (template) => template.kind === kind
-  )
-}
-
 export function findRequestContractTemplate(
   id: string | null | undefined
 ): RequestContractTemplate | undefined {
@@ -167,4 +159,33 @@ export function matchRequestContractTemplate(
   return MODEL_CAPABILITY_REQUEST_CONTRACT_TEMPLATES.find(
     (template) => template.kind === kind && template.id === name
   )
+}
+
+// New rows get their contract from the supplier's model family. Existing rows
+// never pass through here: their stored contract is sent back untouched. An
+// image model outside the known families stays empty instead of guessing.
+export function matchNewRequestContract(
+  modelName: string,
+  kind: string
+): RequestContractTemplate | undefined {
+  const name = modelName.trim().toLowerCase()
+  if (name.startsWith('nano banana')) {
+    return findRequestContractTemplate('gemini_image_v1')
+  }
+  if (name.startsWith('gpt-image')) {
+    return findRequestContractTemplate('openai_image_v1')
+  }
+  if (name.startsWith('minimax-h3')) {
+    return findRequestContractTemplate('openai_video_minimax_v1')
+  }
+  if (name.startsWith('gemini-omni')) {
+    return findRequestContractTemplate('openai_video_omni_v1')
+  }
+  if (name.endsWith('-edit-second')) {
+    return findRequestContractTemplate('openai_video_edit_v1')
+  }
+  if (kind === 'video') {
+    return findRequestContractTemplate('openai_video_v1')
+  }
+  return undefined
 }

@@ -146,6 +146,24 @@ export function getModelCapabilityInputModeOptions(
   return [...MODEL_CAPABILITY_VIDEO_INPUT_MODE_OPTIONS]
 }
 
+// The admin contract derives kind from the resource pool: image is the only
+// pool that publishes image media, while video and plan both publish video.
+// An unknown legacy pool keeps the row's stored kind when it is still valid.
+export function getModelCapabilityKindForResourcePool(
+  resourcePool: string | null | undefined,
+  fallbackKind: string | null | undefined = 'video'
+): 'video' | 'image' {
+  switch (resourcePool?.trim().toLowerCase()) {
+    case 'image':
+      return 'image'
+    case 'video':
+    case 'plan':
+      return 'video'
+    default:
+      return fallbackKind === 'image' ? 'image' : 'video'
+  }
+}
+
 export function isModelCapabilityReferenceVideoBilling(value: string): boolean {
   return MODEL_CAPABILITY_REFERENCE_VIDEO_BILLING_OPTIONS.includes(
     value as (typeof MODEL_CAPABILITY_REFERENCE_VIDEO_BILLING_OPTIONS)[number]

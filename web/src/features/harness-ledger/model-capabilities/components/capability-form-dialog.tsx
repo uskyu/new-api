@@ -34,7 +34,10 @@ import {
 } from '@/lib/server-error-message'
 
 import { createModelCapability, updateModelCapability } from '../api'
-import { MODEL_CAPABILITIES_QUERY_KEY } from '../constants'
+import {
+  MODEL_CAPABILITIES_QUERY_KEY,
+  getModelCapabilityKindForResourcePool,
+} from '../constants'
 import {
   capabilityFormSchema,
   DEFAULT_CAPABILITY_FORM_VALUES,
@@ -42,16 +45,13 @@ import {
   modelCapabilityToFormValues,
   type CapabilityFormValues,
 } from '../lib/form'
+import { matchNewRequestContract } from '../lib/request-contract-templates'
 import type { ModelCapabilityRow } from '../types'
 import {
   BasicCapabilityFields,
-  BillingCapabilityFields,
   GenerationCapabilityFields,
-  InternalCapabilityFields,
   ReferenceLimitsCapabilityFields,
 } from './capability-fields'
-import { RequestContractEditor } from './request-contract-editor'
-import { VerificationEditor } from './verification-editor'
 
 interface CapabilityFormDialogProps {
   open: boolean
@@ -83,7 +83,9 @@ export function CapabilityFormDialog(props: CapabilityFormDialogProps) {
   const save = useMutation({
     meta: { errorToast: false },
     mutationFn: async (values: CapabilityFormValues) => {
-      const payload = formValuesToModelCapabilityInput(values)
+      const payload = formValuesToModelCapabilityInput(values, {
+        isNew: !props.row,
+      })
       const response = props.row
         ? await updateModelCapability(props.row.id, payload)
         : await createModelCapability(payload)
@@ -118,6 +120,17 @@ export function CapabilityFormDialog(props: CapabilityFormDialogProps) {
   const title = props.row
     ? t('Edit model capability')
     : t('New model capability')
+
+  const isNewRow = !props.row
+  const modelName = isNewRow ? form.watch('model_name') : ''
+  const derivedKind = getModelCapabilityKindForResourcePool(
+    form.watch('resource_pool'),
+    form.watch('kind')
+  )
+  const unmatchedRequestContract =
+    isNewRow &&
+    modelName.trim().length > 0 &&
+    !matchNewRequestContract(modelName, derivedKind)
 
   return (
     <Dialog
@@ -156,15 +169,14 @@ export function CapabilityFormDialog(props: CapabilityFormDialogProps) {
               <AlertDescription>{serverError}</AlertDescription>
             </Alert>
           ) : null}
-          <BasicCapabilityFields form={form} />
-          {form.watch('kind') === 'video' ? (
+          <BasicCapabilityFields
+            form={form}
+            unmatchedRequestContract={unmatchedRequestContract}
+          />
+          {derivedKind === 'video' ? (
             <GenerationCapabilityFields form={form} />
           ) : null}
           <ReferenceLimitsCapabilityFields form={form} />
-          <BillingCapabilityFields form={form} />
-          <VerificationEditor form={form} />
-          <RequestContractEditor form={form} />
-          <InternalCapabilityFields form={form} />
         </form>
       </Form>
     </Dialog>

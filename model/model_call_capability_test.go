@@ -291,9 +291,77 @@ func TestModelCallCapabilitySeedRowsValidate(t *testing.T) {
 	rows, err := LoadModelCallCapabilitySeed()
 	require.NoError(t, err)
 	require.Len(t, rows, 77, "the compiled seed is the reviewed 77-row dataset")
+
+	// Only the six wan3.0 per-second models accept a -1 (automatic) duration in
+	// the supplyvideo plugin. The PAI branch never sets autoSeconds, so the
+	// wan3-*-second-* rows must stay false.
+	autoDurationModels := map[string]struct{}{
+		"wan3.0-video-480p":        {},
+		"wan3.0-video-720p":        {},
+		"wan3.0-video-1080p":       {},
+		"wan3.0-video-prime-480p":  {},
+		"wan3.0-video-prime-720p":  {},
+		"wan3.0-video-prime-1080p": {},
+	}
+	autoDurationCount := 0
 	for index := range rows {
-		require.NoError(t, ValidateModelCallCapabilityRow(rows[index]),
-			"seed row %d (%q) must validate", index, rows[index].ModelName)
+		row := rows[index]
+		require.NoError(t, ValidateModelCallCapabilityRow(row),
+			"seed row %d (%q) must validate", index, row.ModelName)
+		require.GreaterOrEqual(t, row.MaxReferenceAudios, 0,
+			"seed row %d (%q) must not carry a negative reference-audio limit", index, row.ModelName)
+		if row.Kind == ModelCallCapabilityKindImage {
+			assert.Zero(t, row.MaxReferenceAudios, "image row %q has no reference audio", row.ModelName)
+			assert.False(t, row.SupportsAutoDuration, "image row %q has no duration choice", row.ModelName)
+		}
+		_, expectedAutoDuration := autoDurationModels[row.ModelName]
+		assert.Equal(t, expectedAutoDuration, row.SupportsAutoDuration,
+			"seed row %d (%q) supports_auto_duration must match the plugin's autoSeconds support",
+			index, row.ModelName)
+		if row.SupportsAutoDuration {
+			autoDurationCount++
+		}
+		// The controller prunes verification that no longer fits the declared
+		// spec, so a consistent seed must never lose evidence on import.
+		for entryIndex, entry := range row.Verification {
+			assert.Contains(t, []string(row.InputModes), entry.InputMode,
+				"seed row %q verification[%d] input_mode must be declared", row.ModelName, entryIndex)
+			if entry.AspectRatio != "" {
+				assert.Contains(t, []string(row.AspectRatios), entry.AspectRatio,
+					"seed row %q verification[%d] aspect_ratio must be declared", row.ModelName, entryIndex)
+			}
+			if entry.Resolution != "" {
+				assert.Contains(t, []string(row.Resolutions), entry.Resolution,
+					"seed row %q verification[%d] resolution must be declared", row.ModelName, entryIndex)
+			}
+		}
+	}
+	assert.Equal(t, 6, autoDurationCount, "only the six wan3.0 models support automatic duration")
+	assert.Equal(t, 71, len(rows)-autoDurationCount)
+
+	// Pin representative reference-audio limits taken from the plugin's family
+	// profiles, including the 2.5/fast/plain Seedance distinction.
+	byName := make(map[string]ModelCallCapability, len(rows))
+	for _, row := range rows {
+		byName[row.ModelName] = row
+	}
+	for name, want := range map[string]int{
+		"wan3.0-video-720p":              5,
+		"wan3-720p-second-1":             5,
+		"seedance2.5-720p-second-1":      10,
+		"seedance2-fast-720p-second-1":   5,
+		"seedance2-720p-second-1":        3,
+		"happyhorse1.1-720p-second":      0,
+		"grok-video1.5-720p-second":      0,
+		"kling4-720p-second-with-video":  0,
+		"MiniMax-H3-Max-480p":            0,
+		"muse-video-720p":                0,
+		"gemini-omni-1.1-flash-720p-10s": 0,
+		"Nano Banana 2.1 1K":             0,
+	} {
+		row, ok := byName[name]
+		require.True(t, ok, "seed must contain %q", name)
+		assert.Equal(t, want, row.MaxReferenceAudios, "reference-audio limit for %q", name)
 	}
 }
 

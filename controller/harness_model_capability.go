@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -101,6 +102,15 @@ func normalizeHarnessModelCapability(row *model.ModelCallCapability, config sett
 			return errors.New("reference_video_billing must be none, additive_ceil, separate_reference_price, conditional_io or unknown")
 		}
 	}
+	if row.MaxReferenceAudios < 0 {
+		return errors.New("max_reference_audios must not be negative")
+	}
+	if row.Kind == model.ModelCallCapabilityKindImage {
+		// Reference audio and automatic duration are video-only concepts, so an
+		// image row cannot advertise either one.
+		row.MaxReferenceAudios = 0
+		row.SupportsAutoDuration = false
+	}
 	if row.DurationMin > row.DurationMax {
 		return errors.New("duration_min must not exceed duration_max")
 	}
@@ -110,6 +120,12 @@ func normalizeHarnessModelCapability(row *model.ModelCallCapability, config sett
 	}
 	if err := model.ValidateModelCallCapabilityInputModes(row.InputModes); err != nil {
 		return err
+	}
+	for index := range row.AspectRatios {
+		row.AspectRatios[index] = strings.TrimSpace(row.AspectRatios[index])
+	}
+	for index := range row.Resolutions {
+		row.Resolutions[index] = strings.TrimSpace(row.Resolutions[index])
 	}
 	// Input modes are the source of truth. The legacy boolean columns stay in
 	// the schema, but a client-supplied value must not contradict the modes.
@@ -145,7 +161,37 @@ func normalizeHarnessModelCapability(row *model.ModelCallCapability, config sett
 			return fmt.Errorf("verification[%d].input_mode %q is not a valid input mode", index, entry.InputMode)
 		}
 	}
+	pruneStaleHarnessModelCapabilityVerification(row)
 	return nil
+}
+
+// pruneStaleHarnessModelCapabilityVerification drops any evidence row whose
+// input mode, aspect ratio or resolution is no longer declared by the spec. The
+// entry is dropped for every status, including verified: evidence only proves a
+// combination the row actually advertises, so a removed combination must lose
+// its evidence instead of keeping a claim the spec no longer makes. Demoting
+// instead of dropping would leave a misleading "declared" row behind.
+//
+// It runs after input modes and verification entries are normalized, at the one
+// validation boundary shared by create, update and import.
+func pruneStaleHarnessModelCapabilityVerification(row *model.ModelCallCapability) {
+	if len(row.Verification) == 0 {
+		return
+	}
+	kept := row.Verification[:0]
+	for _, entry := range row.Verification {
+		if !slices.Contains(row.InputModes, entry.InputMode) {
+			continue
+		}
+		if entry.AspectRatio != "" && !slices.Contains(row.AspectRatios, entry.AspectRatio) {
+			continue
+		}
+		if entry.Resolution != "" && !slices.Contains(row.Resolutions, entry.Resolution) {
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	row.Verification = kept
 }
 
 // normalizeHarnessModelCapabilityArrays keeps list responses stable: an empty
@@ -281,6 +327,7 @@ func UpdateHarnessModelCapability(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid model capability"))
 		return
 	}
+	preserveHarnessModelCapabilityHiddenFieldsOnUpdate(&input, *existing)
 	if err := normalizeHarnessModelCapability(&input, setting.GetHarnessCatalogConfig()); err != nil {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(err.Error()))
 		return
@@ -294,6 +341,41 @@ func UpdateHarnessModelCapability(c *gin.Context) {
 	}
 	normalizeHarnessModelCapabilityArrays(&input)
 	common.ApiSuccess(c, input)
+}
+
+// preserveHarnessModelCapabilityHiddenFieldsOnUpdate carries over the fields a
+// console may no longer render. Update replaces the whole row, so without this
+// an edit from a form that omits procurement and contract fields would erase
+// them. Each field is kept only when the incoming row leaves it empty.
+func preserveHarnessModelCapabilityHiddenFieldsOnUpdate(input *model.ModelCallCapability, existing model.ModelCallCapability) {
+	if len(input.RequestContract) == 0 && len(existing.RequestContract) > 0 {
+		input.RequestContract = existing.RequestContract
+	}
+	if strings.TrimSpace(input.BillingBasis) == "" && strings.TrimSpace(existing.BillingBasis) != "" {
+		input.BillingBasis = existing.BillingBasis
+	}
+	if strings.TrimSpace(input.BillingNote) == "" && strings.TrimSpace(existing.BillingNote) != "" {
+		input.BillingNote = existing.BillingNote
+	}
+	if strings.TrimSpace(input.InternalVendor) == "" && strings.TrimSpace(input.InternalCost) == "" &&
+		strings.TrimSpace(input.InternalNote) == "" && strings.TrimSpace(input.Source) == "" &&
+		(strings.TrimSpace(existing.InternalVendor) != "" || strings.TrimSpace(existing.InternalCost) != "" ||
+			strings.TrimSpace(existing.InternalNote) != "" || strings.TrimSpace(existing.Source) != "") {
+		input.InternalVendor = existing.InternalVendor
+		input.InternalCost = existing.InternalCost
+		input.InternalNote = existing.InternalNote
+		input.Source = existing.Source
+	}
+	// A nil Verification means the JSON field was omitted rather than sent as
+	// an empty list. Carrying the existing evidence over keeps update semantics
+	// safe for a console that does not render evidence; an explicit [] still
+	// clears it. Pruning runs afterwards, so carried rows are re-validated
+	// against the incoming spec.
+	if input.Verification == nil && len(existing.Verification) > 0 {
+		// Copy the slice so pruning cannot write through into the row that was
+		// read from the database.
+		input.Verification = append(model.ModelCallCapabilityVerificationList(nil), existing.Verification...)
+	}
 }
 
 // DeleteHarnessModelCapability removes one row.

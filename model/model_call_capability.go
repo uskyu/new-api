@@ -226,10 +226,12 @@ type ModelCallCapability struct {
 
 	MaxReferenceImages int `json:"max_reference_images"`
 	MaxReferenceVideos int `json:"max_reference_videos"`
+	MaxReferenceAudios int `json:"max_reference_audios"`
 
-	SupportsFirstFrame bool `json:"supports_first_frame"`
-	SupportsLastFrame  bool `json:"supports_last_frame"`
-	SupportsAudio      bool `json:"supports_audio"`
+	SupportsAutoDuration bool `json:"supports_auto_duration"`
+	SupportsFirstFrame   bool `json:"supports_first_frame"`
+	SupportsLastFrame    bool `json:"supports_last_frame"`
+	SupportsAudio        bool `json:"supports_audio"`
 
 	RequestContract ModelCallCapabilityRequestContract `json:"request_contract" gorm:"type:text"`
 

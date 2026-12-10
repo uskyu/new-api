@@ -16,17 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ChevronDown } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { UseFormReturn } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
 import { TagInput } from '@/components/tag-input'
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible'
 import {
   FormControl,
   FormDescription,
@@ -44,24 +38,26 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { Textarea } from '@/components/ui/textarea'
 
 import {
-  MODEL_CAPABILITY_BILLING_BASIS_LABEL_KEYS,
-  MODEL_CAPABILITY_BILLING_BASIS_OPTIONS,
   MODEL_CAPABILITY_INPUT_MODE_LABEL_KEYS,
   MODEL_CAPABILITY_KIND_LABEL_KEYS,
-  MODEL_CAPABILITY_KIND_OPTIONS,
-  MODEL_CAPABILITY_REFERENCE_VIDEO_BILLING_LABEL_KEYS,
-  MODEL_CAPABILITY_REFERENCE_VIDEO_BILLING_OPTIONS,
   MODEL_CAPABILITY_RESOURCE_POOL_OPTIONS,
   getModelCapabilityInputModeOptions,
+  getModelCapabilityKindForResourcePool,
 } from '../constants'
-import type { CapabilityFormValues } from '../lib/form'
+import {
+  applyResourcePoolToFormValues,
+  type CapabilityFormValues,
+} from '../lib/form'
 import { CheckableBadgeGroup } from './checkable-badge-group'
 
 interface FormSectionProps {
   form: UseFormReturn<CapabilityFormValues>
+}
+
+interface BasicCapabilityFieldsProps extends FormSectionProps {
+  unmatchedRequestContract?: boolean
 }
 
 function FormSection(props: {
@@ -82,11 +78,14 @@ function FormSection(props: {
   )
 }
 
-export function BasicCapabilityFields(props: FormSectionProps) {
+export function BasicCapabilityFields(props: BasicCapabilityFieldsProps) {
   const { t } = useTranslation()
-  const inputModeOptions = getModelCapabilityInputModeOptions(
+  const resourcePool = props.form.watch('resource_pool')
+  const kind = getModelCapabilityKindForResourcePool(
+    resourcePool,
     props.form.watch('kind')
   )
+  const inputModeOptions = getModelCapabilityInputModeOptions(kind)
 
   return (
     <FormSection
@@ -119,8 +118,54 @@ export function BasicCapabilityFields(props: FormSectionProps) {
           name='resource_pool'
           render={({ field }) => (
             <FormItem>
-              <FormLabel>{t('Resource pool')}</FormLabel>
-              <Select value={field.value} onValueChange={field.onChange}>
+              <FormLabel required>{t('Resource pool')}</FormLabel>
+              <Select
+                value={field.value}
+                onValueChange={(value) => {
+                  const pool = value ?? ''
+                  field.onChange(pool)
+                  const next = applyResourcePoolToFormValues(
+                    props.form.getValues(),
+                    pool
+                  )
+                  props.form.setValue('kind', next.kind, {
+                    shouldDirty: true,
+                    shouldValidate: true,
+                  })
+                  props.form.setValue('input_modes', next.input_modes, {
+                    shouldDirty: true,
+                  })
+                  props.form.setValue('verification', next.verification, {
+                    shouldDirty: true,
+                  })
+                  props.form.setValue('duration_min', next.duration_min, {
+                    shouldDirty: true,
+                  })
+                  props.form.setValue('duration_max', next.duration_max, {
+                    shouldDirty: true,
+                  })
+                  props.form.setValue(
+                    'fixed_durations',
+                    next.fixed_durations,
+                    { shouldDirty: true }
+                  )
+                  props.form.setValue(
+                    'max_reference_videos',
+                    next.max_reference_videos,
+                    { shouldDirty: true }
+                  )
+                  props.form.setValue(
+                    'max_reference_audios',
+                    next.max_reference_audios,
+                    { shouldDirty: true }
+                  )
+                  props.form.setValue(
+                    'supports_auto_duration',
+                    next.supports_auto_duration,
+                    { shouldDirty: true }
+                  )
+                }}
+              >
                 <FormControl>
                   <SelectTrigger className='w-full'>
                     <SelectValue placeholder={t('Select a resource pool')} />
@@ -145,44 +190,30 @@ export function BasicCapabilityFields(props: FormSectionProps) {
         <FormField
           control={props.form.control}
           name='kind'
-          render={({ field }) => (
+          render={() => (
             <FormItem>
-              <FormLabel required>{t('Type')}</FormLabel>
-              <Select
-                value={field.value}
-                onValueChange={(value) => {
-                  field.onChange(value)
-                  const allowedModes = getModelCapabilityInputModeOptions(value)
-                  const currentModes = props.form.getValues('input_modes')
-                  props.form.setValue(
-                    'input_modes',
-                    currentModes.filter((mode) => allowedModes.includes(mode)),
-                    { shouldDirty: true }
-                  )
-                  if (value === 'image') {
-                    props.form.setValue('duration_min', '')
-                    props.form.setValue('duration_max', '')
-                    props.form.setValue('duration_step', '')
-                    props.form.setValue('fixed_durations', [])
-                    props.form.setValue('max_reference_videos', '')
-                    props.form.setValue('supports_audio', false)
-                    props.form.setValue('reference_video_billing', '')
+              <FormLabel>{t('Type')}</FormLabel>
+              <FormControl>
+                <Input
+                  readOnly
+                  tabIndex={-1}
+                  aria-readonly='true'
+                  className='bg-muted/40'
+                  value={
+                    resourcePool
+                      ? t(MODEL_CAPABILITY_KIND_LABEL_KEYS[kind] ?? kind)
+                      : '—'
                   }
-                }}
-              >
-                <FormControl>
-                  <SelectTrigger className='w-full'>
-                    <SelectValue placeholder={t('Select a type')} />
-                  </SelectTrigger>
-                </FormControl>
-                <SelectContent>
-                  {MODEL_CAPABILITY_KIND_OPTIONS.map((kind) => (
-                    <SelectItem key={kind} value={kind}>
-                      {t(MODEL_CAPABILITY_KIND_LABEL_KEYS[kind] ?? kind)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                />
+              </FormControl>
+              <FormDescription>
+                {t('Derived from the resource pool and not editable.')}
+              </FormDescription>
+              {props.unmatchedRequestContract ? (
+                <p className='text-warning text-xs'>
+                  {t('Protocol not matched; R&D must supply it after saving')}
+                </p>
+              ) : null}
               <FormMessage />
             </FormItem>
           )}
@@ -263,7 +294,7 @@ export function GenerationCapabilityFields(props: FormSectionProps) {
         'Optional integer duration limits. Leave a field blank when it does not apply.'
       )}
     >
-      <div className='grid gap-3 sm:grid-cols-3'>
+      <div className='grid gap-3 sm:grid-cols-2'>
         <FormField
           control={props.form.control}
           name='duration_min'
@@ -292,22 +323,9 @@ export function GenerationCapabilityFields(props: FormSectionProps) {
         />
         <FormField
           control={props.form.control}
-          name='duration_step'
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t('Duration step (seconds)')}</FormLabel>
-              <FormControl>
-                <Input type='number' min={1} step={1} {...field} />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-        <FormField
-          control={props.form.control}
           name='fixed_durations'
           render={({ field }) => (
-            <FormItem className='sm:col-span-3'>
+            <FormItem className='sm:col-span-2'>
               <FormLabel>{t('Fixed durations (seconds)')}</FormLabel>
               <FormControl>
                 <TagInput
@@ -329,11 +347,16 @@ export function GenerationCapabilityFields(props: FormSectionProps) {
 
       <FormField
         control={props.form.control}
-        name='supports_audio'
+        name='supports_auto_duration'
         render={({ field }) => (
-          <FormItem className='flex flex-row items-center justify-between rounded-lg border p-3'>
+          <FormItem className='flex flex-row items-center justify-between gap-3 rounded-lg border p-3'>
             <div className='space-y-0.5'>
-              <FormLabel>{t('Supports audio')}</FormLabel>
+              <FormLabel>{t('Automatic duration')}</FormLabel>
+              <FormDescription>
+                {t(
+                  'The provider accepts seconds=-1 and chooses the duration automatically.'
+                )}
+              </FormDescription>
             </div>
             <FormControl>
               <Switch checked={field.value} onCheckedChange={field.onChange} />
@@ -347,7 +370,11 @@ export function GenerationCapabilityFields(props: FormSectionProps) {
 
 export function ReferenceLimitsCapabilityFields(props: FormSectionProps) {
   const { t } = useTranslation()
-  const isVideo = props.form.watch('kind') === 'video'
+  const kind = getModelCapabilityKindForResourcePool(
+    props.form.watch('resource_pool'),
+    props.form.watch('kind')
+  )
+  const isVideo = kind === 'video'
 
   return (
     <FormSection
@@ -371,208 +398,39 @@ export function ReferenceLimitsCapabilityFields(props: FormSectionProps) {
           )}
         />
         {isVideo ? (
-          <FormField
-            control={props.form.control}
-            name='max_reference_videos'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Maximum reference videos')}</FormLabel>
-                <FormControl>
-                  <Input type='number' min={0} step={1} {...field} />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
+          <>
+            <FormField
+              control={props.form.control}
+              name='max_reference_videos'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Maximum reference videos')}</FormLabel>
+                  <FormControl>
+                    <Input type='number' min={0} step={1} {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={props.form.control}
+              name='max_reference_audios'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Maximum reference audios')}</FormLabel>
+                  <FormControl>
+                    <Input type='number' min={0} step={1} {...field} />
+                  </FormControl>
+                  <FormDescription>
+                    {t('0 means the model does not accept reference audio.')}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </>
         ) : null}
       </div>
     </FormSection>
-  )
-}
-
-export function BillingCapabilityFields(props: FormSectionProps) {
-  const { t } = useTranslation()
-  const isVideo = props.form.watch('kind') === 'video'
-
-  return (
-    <FormSection
-      title={t('Billing metadata')}
-      description={t(
-        'Billing basis and an operator note. Billing amounts are configured elsewhere.'
-      )}
-    >
-      {isVideo ? (
-        <FormField
-          control={props.form.control}
-          name='reference_video_billing'
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t('Reference video billing')}</FormLabel>
-              <Select value={field.value} onValueChange={field.onChange}>
-                <FormControl>
-                  <SelectTrigger className='w-full sm:w-72'>
-                    <SelectValue
-                      placeholder={t('Select a reference-video billing mode')}
-                    />
-                  </SelectTrigger>
-                </FormControl>
-                <SelectContent>
-                  {MODEL_CAPABILITY_REFERENCE_VIDEO_BILLING_OPTIONS.map(
-                    (billing) => (
-                      <SelectItem key={billing} value={billing}>
-                        {t(
-                          MODEL_CAPABILITY_REFERENCE_VIDEO_BILLING_LABEL_KEYS[
-                            billing
-                          ] ?? billing
-                        )}
-                      </SelectItem>
-                    )
-                  )}
-                </SelectContent>
-              </Select>
-              <FormDescription>
-                {t(
-                  'How reference-video input participates in billing for this model.'
-                )}
-              </FormDescription>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-      ) : null}
-      <FormField
-        control={props.form.control}
-        name='billing_basis'
-        render={({ field }) => (
-          <FormItem>
-            <FormLabel>{t('Billing basis')}</FormLabel>
-            <Select value={field.value} onValueChange={field.onChange}>
-              <FormControl>
-                <SelectTrigger className='w-full sm:w-64'>
-                  <SelectValue placeholder={t('Select a billing basis')} />
-                </SelectTrigger>
-              </FormControl>
-              <SelectContent>
-                {MODEL_CAPABILITY_BILLING_BASIS_OPTIONS.map((basis) => (
-                  <SelectItem key={basis} value={basis}>
-                    {t(
-                      MODEL_CAPABILITY_BILLING_BASIS_LABEL_KEYS[basis] ?? basis
-                    )}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <FormMessage />
-          </FormItem>
-        )}
-      />
-      <FormField
-        control={props.form.control}
-        name='billing_note'
-        render={({ field }) => (
-          <FormItem>
-            <FormLabel>{t('Billing note')}</FormLabel>
-            <FormControl>
-              <Textarea
-                rows={2}
-                placeholder={t('Optional note about how this model is billed')}
-                {...field}
-              />
-            </FormControl>
-            <FormMessage />
-          </FormItem>
-        )}
-      />
-    </FormSection>
-  )
-}
-
-export function InternalCapabilityFields(props: FormSectionProps) {
-  const { t } = useTranslation()
-
-  return (
-    <section className='space-y-3'>
-      <Collapsible>
-        <CollapsibleTrigger
-          type='button'
-          className='group/trigger hover:bg-muted/40 flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left transition-colors'
-        >
-          <div className='space-y-0.5'>
-            <h3 className='text-sm font-semibold'>{t('Internal fields')}</h3>
-            <p className='text-muted-foreground text-xs'>
-              {t(
-                'These fields are shown only on this management page and are not part of the public capability answer.'
-              )}
-            </p>
-          </div>
-          <ChevronDown
-            className='text-muted-foreground size-4 shrink-0 -rotate-90 transition-transform group-data-[panel-open]/trigger:rotate-0'
-            aria-hidden='true'
-          />
-        </CollapsibleTrigger>
-        <CollapsibleContent className='space-y-3 px-1 pt-3'>
-          <div className='grid gap-3 sm:grid-cols-2'>
-            <FormField
-              control={props.form.control}
-              name='internal_vendor'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Internal vendor')}</FormLabel>
-                  <FormControl>
-                    <Input
-                      placeholder={t('Supplier or vendor name')}
-                      {...field}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={props.form.control}
-              name='internal_cost'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Internal cost')}</FormLabel>
-                  <FormControl>
-                    <Input placeholder={t('Internal cost text')} {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={props.form.control}
-              name='source'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Source')}</FormLabel>
-                  <FormControl>
-                    <Input
-                      placeholder={t('Documentation URL or internal reference')}
-                      {...field}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-          <FormField
-            control={props.form.control}
-            name='internal_note'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Internal note')}</FormLabel>
-                <FormControl>
-                  <Textarea rows={2} {...field} />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-        </CollapsibleContent>
-      </Collapsible>
-    </section>
   )
 }

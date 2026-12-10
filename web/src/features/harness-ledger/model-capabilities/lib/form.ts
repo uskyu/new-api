@@ -19,8 +19,9 @@ For commercial licensing, please contact support@quantumnous.com
 import { z } from 'zod'
 
 import {
-  MODEL_CAPABILITY_BILLING_BASIS_OPTIONS,
   MODEL_CAPABILITY_KIND_OPTIONS,
+  getModelCapabilityInputModeOptions,
+  getModelCapabilityKindForResourcePool,
   isModelCapabilityInputMode,
   isModelCapabilityReferenceVideoBilling,
 } from '../constants'
@@ -32,6 +33,7 @@ import type {
 } from '../types'
 import {
   MODEL_CAPABILITY_CUSTOM_TEMPLATE_ID,
+  matchNewRequestContract,
   matchRequestContractTemplate,
 } from './request-contract-templates'
 
@@ -45,6 +47,9 @@ export interface CapabilityVerificationFormRow {
   verified_at?: number
 }
 
+// The daily editor only renders supplier specifications. Billing, verification,
+// request-contract and internal values stay in form state so an update sends
+// the row back without wiping fields the operator can no longer edit.
 export interface CapabilityFormValues {
   model_name: string
   resource_pool: string
@@ -58,6 +63,8 @@ export interface CapabilityFormValues {
   fixed_durations: string[]
   max_reference_images: string
   max_reference_videos: string
+  max_reference_audios: string
+  supports_auto_duration: boolean
   supports_audio: boolean
   request_contract_template: string
   request_contract_json: string
@@ -94,11 +101,6 @@ const optionalNonNegativeIntegerText = optionalNumberText.refine(
   'Must be a non-negative whole number'
 )
 
-const optionalPositiveIntegerText = optionalNonNegativeIntegerText.refine(
-  (value) => value === '' || Number(value) > 0,
-  'Must be greater than zero'
-)
-
 const fixedDurationsSchema = z.array(z.string()).superRefine((values, ctx) => {
   values.forEach((value, index) => {
     if (
@@ -115,14 +117,10 @@ const fixedDurationsSchema = z.array(z.string()).superRefine((values, ctx) => {
   })
 })
 
+// Hidden verification values are returned unchanged; validation only keeps the
+// form state type-safe so legacy evidence does not block an unrelated edit.
 const verificationRowSchema = z.object({
-  input_mode: z
-    .string()
-    .trim()
-    .refine(
-      (value) => isModelCapabilityInputMode(value),
-      'Select a valid input mode'
-    ),
+  input_mode: z.string().trim(),
   aspect_ratio: z.string().trim(),
   resolution: z.string().trim(),
   status: z.enum(['verified', 'declared', 'unknown']),
@@ -130,23 +128,6 @@ const verificationRowSchema = z.object({
   note: z.string(),
   verified_at: z.number().optional(),
 })
-
-const verificationSchema = z
-  .array(verificationRowSchema)
-  .superRefine((rows, ctx) => {
-    rows.forEach((row, index) => {
-      if (
-        row.status === 'verified' &&
-        row.evidence_request_id.trim().length === 0
-      ) {
-        ctx.addIssue({
-          code: 'custom',
-          path: [index, 'evidence_request_id'],
-          message: 'Evidence request ID is required for verified entries',
-        })
-      }
-    })
-  })
 
 export const capabilityFormSchema = z
   .object({
@@ -167,10 +148,13 @@ export const capabilityFormSchema = z
     resolutions: z.array(z.string()),
     duration_min: optionalNonNegativeIntegerText,
     duration_max: optionalNonNegativeIntegerText,
-    duration_step: optionalPositiveIntegerText,
+    // A stored 0 means "no step"; it is sent back unchanged, so zero is valid.
+    duration_step: optionalNonNegativeIntegerText,
     fixed_durations: fixedDurationsSchema,
     max_reference_images: optionalNonNegativeIntegerText,
     max_reference_videos: optionalNonNegativeIntegerText,
+    max_reference_audios: optionalNonNegativeIntegerText,
+    supports_auto_duration: z.boolean(),
     supports_audio: z.boolean(),
     request_contract_template: z.string(),
     request_contract_json: z
@@ -179,26 +163,10 @@ export const capabilityFormSchema = z
         (value) => parseRequestContract(value) !== null,
         'Request contract must be a JSON object'
       ),
-    billing_basis: z
-      .string()
-      .trim()
-      .refine(
-        (value) =>
-          value === '' ||
-          MODEL_CAPABILITY_BILLING_BASIS_OPTIONS.includes(
-            value as (typeof MODEL_CAPABILITY_BILLING_BASIS_OPTIONS)[number]
-          ),
-        'Select a valid billing basis'
-      ),
+    billing_basis: z.string().trim(),
     billing_note: z.string(),
-    reference_video_billing: z
-      .string()
-      .refine(
-        (value) =>
-          value === '' || isModelCapabilityReferenceVideoBilling(value),
-        'Select a valid reference-video billing mode'
-      ),
-    verification: verificationSchema,
+    reference_video_billing: z.string(),
+    verification: z.array(verificationRowSchema),
     internal_vendor: z.string().trim(),
     internal_cost: z.string().trim(),
     internal_note: z.string(),
@@ -233,10 +201,12 @@ export const DEFAULT_CAPABILITY_FORM_VALUES: CapabilityFormValues = {
   resolutions: [],
   duration_min: '',
   duration_max: '',
-  duration_step: '',
+  duration_step: '1',
   fixed_durations: [],
   max_reference_images: '',
   max_reference_videos: '',
+  max_reference_audios: '',
+  supports_auto_duration: false,
   supports_audio: false,
   request_contract_template: MODEL_CAPABILITY_CUSTOM_TEMPLATE_ID,
   request_contract_json: '',
@@ -248,15 +218,6 @@ export const DEFAULT_CAPABILITY_FORM_VALUES: CapabilityFormValues = {
   internal_cost: '',
   internal_note: '',
   source: '',
-}
-
-export const DEFAULT_VERIFICATION_FORM_ROW: CapabilityVerificationFormRow = {
-  input_mode: 'text_to_video',
-  aspect_ratio: '',
-  resolution: '',
-  status: 'unknown',
-  evidence_request_id: '',
-  note: '',
 }
 
 // Empty input is a valid empty contract; null means the text is not a JSON object.
@@ -284,25 +245,11 @@ function numberToText(value: number | string | null | undefined): string {
   return String(value)
 }
 
-// duration_step is persisted as a scalar that defaults to 0, and 0 means the
-// provider has no step. The form field requires a positive value when present,
-// so a stored 0 must edit as an empty (unset) field instead of failing.
-function positiveNumberToText(
-  value: number | string | null | undefined
-): string {
-  if (value === null || value === undefined) return ''
-  const numeric = Number(value)
-  if (!Number.isFinite(numeric) || numeric <= 0) return ''
-  return String(value)
-}
-
 function verificationRowToForm(
   row: CapabilityVerificationRow
 ): CapabilityVerificationFormRow {
   return {
-    input_mode: isModelCapabilityInputMode(row.input_mode)
-      ? row.input_mode
-      : 'text_to_video',
+    input_mode: row.input_mode,
     aspect_ratio: row.aspect_ratio ?? '',
     resolution: row.resolution ?? '',
     status: normalizeVerificationStatus(row.status),
@@ -314,14 +261,72 @@ function verificationRowToForm(
   }
 }
 
+// The gateway prunes evidence that no longer matches the declared spec. The
+// editor does the same locally so a hidden verification list is only sent back
+// for combinations the row still advertises.
+function pruneVerificationRows(
+  rows: CapabilityVerificationFormRow[],
+  values: Pick<
+    CapabilityFormValues,
+    'input_modes' | 'aspect_ratios' | 'resolutions'
+  >
+): CapabilityVerificationFormRow[] {
+  const inputModes = new Set(normalizeList(values.input_modes))
+  const aspectRatios = new Set(normalizeList(values.aspect_ratios))
+  const resolutions = new Set(normalizeList(values.resolutions))
+  return rows.filter((row) => {
+    if (!inputModes.has(row.input_mode.trim())) return false
+    if (
+      row.aspect_ratio.trim() &&
+      !aspectRatios.has(row.aspect_ratio.trim())
+    ) {
+      return false
+    }
+    if (row.resolution.trim() && !resolutions.has(row.resolution.trim())) {
+      return false
+    }
+    return true
+  })
+}
+
+// Switching the resource pool changes the derived media kind. Video-only
+// values are cleared on an image pool so a stale duration or reference limit is
+// never submitted for an image model.
+export function applyResourcePoolToFormValues(
+  values: CapabilityFormValues,
+  resourcePool: string
+): CapabilityFormValues {
+  const kind = getModelCapabilityKindForResourcePool(resourcePool, values.kind)
+  const allowedModes = getModelCapabilityInputModeOptions(kind)
+  const inputModes = values.input_modes.filter((mode) =>
+    allowedModes.includes(mode)
+  )
+  const next: CapabilityFormValues = {
+    ...values,
+    resource_pool: resourcePool,
+    kind,
+    input_modes: inputModes,
+  }
+  next.verification = pruneVerificationRows(values.verification, next)
+  if (kind === 'image') {
+    next.duration_min = ''
+    next.duration_max = ''
+    next.fixed_durations = []
+    next.max_reference_videos = ''
+    next.max_reference_audios = ''
+    next.supports_auto_duration = false
+  }
+  return next
+}
+
 export function modelCapabilityToFormValues(
   row: ModelCapabilityRow
 ): CapabilityFormValues {
-  const kind = MODEL_CAPABILITY_KIND_OPTIONS.includes(
-    (row.kind ?? '') as (typeof MODEL_CAPABILITY_KIND_OPTIONS)[number]
+  const kind = getModelCapabilityKindForResourcePool(
+    row.resource_pool,
+    row.kind
   )
-    ? (row.kind ?? '')
-    : 'video'
+  const allowedModes = getModelCapabilityInputModeOptions(kind)
   const contract = isRecord(row.request_contract) ? row.request_contract : {}
   const template = matchRequestContractTemplate(contract, kind)
   const referenceVideoBilling = row.reference_video_billing ?? ''
@@ -330,15 +335,20 @@ export function modelCapabilityToFormValues(
     model_name: row.model_name ?? '',
     resource_pool: row.resource_pool ?? '',
     kind,
-    input_modes: (row.input_modes ?? []).filter(isModelCapabilityInputMode),
+    input_modes: (row.input_modes ?? []).filter(
+      (mode) => isModelCapabilityInputMode(mode) && allowedModes.includes(mode)
+    ),
     aspect_ratios: row.aspect_ratios ?? [],
     resolutions: row.resolutions ?? [],
     duration_min: numberToText(row.duration_min),
     duration_max: numberToText(row.duration_max),
-    duration_step: positiveNumberToText(row.duration_step),
+    // Hidden field: keep the stored value exactly, including a stored 0.
+    duration_step: numberToText(row.duration_step),
     fixed_durations: (row.fixed_durations ?? []).map(String),
     max_reference_images: numberToText(row.max_reference_images),
     max_reference_videos: numberToText(row.max_reference_videos),
+    max_reference_audios: numberToText(row.max_reference_audios),
+    supports_auto_duration: Boolean(row.supports_auto_duration),
     supports_audio: Boolean(row.supports_audio),
     request_contract_template:
       template?.id ?? MODEL_CAPABILITY_CUSTOM_TEMPLATE_ID,
@@ -351,7 +361,9 @@ export function modelCapabilityToFormValues(
     )
       ? referenceVideoBilling
       : '',
-    verification: (row.verification ?? []).map(verificationRowToForm),
+    verification: (row.verification ?? [])
+      .filter((entry) => isModelCapabilityInputMode(entry.input_mode))
+      .map(verificationRowToForm),
     internal_vendor: row.internal_vendor ?? '',
     internal_cost: numberToText(row.internal_cost),
     internal_note: row.internal_note ?? '',
@@ -379,21 +391,34 @@ function normalizeList(values: string[]): string[] {
 }
 
 export function formValuesToModelCapabilityInput(
-  values: CapabilityFormValues
+  values: CapabilityFormValues,
+  options: { isNew?: boolean } = {}
 ): ModelCapabilityInput {
-  const kind = values.kind.trim()
+  const kind = getModelCapabilityKindForResourcePool(
+    values.resource_pool,
+    values.kind
+  )
   const isVideo = kind === 'video'
-  const contract = parseRequestContract(values.request_contract_json) ?? {}
+  const matchedTemplate =
+    options.isNew === true
+      ? matchNewRequestContract(values.model_name, kind)
+      : undefined
+  const contract = matchedTemplate
+    ? matchedTemplate.build()
+    : (parseRequestContract(values.request_contract_json) ?? {})
+  const inputModes = normalizeList(values.input_modes).filter(
+    isModelCapabilityInputMode
+  )
+  const aspectRatios = normalizeList(values.aspect_ratios)
+  const resolutions = normalizeList(values.resolutions)
 
   const payload: ModelCapabilityInput = {
     model_name: values.model_name.trim(),
     resource_pool: values.resource_pool.trim(),
     kind,
-    input_modes: normalizeList(values.input_modes).filter(
-      isModelCapabilityInputMode
-    ),
-    aspect_ratios: normalizeList(values.aspect_ratios),
-    resolutions: normalizeList(values.resolutions),
+    input_modes: inputModes,
+    aspect_ratios: aspectRatios,
+    resolutions: resolutions,
     fixed_durations: isVideo
       ? values.fixed_durations
           .map((value) => Number(value.trim()))
@@ -402,11 +427,20 @@ export function formValuesToModelCapabilityInput(
               Number.isFinite(value) && value >= 0 && Number.isInteger(value)
           )
       : [],
-    supports_audio: isVideo ? values.supports_audio : false,
+    max_reference_audios: isVideo
+      ? (optionalNumber(values.max_reference_audios) ?? 0)
+      : 0,
+    supports_auto_duration: isVideo ? values.supports_auto_duration : false,
+    // Hidden legacy switch: new rows start false and stored values survive.
+    supports_audio: values.supports_audio,
     request_contract: contract,
     billing_basis: values.billing_basis.trim(),
     billing_note: values.billing_note,
-    verification: values.verification.map((row) => ({
+    verification: pruneVerificationRows(values.verification, {
+      input_modes: inputModes,
+      aspect_ratios: aspectRatios,
+      resolutions: resolutions,
+    }).map((row) => ({
       input_mode: row.input_mode.trim(),
       aspect_ratio: row.aspect_ratio.trim(),
       resolution: row.resolution.trim(),
@@ -428,14 +462,19 @@ export function formValuesToModelCapabilityInput(
     payload.max_reference_images = maxReferenceImages
   }
 
+  // Hidden field: a stored 0 is a real "no step" value and must survive an
+  // edit instead of being dropped as empty.
+  const durationStep = optionalNumber(values.duration_step)
+  if (durationStep !== undefined) {
+    payload.duration_step = durationStep
+  }
+
   if (isVideo) {
     const durationMin = optionalNumber(values.duration_min)
     const durationMax = optionalNumber(values.duration_max)
-    const durationStep = optionalNumber(values.duration_step)
     const maxReferenceVideos = optionalNumber(values.max_reference_videos)
     if (durationMin !== undefined) payload.duration_min = durationMin
     if (durationMax !== undefined) payload.duration_max = durationMax
-    if (durationStep !== undefined) payload.duration_step = durationStep
     if (maxReferenceVideos !== undefined) {
       payload.max_reference_videos = maxReferenceVideos
     }
