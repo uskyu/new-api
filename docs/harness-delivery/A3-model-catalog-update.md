@@ -226,6 +226,103 @@ A3 新增两个**可选、向后兼容**的能力字段：旧客户端忽略即�
 
 生产 `20261210-ba8c76b` 已完成部署并回填两个新字段：77 行均无空值，48 行参考音频上限大于 0，6 行支持自动时长（`wan3.0-video-*` 六个型号）。
 
+### 3.3 2026-12-11 生产能力 JSON 实测样本
+
+2026-12-11 使用生产后台会话只读调用 `GET /api/harness/model-capabilities?page=1&page_size=100`，真实返回 77 条，`resource_pool` 分布为 video 50 / plan 17 / image 10，`kind` 分布为 video 67 / image 10；`max_reference_audios` 分布 0:29、3:16、5:19、10:13；`supports_auto_duration` 为 true 6 条 / false 71 条；`reference_video_billing` 分布 none 52 / additive_ceil 20 / conditional_io 2 / separate_reference_price 2 / unknown 1，与该文档种子完全一致（逐模型 0 差异）。
+
+下列样本已移除行 id、时间戳、操作人和全部内部采购字段，只保留公开规格与一条验证记录示意：
+
+```json
+{
+  "note": "Captured from GET /api/harness/model-capabilities?page=1&page_size=100 on 2026-12-11 (UTC). Internal fields and operator timestamps omitted.",
+  "summary": {
+    "total": 77,
+    "resource_pool": {
+      "video": 50,
+      "plan": 17,
+      "image": 10
+    },
+    "kind": {
+      "video": 67,
+      "image": 10
+    },
+    "max_reference_audios": {
+      "0": 29,
+      "3": 16,
+      "5": 19,
+      "10": 13
+    },
+    "supports_auto_duration": {
+      "true": 6,
+      "false": 71
+    },
+    "verification_entries": 1825
+  },
+  "sample": {
+    "model_name": "wan3.0-video-prime-720p",
+    "resource_pool": "video",
+    "kind": "video",
+    "input_modes": [
+      "text_to_video",
+      "first_frame",
+      "last_frame",
+      "reference_image",
+      "reference_video"
+    ],
+    "aspect_ratios": [
+      "adaptive",
+      "16:9",
+      "9:16",
+      "1:1",
+      "4:3",
+      "3:4"
+    ],
+    "resolutions": [
+      "720p"
+    ],
+    "duration_min": 2,
+    "duration_max": 30,
+    "duration_step": 1,
+    "fixed_durations": [],
+    "max_reference_images": 10,
+    "max_reference_videos": 5,
+    "max_reference_audios": 5,
+    "supports_auto_duration": true,
+    "supports_first_frame": true,
+    "supports_last_frame": true,
+    "supports_audio": true,
+    "request_contract": {
+      "aspect_ratio_field": "aspect_ratio",
+      "endpoint": "/v1/videos",
+      "image_field": "image_with_roles",
+      "image_roles": [
+        "first_frame",
+        "last_frame",
+        "reference_image"
+      ],
+      "name": "openai_video_v1",
+      "seconds_field": "seconds",
+      "seconds_type": "integer",
+      "video_field": "video_with_roles"
+    },
+    "billing_basis": "billing_second",
+    "reference_video_billing": "none",
+    "verification": [
+      {
+        "input_mode": "text_to_video",
+        "aspect_ratio": "adaptive",
+        "resolution": "",
+        "status": "declared",
+        "evidence_request_id": "",
+        "note": ""
+      }
+    ]
+  }
+}
+```
+
+注意：以上是**后台管理 API** 的真实响应，不是 Harness 的 A3。A3（`GET /v1/models`，Harness JWT）尚未实测，见 3.2 的说明；本样本不用于替代 A3 验收。
+
 > V2 XLSX/DOCX 能力交付物生成于上述两个字段之前，尚不包含 `max_reference_audios` / `supports_auto_duration`；待代码验证通过后重新生成，本文档不宣称它们已包含这两个字段。
 
 ## 4. Harness 接入要点
