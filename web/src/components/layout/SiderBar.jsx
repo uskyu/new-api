@@ -37,6 +37,7 @@ const routerMap = {
   redemption: '/console/redemption',
   topup: '/console/topup',
   agent_center: '/console/agent-center',
+  agent_errors: '/console/agent-errors',
   user: '/console/user',
   agent: '/console/agent',
   subscription: '/console/subscription',
@@ -68,6 +69,7 @@ const SiderBar = ({ onNavigate = () => {} }) => {
   const {
     isModuleVisible,
     hasSectionVisibleModules,
+    isAgent,
     loading: sidebarLoading,
   } = useSidebar();
   const showSkeleton = useMinimumLoadingTime(sidebarLoading, 200);
@@ -139,14 +141,24 @@ const SiderBar = ({ onNavigate = () => {} }) => {
         to: '/agent-center',
       },
       {
+        text: t('代理错误'),
+        itemKey: 'agent_errors',
+        to: '/agent-errors',
+        agentOnly: true,
+      },
+      {
         text: t('个人设置'),
         itemKey: 'personal',
         to: '/personal',
       },
     ];
 
-    return items.filter((item) => isModuleVisible('personal', item.itemKey));
-  }, [isModuleVisible, t]);
+    return items.filter(
+      (item) =>
+        isModuleVisible('personal', item.itemKey) &&
+        (!item.agentOnly || isAgent),
+    );
+  }, [isAgent, isModuleVisible, t]);
 
   const adminItems = useMemo(() => {
     const items = [

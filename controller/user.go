@@ -507,6 +507,11 @@ func GetSelf(c *gin.Context) {
 		sidebarModules = permissions["sidebar_modules"]
 	}
 
+	isAgent := false
+	if profile, profileErr := model.GetAgentProfileByUserId(id); profileErr == nil && profile.Status == model.AgentStatusEnabled {
+		isAgent = true
+	}
+
 	// 构建响应数据，包含用户信息和权限
 	responseData := map[string]interface{}{
 		"id":                user.Id,
@@ -533,6 +538,7 @@ func GetSelf(c *gin.Context) {
 		"linux_do_id":       user.LinuxDOId,
 		"setting":           user.Setting,
 		"stripe_customer":   user.StripeCustomer,
+		"is_agent":          isAgent,
 		"sidebar_modules":   sidebarModules, // 正确提取sidebar_modules字段
 		"permissions":       permissions,    // 新增权限字段
 	}

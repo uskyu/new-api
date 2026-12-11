@@ -47,6 +47,7 @@ export const DEFAULT_ADMIN_CONFIG = {
     enabled: true,
     topup: true,
     agent_center: true,
+    agent_errors: true,
     personal: true,
   },
   admin: {
@@ -91,6 +92,7 @@ export const mergeAdminConfig = (savedConfig) => {
 export const useSidebar = () => {
   const [statusState] = useContext(StatusContext);
   const [userConfig, setUserConfig] = useState(null);
+  const [isAgent, setIsAgent] = useState(false);
   const [loading, setLoading] = useState(true);
   const instanceIdRef = useRef(null);
   const hasLoadedOnceRef = useRef(false);
@@ -126,6 +128,7 @@ export const useSidebar = () => {
       }
 
       const res = await API.get('/api/user/self');
+      setIsAgent(Boolean(res.data?.data?.is_agent));
       if (
         res.data.success &&
         (res.data.data.sidebar_modules ||
@@ -176,6 +179,14 @@ export const useSidebar = () => {
             },
           };
         }
+        const isAgent = Boolean(res.data.data.is_agent);
+        config = {
+          ...config,
+          personal: {
+            ...(config?.personal || {}),
+            agent_errors: isAgent,
+          },
+        };
         setUserConfig(config);
       } else {
         // 当用户没有配置时，生成一个基于管理员配置的默认用户配置
@@ -195,6 +206,11 @@ export const useSidebar = () => {
             });
           }
         });
+        if (defaultUserConfig.personal) {
+          defaultUserConfig.personal.agent_errors = Boolean(
+            res.data.data.is_agent,
+          );
+        }
         setUserConfig(defaultUserConfig);
       }
     } catch (error) {
@@ -210,6 +226,9 @@ export const useSidebar = () => {
           });
         }
       });
+      if (defaultUserConfig.personal) {
+        defaultUserConfig.personal.agent_errors = false;
+      }
       setUserConfig(defaultUserConfig);
     } finally {
       if (shouldShowLoader) {
@@ -347,6 +366,7 @@ export const useSidebar = () => {
     adminConfig,
     userConfig,
     finalConfig,
+    isAgent,
     isModuleVisible,
     hasSectionVisibleModules,
     getVisibleModules,
