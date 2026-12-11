@@ -215,13 +215,16 @@ func fillErrorLogGroupHandling(groups []*ErrorLogGroup) error {
 		return nil
 	}
 
-	var states []*ErrorUserHandlingState
-	if err := DB.Where("user_id IN ?", userIds).Find(&states).Error; err != nil {
-		return err
-	}
-	stateMap := make(map[int]*ErrorUserHandlingState, len(states))
-	for _, state := range states {
-		stateMap[state.UserId] = state
+	stateMap := make(map[int]*ErrorUserHandlingState, len(userIds))
+	for start := 0; start < len(userIds); start += errorLogGroupStateBatchSize {
+		end := min(start+errorLogGroupStateBatchSize, len(userIds))
+		var states []*ErrorUserHandlingState
+		if err := DB.Where("user_id IN ?", userIds[start:end]).Find(&states).Error; err != nil {
+			return err
+		}
+		for _, state := range states {
+			stateMap[state.UserId] = state
+		}
 	}
 
 	for _, group := range groups {

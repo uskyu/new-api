@@ -27,6 +27,11 @@ const (
 	errorWorkbenchSummaryCacheCapacity  = 500
 	errorWorkbenchDefaultPageSize       = 20
 	errorWorkbenchWindowEndTolerance    = 5
+
+	agentErrorOverviewCacheNamespace = "new-api:agent_error_overview:v1"
+	agentErrorOverviewCachePrefix    = "overview"
+	agentErrorOverviewCacheTTL       = 30 * time.Second
+	agentErrorOverviewCacheCapacity  = 10
 )
 
 var (
@@ -35,6 +40,9 @@ var (
 	errorWorkbenchSummaryCacheMiss       singleflight.Group
 	errorWorkbenchSummaryCacheGeneration atomic.Uint64
 	errorWorkbenchSummaryTaskOnce        sync.Once
+
+	agentErrorOverviewCacheOnce sync.Once
+	agentErrorOverviewCache     *cachex.HybridCache[agentErrorOverviewSnapshot]
 )
 
 type errorWorkbenchSummary struct {
@@ -43,6 +51,12 @@ type errorWorkbenchSummary struct {
 	ErrorGroups []*model.ErrorLogErrorGroup `json:"error_groups,omitempty"`
 	Total       int64                       `json:"total"`
 	Truncated   bool                        `json:"truncated,omitempty"`
+}
+
+type agentErrorOverviewSnapshot struct {
+	Items     []*model.AgentErrorSummaryItem `json:"items"`
+	Total     int64                          `json:"total"`
+	Truncated bool                           `json:"truncated"`
 }
 
 type errorWorkbenchSummaryQuery struct {
@@ -84,6 +98,50 @@ func getErrorWorkbenchSummaryCache() *cachex.HybridCache[errorWorkbenchSummary] 
 		})
 	})
 	return errorWorkbenchSummaryCache
+}
+
+func getAgentErrorOverviewCache() *cachex.HybridCache[agentErrorOverviewSnapshot] {
+	agentErrorOverviewCacheOnce.Do(func() {
+		agentErrorOverviewCache = cachex.NewHybridCache[agentErrorOverviewSnapshot](cachex.HybridCacheConfig[agentErrorOverviewSnapshot]{
+			Namespace: cachex.Namespace(agentErrorOverviewCacheNamespace),
+			Redis:     common.RDB,
+			RedisEnabled: func() bool {
+				return common.RedisEnabled && common.RDB != nil
+			},
+			RedisCodec: cachex.JSONCodec[agentErrorOverviewSnapshot]{},
+			Memory: func() *hot.HotCache[string, agentErrorOverviewSnapshot] {
+				return hot.NewHotCache[string, agentErrorOverviewSnapshot](hot.LRU, agentErrorOverviewCacheCapacity).
+					WithTTL(agentErrorOverviewCacheTTL).
+					WithJanitor().
+					Build()
+			},
+		})
+	})
+	return agentErrorOverviewCache
+}
+
+// GetAgentErrorOverview returns the root-only platform overview. The snapshot
+// is cached briefly because the aggregation scans the whole rolling window;
+// repeated refreshes should not repeat that work.
+func GetAgentErrorOverview(startTimestamp int64, endTimestamp int64) ([]*model.AgentErrorSummaryItem, int64, bool, error) {
+	cache := getAgentErrorOverviewCache()
+	key := fmt.Sprintf("%s:%d:%d", agentErrorOverviewCachePrefix, startTimestamp, endTimestamp)
+	if cached, found, err := cache.Get(key); err == nil && found {
+		return cached.Items, cached.Total, cached.Truncated, nil
+	}
+	items, total, truncated, err := model.GetAgentErrorSummaries(startTimestamp, endTimestamp)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	snapshot := agentErrorOverviewSnapshot{
+		Items:     items,
+		Total:     total,
+		Truncated: truncated,
+	}
+	if err := cache.SetWithTTL(key, snapshot, agentErrorOverviewCacheTTL); err != nil {
+		common.SysError("agent error overview cache write failed: " + err.Error())
+	}
+	return items, total, truncated, nil
 }
 
 func errorWorkbenchSummaryCacheKey(query errorWorkbenchSummaryQuery, scopeKey string) (string, error) {
@@ -343,6 +401,9 @@ func InvalidateErrorWorkbenchSummaryCache() {
 	errorWorkbenchSummaryCacheGeneration.Add(1)
 	if _, err := getErrorWorkbenchSummaryCache().DeleteByPrefix(errorWorkbenchSummaryCachePrefix); err != nil {
 		common.SysError("error workbench summary cache invalidation failed: " + err.Error())
+	}
+	if _, err := getAgentErrorOverviewCache().DeleteByPrefix(agentErrorOverviewCachePrefix); err != nil {
+		common.SysError("agent error overview cache invalidation failed: " + err.Error())
 	}
 }
 

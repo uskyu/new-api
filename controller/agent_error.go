@@ -128,7 +128,7 @@ func GetAgentSelfErrorLogs(c *gin.Context) {
 func GetAgentErrorSummary(c *gin.Context) {
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
-	items, total, truncated, err := model.GetAgentErrorSummaries(startTimestamp, endTimestamp)
+	items, total, truncated, err := service.GetAgentErrorOverview(startTimestamp, endTimestamp)
 	if err != nil {
 		common.ApiError(c, err)
 		return

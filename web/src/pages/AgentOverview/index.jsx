@@ -47,6 +47,7 @@ const AgentOverview = () => {
     try {
       const res = await API.get('/api/log/errors/agent-summary', {
         skipErrorHandler: true,
+        timeout: 30000,
       });
       if (!res.data?.success) {
         throw new Error(res.data?.message || t('加载代理处理概况失败'));
@@ -170,7 +171,9 @@ const AgentOverview = () => {
           {!error && (
             <div className='flex items-center justify-end gap-2 flex-wrap px-4 py-3'>
               <Text type='secondary' size='small'>
-                {t('共 {{count}} 个代理', { count: total })}
+                {loading
+                  ? t('加载中...')
+                  : t('共 {{count}} 个代理', { count: total })}
               </Text>
               {truncated && (
                 <Tag color='orange' size='small'>

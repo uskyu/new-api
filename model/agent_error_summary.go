@@ -146,7 +146,6 @@ func GetAgentErrorSummaries(startTimestamp int64, endTimestamp int64) ([]*AgentE
 		directUsersByInviter[user.InviterId] = append(directUsersByInviter[user.InviterId], user.Id)
 	}
 
-	allowedUserIdsSet := make(map[int]struct{})
 	scopedUserIdsByAgent := make(map[int][]int, len(agentByUserId))
 	for agentId, item := range agentByUserId {
 		inviterIds := []int{agentId}
@@ -169,23 +168,17 @@ func GetAgentErrorSummaries(startTimestamp int64, endTimestamp int64) ([]*AgentE
 		scopedUserIds := make([]int, 0, len(scopedUserIdsSet))
 		for userId := range scopedUserIdsSet {
 			scopedUserIds = append(scopedUserIds, userId)
-			allowedUserIdsSet[userId] = struct{}{}
 		}
 		slices.Sort(scopedUserIds)
 		scopedUserIdsByAgent[agentId] = scopedUserIds
 	}
 
-	if len(allowedUserIdsSet) == 0 {
-		return make([]*AgentErrorSummaryItem, 0), 0, false, nil
-	}
-	allowedUserIds := make([]int, 0, len(allowedUserIdsSet))
-	for userId := range allowedUserIdsSet {
-		allowedUserIds = append(allowedUserIds, userId)
-	}
-	slices.Sort(allowedUserIds)
-
+	// Do not pass the full set of agent users into the log query. On a large
+	// platform this can expand into many IN batches and dominate the request.
+	// The platform overview is root-only and only aggregates scoped users below,
+	// so scan the rolling-window user groups once and ignore non-agent users.
 	groups, total, err := GetGroupedErrorLogs(startTimestamp, endTimestamp, "", "", "", -1, 0,
-		agentErrorSummaryUserGroupLimit+1, 0, "", "", "", "", "", 0, allowedUserIds)
+		agentErrorSummaryUserGroupLimit+1, 0, "", "", "", "", "", 0, nil)
 	if err != nil {
 		return nil, 0, false, err
 	}
