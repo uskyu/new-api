@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,6 +21,7 @@ const (
 	errorWorkbenchSummaryCacheNamespace = "new-api:error_workbench_summary:v1"
 	errorWorkbenchSummaryCachePrefix    = "summary"
 	errorWorkbenchSummaryReadTTL        = 20 * time.Second
+	errorWorkbenchAgentSummaryTTL       = 15 * time.Second
 	errorWorkbenchDefaultSummaryTTL     = 75 * time.Second
 	errorWorkbenchSummaryRefreshEvery   = 60 * time.Second
 	errorWorkbenchSummaryCacheCapacity  = 500
@@ -84,13 +86,36 @@ func getErrorWorkbenchSummaryCache() *cachex.HybridCache[errorWorkbenchSummary] 
 	return errorWorkbenchSummaryCache
 }
 
-func errorWorkbenchSummaryCacheKey(query errorWorkbenchSummaryQuery) (string, error) {
+func errorWorkbenchSummaryCacheKey(query errorWorkbenchSummaryQuery, scopeKey string) (string, error) {
 	encoded, err := common.Marshal(query)
 	if err != nil {
 		return "", err
 	}
 	digest := sha256.Sum256(encoded)
-	return errorWorkbenchSummaryCachePrefix + ":" + hex.EncodeToString(digest[:]), nil
+	key := errorWorkbenchSummaryCachePrefix + ":" + hex.EncodeToString(digest[:])
+	if scopeKey != "" {
+		key += ":" + scopeKey
+	}
+	return key, nil
+}
+
+// errorWorkbenchScopeCacheKey identifies an agent scope by the hash of its
+// sorted user IDs plus the agent's user ID. The returned key never contains
+// the full ID list, so the JSON cache value and query encoding stay compact and
+// agent entries can never collide with the global default summary.
+func errorWorkbenchScopeCacheKey(scope *model.AgentErrorScope) string {
+	if scope == nil {
+		return ""
+	}
+	userIds := append([]int(nil), scope.UserIds...)
+	slices.Sort(userIds)
+	encoded, err := common.Marshal(userIds)
+	if err != nil {
+		common.SysError("error workbench scope cache key failed: " + err.Error())
+		return fmt.Sprintf("agent:%d:marshal_error", scope.AgentUserId)
+	}
+	digest := sha256.Sum256(encoded)
+	return fmt.Sprintf("agent:%d:%s", scope.AgentUserId, hex.EncodeToString(digest[:]))
 }
 
 // normalizeErrorWorkbenchTimestamps makes the rolling 24-hour range share the
@@ -170,12 +195,14 @@ func getOrLoadErrorWorkbenchSummary(key string, ttl time.Duration, forceRefresh 
 	return value, nil
 }
 
-// GetErrorWorkbenchUserGroups returns a cached page of the grouped-by-user summary.
-func GetErrorWorkbenchUserGroups(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, startIdx int, num int, channel int, group string, requestId string, keyword string, status string, errorType string, statusCode int) ([]*model.ErrorLogGroup, int64, error) {
-	return getErrorWorkbenchUserGroups(startTimestamp, endTimestamp, modelName, username, tokenName, userId, startIdx, num, channel, group, requestId, keyword, status, errorType, statusCode, false)
+// GetErrorWorkbenchUserGroups returns a cached page of the grouped-by-user
+// summary. A nil scope keeps the global support behavior; a non-nil scope
+// restricts queries and cache entries to the agent's user IDs.
+func GetErrorWorkbenchUserGroups(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, startIdx int, num int, channel int, group string, requestId string, keyword string, status string, errorType string, statusCode int, scope *model.AgentErrorScope) ([]*model.ErrorLogGroup, int64, error) {
+	return getErrorWorkbenchUserGroups(startTimestamp, endTimestamp, modelName, username, tokenName, userId, startIdx, num, channel, group, requestId, keyword, status, errorType, statusCode, scope, false)
 }
 
-func getErrorWorkbenchUserGroups(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, startIdx int, num int, channel int, group string, requestId string, keyword string, status string, errorType string, statusCode int, forceRefresh bool) ([]*model.ErrorLogGroup, int64, error) {
+func getErrorWorkbenchUserGroups(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, startIdx int, num int, channel int, group string, requestId string, keyword string, status string, errorType string, statusCode int, scope *model.AgentErrorScope, forceRefresh bool) ([]*model.ErrorLogGroup, int64, error) {
 	startTimestamp, endTimestamp = normalizeErrorWorkbenchTimestamps(startTimestamp, endTimestamp)
 	query := errorWorkbenchSummaryQuery{
 		Kind: "user_groups", StartTimestamp: startTimestamp, EndTimestamp: endTimestamp,
@@ -184,18 +211,28 @@ func getErrorWorkbenchUserGroups(startTimestamp int64, endTimestamp int64, model
 		RequestId: requestId, Keyword: keyword, Status: status,
 		ErrorType: errorType, StatusCode: statusCode,
 	}
-	key, keyErr := errorWorkbenchSummaryCacheKey(query)
+	scopeKey := errorWorkbenchScopeCacheKey(scope)
+	var allowedUserIds []int
+	if scope != nil {
+		allowedUserIds = scope.UserIds
+		if allowedUserIds == nil {
+			allowedUserIds = []int{}
+		}
+	}
+	key, keyErr := errorWorkbenchSummaryCacheKey(query, scopeKey)
 	if keyErr != nil {
 		common.SysError("error workbench summary cache key failed: " + keyErr.Error())
-		return model.GetGroupedErrorLogs(startTimestamp, endTimestamp, modelName, username, tokenName, userId, startIdx, num, channel, group, requestId, keyword, status, errorType, statusCode)
+		return model.GetGroupedErrorLogs(startTimestamp, endTimestamp, modelName, username, tokenName, userId, startIdx, num, channel, group, requestId, keyword, status, errorType, statusCode, allowedUserIds)
 	}
 
 	ttl := errorWorkbenchSummaryReadTTL
-	if isDefaultErrorWorkbenchUserGroupQuery(query) {
+	if scopeKey != "" {
+		ttl = errorWorkbenchAgentSummaryTTL
+	} else if isDefaultErrorWorkbenchUserGroupQuery(query) {
 		ttl = errorWorkbenchDefaultSummaryTTL
 	}
 	value, err := getOrLoadErrorWorkbenchSummary(key, ttl, forceRefresh, func() (errorWorkbenchSummary, error) {
-		groups, total, err := model.GetGroupedErrorLogs(startTimestamp, endTimestamp, modelName, username, tokenName, userId, startIdx, num, channel, group, requestId, keyword, status, errorType, statusCode)
+		groups, total, err := model.GetGroupedErrorLogs(startTimestamp, endTimestamp, modelName, username, tokenName, userId, startIdx, num, channel, group, requestId, keyword, status, errorType, statusCode, allowedUserIds)
 		if err != nil {
 			return errorWorkbenchSummary{}, err
 		}
@@ -215,8 +252,10 @@ func isDefaultErrorWorkbenchUserGroupQuery(query errorWorkbenchSummaryQuery) boo
 		query.ErrorType == "" && query.StatusCode == 0
 }
 
-// GetErrorWorkbenchErrorGroups returns a cached page of the grouped-by-error summary.
-func GetErrorWorkbenchErrorGroups(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, startIdx int, num int, channel int, group string, requestId string, keyword string, errorType string, statusCode int) ([]*model.ErrorLogErrorGroup, int64, bool, error) {
+// GetErrorWorkbenchErrorGroups returns a cached page of the grouped-by-error
+// summary. A nil scope keeps the global support behavior; a non-nil scope
+// restricts queries and cache entries to the agent's user IDs.
+func GetErrorWorkbenchErrorGroups(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, startIdx int, num int, channel int, group string, requestId string, keyword string, errorType string, statusCode int, scope *model.AgentErrorScope) ([]*model.ErrorLogErrorGroup, int64, bool, error) {
 	startTimestamp, endTimestamp = normalizeErrorWorkbenchTimestamps(startTimestamp, endTimestamp)
 	query := errorWorkbenchSummaryQuery{
 		Kind: "error_groups", StartTimestamp: startTimestamp, EndTimestamp: endTimestamp,
@@ -224,14 +263,26 @@ func GetErrorWorkbenchErrorGroups(startTimestamp int64, endTimestamp int64, mode
 		StartIndex: startIdx, PageSize: num, Channel: channel, Group: group,
 		RequestId: requestId, Keyword: keyword, ErrorType: errorType, StatusCode: statusCode,
 	}
-	key, keyErr := errorWorkbenchSummaryCacheKey(query)
+	scopeKey := errorWorkbenchScopeCacheKey(scope)
+	var allowedUserIds []int
+	if scope != nil {
+		allowedUserIds = scope.UserIds
+		if allowedUserIds == nil {
+			allowedUserIds = []int{}
+		}
+	}
+	key, keyErr := errorWorkbenchSummaryCacheKey(query, scopeKey)
 	if keyErr != nil {
 		common.SysError("error workbench summary cache key failed: " + keyErr.Error())
-		return model.GetErrorLogsGroupedByError(startTimestamp, endTimestamp, modelName, username, tokenName, userId, startIdx, num, channel, group, requestId, keyword, errorType, statusCode)
+		return model.GetErrorLogsGroupedByError(startTimestamp, endTimestamp, modelName, username, tokenName, userId, startIdx, num, channel, group, requestId, keyword, errorType, statusCode, allowedUserIds)
 	}
 
-	value, err := getOrLoadErrorWorkbenchSummary(key, errorWorkbenchSummaryReadTTL, false, func() (errorWorkbenchSummary, error) {
-		groups, total, truncated, err := model.GetErrorLogsGroupedByError(startTimestamp, endTimestamp, modelName, username, tokenName, userId, startIdx, num, channel, group, requestId, keyword, errorType, statusCode)
+	ttl := errorWorkbenchSummaryReadTTL
+	if scopeKey != "" {
+		ttl = errorWorkbenchAgentSummaryTTL
+	}
+	value, err := getOrLoadErrorWorkbenchSummary(key, ttl, false, func() (errorWorkbenchSummary, error) {
+		groups, total, truncated, err := model.GetErrorLogsGroupedByError(startTimestamp, endTimestamp, modelName, username, tokenName, userId, startIdx, num, channel, group, requestId, keyword, errorType, statusCode, allowedUserIds)
 		if err != nil {
 			return errorWorkbenchSummary{}, err
 		}
@@ -314,7 +365,7 @@ func StartErrorWorkbenchSummaryRefreshTask() {
 }
 
 func refreshDefaultErrorWorkbenchSummary() {
-	if _, _, err := getErrorWorkbenchUserGroups(0, 0, "", "", "", -1, 0, errorWorkbenchDefaultPageSize, 0, "", "", "", "", "", 0, true); err != nil {
+	if _, _, err := getErrorWorkbenchUserGroups(0, 0, "", "", "", -1, 0, errorWorkbenchDefaultPageSize, 0, "", "", "", "", "", 0, nil, true); err != nil {
 		common.SysError("error workbench default summary refresh failed: " + err.Error())
 	}
 }

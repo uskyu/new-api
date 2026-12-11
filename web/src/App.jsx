@@ -83,6 +83,8 @@ const AIVideoLogs = lazy(() => import('./pages/AIVideoLogs'));
 const Analytics = lazy(() => import('./pages/Analytics'));
 const QuickLogin = lazy(() => import('./pages/QuickLogin'));
 const ErrorLogs = lazy(() => import('./pages/ErrorLogs'));
+const AgentErrors = lazy(() => import('./pages/AgentErrors'));
+const AgentOverview = lazy(() => import('./pages/AgentOverview'));
 
 function DynamicOAuth2Callback() {
   const { provider } = useParams();
@@ -412,6 +414,26 @@ function App() {
           element={
             <PrivateRoute>
               <AgentCenter />
+            </PrivateRoute>
+          }
+        />
+        <Route
+          path='/console/agent-errors'
+          element={
+            <PrivateRoute>
+              <Suspense fallback={<Loading></Loading>} key={location.pathname}>
+                <AgentErrors />
+              </Suspense>
+            </PrivateRoute>
+          }
+        />
+        <Route
+          path='/console/agent-overview'
+          element={
+            <PrivateRoute>
+              <Suspense fallback={<Loading></Loading>} key={location.pathname}>
+                <AgentOverview />
+              </Suspense>
             </PrivateRoute>
           }
         />

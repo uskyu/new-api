@@ -8,6 +8,35 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestErrorWorkbenchScopeCacheKeyIsolatesAgentScopes(t *testing.T) {
+	query := errorWorkbenchSummaryQuery{Kind: "user_groups", UserId: -1, PageSize: errorWorkbenchDefaultPageSize}
+	globalKey, err := errorWorkbenchSummaryCacheKey(query, "")
+	require.NoError(t, err)
+
+	scopeA := &model.AgentErrorScope{AgentUserId: 10, UserIds: []int{3, 1, 2}}
+	scopeAReordered := &model.AgentErrorScope{AgentUserId: 10, UserIds: []int{1, 2, 3}}
+	scopeB := &model.AgentErrorScope{AgentUserId: 10, UserIds: []int{3, 1, 4}}
+	scopeC := &model.AgentErrorScope{AgentUserId: 11, UserIds: []int{3, 1, 2}}
+
+	scopeKeyA := errorWorkbenchScopeCacheKey(scopeA)
+	scopeKeyAReordered := errorWorkbenchScopeCacheKey(scopeAReordered)
+	scopeKeyB := errorWorkbenchScopeCacheKey(scopeB)
+	scopeKeyC := errorWorkbenchScopeCacheKey(scopeC)
+	require.NotEmpty(t, scopeKeyA)
+	require.Equal(t, scopeKeyA, scopeKeyAReordered)
+	require.NotEqual(t, scopeKeyA, scopeKeyB)
+	require.NotEqual(t, scopeKeyA, scopeKeyC)
+
+	agentKeyA, err := errorWorkbenchSummaryCacheKey(query, scopeKeyA)
+	require.NoError(t, err)
+	agentKeyB, err := errorWorkbenchSummaryCacheKey(query, scopeKeyB)
+	require.NoError(t, err)
+	require.NotEqual(t, globalKey, agentKeyA)
+	require.NotEqual(t, agentKeyA, agentKeyB)
+	// The cache key contains the scope hash, never the raw ID list.
+	require.NotContains(t, agentKeyA, "1,2,3")
+}
+
 func TestNormalizeErrorWorkbenchTimestampsSharesRollingWindowAndPreservesNarrowRanges(t *testing.T) {
 	now := common.GetTimestamp()
 

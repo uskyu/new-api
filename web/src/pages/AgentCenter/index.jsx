@@ -43,7 +43,8 @@ import {
   showSuccess,
   timestamp2string,
 } from '../../helpers';
-import { Trophy } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { AlertTriangle, Trophy } from 'lucide-react';
 
 const { Title, Text } = Typography;
 const DEFAULT_PAGE_SIZE = 10;
@@ -213,6 +214,7 @@ function getWithdrawStatusTag(status, t) {
 
 export default function AgentCenter() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const [summary, setSummary] = useState(null);
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [dailyMetrics, setDailyMetrics] = useState(null);
@@ -1064,7 +1066,17 @@ export default function AgentCenter() {
                   )}
                 </Text>
               </div>
-              <Button onClick={refreshAll}>{t('刷新')}</Button>
+              <div className='flex items-center gap-2'>
+                {summary?.is_agent && (
+                  <Button
+                    icon={<AlertTriangle size={16} />}
+                    onClick={() => navigate('/console/agent-errors')}
+                  >
+                    {t('查看代理错误')}
+                  </Button>
+                )}
+                <Button onClick={refreshAll}>{t('刷新')}</Button>
+              </div>
             </div>
 
             {!summary?.agent_initialized ? (

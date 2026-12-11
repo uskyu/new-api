@@ -32,7 +32,7 @@ func TestGetErrorLogsOnlyReturnsErrorTypeAndSupportsFilters(t *testing.T) {
 	}
 	require.NoError(t, DB.Create(&logs).Error)
 
-	all, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", 0)
+	all, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 4, total)
 	require.Len(t, all, 4)
@@ -41,68 +41,68 @@ func TestGetErrorLogsOnlyReturnsErrorTypeAndSupportsFilters(t *testing.T) {
 	}
 
 	// Keyword matching treats % and _ literally.
-	masked, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "100%", "", 0)
+	masked, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "100%", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Len(t, masked, 1)
 	require.Equal(t, "alpha", masked[0].Username)
 	require.True(t, strings.Contains(masked[0].Content, "100%"))
 
-	underscore, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "user_", "", 0)
+	underscore, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "user_", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Len(t, underscore, 1)
 	require.Equal(t, "user_name", underscore[0].Username)
 
-	requestMatch, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "req-a", "", 0)
+	requestMatch, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "req-a", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Equal(t, "req-alpha", requestMatch[0].RequestId)
 
-	modelMatch, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "gpt-4o-mini", "", 0)
+	modelMatch, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "gpt-4o-mini", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Equal(t, "beta", modelMatch[0].Username)
 
 	// Explicit field filters and time range.
-	byUsername, total, err := GetErrorLogs(0, 0, "", "alpha", "", -1, 0, 100, 0, "", "", "", "", 0)
+	byUsername, total, err := GetErrorLogs(0, 0, "", "alpha", "", -1, 0, 100, 0, "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Equal(t, "alpha", byUsername[0].Username)
 
-	byModel, total, err := GetErrorLogs(0, 0, "gpt-4o", "", "", -1, 0, 100, 0, "", "", "", "", 0)
+	byModel, total, err := GetErrorLogs(0, 0, "gpt-4o", "", "", -1, 0, 100, 0, "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Equal(t, "alpha", byModel[0].Username)
 
-	byRequest, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "req-beta", "", "", 0)
+	byRequest, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "req-beta", "", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Equal(t, "beta", byRequest[0].Username)
 
-	byUser, total, err := GetErrorLogs(0, 0, "", "", "", 1, 0, 100, 0, "", "", "", "", 0)
+	byUser, total, err := GetErrorLogs(0, 0, "", "", "", 1, 0, 100, 0, "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Equal(t, 1, byUser[0].UserId)
 
-	fromLogs, total, err := GetErrorLogs(now-60, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", 0)
+	fromLogs, total, err := GetErrorLogs(now-60, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 3, total)
 	require.Len(t, fromLogs, 3)
 
-	toLogs, total, err := GetErrorLogs(0, now-50, "", "", "", -1, 0, 100, 0, "", "", "", "", 0)
+	toLogs, total, err := GetErrorLogs(0, now-50, "", "", "", -1, 0, 100, 0, "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, total)
 	require.Len(t, toLogs, 2)
 
-	byChannel, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, channel.Id, "", "", "", "", 0)
+	byChannel, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, channel.Id, "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, total)
 	for _, log := range byChannel {
 		require.Equal(t, channel.Name, log.ChannelName)
 	}
 
-	paged, total, err := GetErrorLogs(0, 0, "", "", "", -1, 1, 2, 0, "", "", "", "", 0)
+	paged, total, err := GetErrorLogs(0, 0, "", "", "", -1, 1, 2, 0, "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 4, total)
 	require.Len(t, paged, 2)
@@ -139,7 +139,7 @@ func TestErrorWorkbenchEnforcesRolling24HourWindow(t *testing.T) {
 	require.Equal(t, windowStart, clampedStart)
 	require.Equal(t, now, clampedEnd)
 
-	wideList, total, err := GetErrorLogs(now-10*ErrorWorkbenchLookbackSeconds, now+10*ErrorWorkbenchLookbackSeconds, "", "", "", -1, 0, 100, 0, "", "", "", "", 0)
+	wideList, total, err := GetErrorLogs(now-10*ErrorWorkbenchLookbackSeconds, now+10*ErrorWorkbenchLookbackSeconds, "", "", "", -1, 0, 100, 0, "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, total)
 	require.Len(t, wideList, 2)
@@ -148,12 +148,12 @@ func TestErrorWorkbenchEnforcesRolling24HourWindow(t *testing.T) {
 		require.LessOrEqual(t, log.CreatedAt, now)
 	}
 
-	defaultList, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", 0)
+	defaultList, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, total)
 	require.Len(t, defaultList, 2)
 
-	userGroups, total, err := GetGroupedErrorLogs(now-10*ErrorWorkbenchLookbackSeconds, now+10*ErrorWorkbenchLookbackSeconds, "", "", "", -1, 0, 100, 0, "", "", "", "", "", 0)
+	userGroups, total, err := GetGroupedErrorLogs(now-10*ErrorWorkbenchLookbackSeconds, now+10*ErrorWorkbenchLookbackSeconds, "", "", "", -1, 0, 100, 0, "", "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, total)
 	require.Len(t, userGroups, 2)
@@ -162,7 +162,7 @@ func TestErrorWorkbenchEnforcesRolling24HourWindow(t *testing.T) {
 		require.Equal(t, recentTimestamp, group.LastErrorAt)
 	}
 
-	errorGroups, total, _, err := GetErrorLogsGroupedByError(now-10*ErrorWorkbenchLookbackSeconds, now+10*ErrorWorkbenchLookbackSeconds, "", "", "", -1, 0, 100, 0, "", "", "", "", 0)
+	errorGroups, total, _, err := GetErrorLogsGroupedByError(now-10*ErrorWorkbenchLookbackSeconds, now+10*ErrorWorkbenchLookbackSeconds, "", "", "", -1, 0, 100, 0, "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Len(t, errorGroups, 1)
@@ -207,7 +207,7 @@ func TestGetErrorLogsFiltersByErrorTypeAndStatusCode(t *testing.T) {
 	}
 	require.NoError(t, DB.Create(&logs).Error)
 
-	byType, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "upstream_error", 0)
+	byType, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "upstream_error", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, total)
 	require.Len(t, byType, 2)
@@ -216,43 +216,43 @@ func TestGetErrorLogsFiltersByErrorTypeAndStatusCode(t *testing.T) {
 		require.Equal(t, LogTypeError, log.Type)
 	}
 
-	byStatusCode, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", 429)
+	byStatusCode, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", 429, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, total)
 	require.Len(t, byStatusCode, 2)
 	require.ElementsMatch(t, []string{"openai-429", "upstream-429"}, []string{byStatusCode[0].Username, byStatusCode[1].Username})
 
-	combined, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "upstream_error", 429)
+	combined, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "upstream_error", 429, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Len(t, combined, 1)
 	require.Equal(t, "upstream-429", combined[0].Username)
 
-	noMatch, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "openai_error", 502)
+	noMatch, total, err := GetErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "openai_error", 502, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, total)
 	require.Empty(t, noMatch)
 
-	groupedByType, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", "upstream_error", 0)
+	groupedByType, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", "upstream_error", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, total)
 	require.Len(t, groupedByType, 2)
 	require.ElementsMatch(t, []int{1, 3}, []int{groupedByType[0].UserId, groupedByType[1].UserId})
 
-	groupedByStatusCode, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", "", 429)
+	groupedByStatusCode, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", "", 429, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, total)
 	require.Len(t, groupedByStatusCode, 2)
 	require.ElementsMatch(t, []int{2, 3}, []int{groupedByStatusCode[0].UserId, groupedByStatusCode[1].UserId})
 
-	groupedCombined, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", "upstream_error", 429)
+	groupedCombined, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", "upstream_error", 429, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Len(t, groupedCombined, 1)
 	require.Equal(t, 3, groupedCombined[0].UserId)
 	require.EqualValues(t, 1, groupedCombined[0].ErrorCount)
 
-	groupedNoMatch, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", "openai_error", 502)
+	groupedNoMatch, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", "openai_error", 502, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, total)
 	require.Empty(t, groupedNoMatch)
@@ -274,7 +274,7 @@ func TestGetGroupedErrorLogsGroupsByUserId(t *testing.T) {
 	}
 	require.NoError(t, DB.Create(&logs).Error)
 
-	groups, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", "", 0)
+	groups, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 3, total)
 	require.Len(t, groups, 3)
@@ -294,7 +294,7 @@ func TestGetGroupedErrorLogsGroupsByUserId(t *testing.T) {
 	require.EqualValues(t, now-50, groups[2].LastErrorAt)
 	require.EqualValues(t, now-50, groups[2].FirstErrorAt)
 
-	byUsername, total, err := GetGroupedErrorLogs(0, 0, "", "alpha", "", -1, 0, 100, 0, "", "", "", "", "", 0)
+	byUsername, total, err := GetGroupedErrorLogs(0, 0, "", "alpha", "", -1, 0, 100, 0, "", "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Len(t, byUsername, 1)
@@ -302,19 +302,19 @@ func TestGetGroupedErrorLogsGroupsByUserId(t *testing.T) {
 	require.Equal(t, "alpha", byUsername[0].Username)
 	require.EqualValues(t, 1, byUsername[0].ErrorCount)
 
-	byKeyword, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "beta failure", "", "", 0)
+	byKeyword, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "beta failure", "", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Len(t, byKeyword, 1)
 	require.Equal(t, 2, byKeyword[0].UserId)
 
-	fromTimestamp, total, err := GetGroupedErrorLogs(now-25, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", "", 0)
+	fromTimestamp, total, err := GetGroupedErrorLogs(now-25, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, total)
 	require.Equal(t, 1, fromTimestamp[0].UserId)
 	require.Equal(t, 0, fromTimestamp[1].UserId)
 
-	toTimestamp, total, err := GetGroupedErrorLogs(0, now-15, "", "", "", -1, 0, 100, 0, "", "", "", "", "", 0)
+	toTimestamp, total, err := GetGroupedErrorLogs(0, now-15, "", "", "", -1, 0, 100, 0, "", "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 3, total)
 	require.Equal(t, 0, toTimestamp[0].UserId)
@@ -324,20 +324,20 @@ func TestGetGroupedErrorLogsGroupsByUserId(t *testing.T) {
 	require.EqualValues(t, 1, toTimestamp[2].ErrorCount)
 
 	// user_id=0 must filter system errors instead of meaning "no filter".
-	systemOnly, total, err := GetGroupedErrorLogs(0, 0, "", "", "", 0, 0, 100, 0, "", "", "", "", "", 0)
+	systemOnly, total, err := GetGroupedErrorLogs(0, 0, "", "", "", 0, 0, 100, 0, "", "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Len(t, systemOnly, 1)
 	require.Equal(t, 0, systemOnly[0].UserId)
 	require.EqualValues(t, 2, systemOnly[0].ErrorCount)
 
-	byUser, total, err := GetGroupedErrorLogs(0, 0, "", "", "", 2, 0, 100, 0, "", "", "", "", "", 0)
+	byUser, total, err := GetGroupedErrorLogs(0, 0, "", "", "", 2, 0, 100, 0, "", "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Len(t, byUser, 1)
 	require.Equal(t, 2, byUser[0].UserId)
 
-	paged, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 1, 0, "", "", "", "", "", 0)
+	paged, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 1, 0, "", "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 3, total)
 	require.Len(t, paged, 1)
@@ -393,7 +393,7 @@ func TestGetErrorLogsGroupedByErrorAggregatesSignatures(t *testing.T) {
 	}
 	require.NoError(t, DB.Create(&states).Error)
 
-	groups, total, truncated, err := GetErrorLogsGroupedByError(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", 0)
+	groups, total, truncated, err := GetErrorLogsGroupedByError(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 3, total)
 	require.False(t, truncated)
@@ -446,18 +446,18 @@ func TestGetErrorLogsGroupedByErrorAggregatesSignatures(t *testing.T) {
 	require.EqualValues(t, 300, len([]rune(timeoutGroup.SampleContent)))
 
 	// Existing filters also apply before in-memory grouping.
-	upstreamOnly, total, _, err := GetErrorLogsGroupedByError(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "upstream_error", 0)
+	upstreamOnly, total, _, err := GetErrorLogsGroupedByError(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "upstream_error", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, total)
 	require.Nil(t, findErrorLogErrorGroup(upstreamOnly, "openai_error\x1finvalid_request\x1f400"))
 
-	statusCodeOnly, total, _, err := GetErrorLogsGroupedByError(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", 429)
+	statusCodeOnly, total, _, err := GetErrorLogsGroupedByError(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", 429, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Len(t, statusCodeOnly, 1)
 	require.EqualValues(t, 4, statusCodeOnly[0].ErrorCount)
 
-	keywordOnly, total, _, err := GetErrorLogsGroupedByError(0, 0, "", "", "", -1, 0, 100, 0, "", "", "new rate", "", 0)
+	keywordOnly, total, _, err := GetErrorLogsGroupedByError(0, 0, "", "", "", -1, 0, 100, 0, "", "", "new rate", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Len(t, keywordOnly, 1)
@@ -465,14 +465,14 @@ func TestGetErrorLogsGroupedByErrorAggregatesSignatures(t *testing.T) {
 	require.EqualValues(t, now-100, keywordOnly[0].LastErrorAt)
 
 	// Pagination slices groups in memory and keeps total as the group count.
-	firstPage, total, _, err := GetErrorLogsGroupedByError(0, 0, "", "", "", -1, 0, 2, 0, "", "", "", "", 0)
+	firstPage, total, _, err := GetErrorLogsGroupedByError(0, 0, "", "", "", -1, 0, 2, 0, "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 3, total)
 	require.Len(t, firstPage, 2)
 	require.Equal(t, "upstream_error\x1ftimeout\x1f504", firstPage[0].Signature)
 	require.Equal(t, "openai_error\x1finvalid_request\x1f400", firstPage[1].Signature)
 
-	secondPage, total, _, err := GetErrorLogsGroupedByError(0, 0, "", "", "", -1, 2, 2, 0, "", "", "", "", 0)
+	secondPage, total, _, err := GetErrorLogsGroupedByError(0, 0, "", "", "", -1, 2, 2, 0, "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 3, total)
 	require.Len(t, secondPage, 1)
@@ -501,7 +501,7 @@ func TestGetGroupedErrorLogsFiltersByHandlingStatus(t *testing.T) {
 	require.NoError(t, DB.Create(&logs).Error)
 
 	// No handling state yet: every group, including user_id=0, is pending.
-	pending, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", ErrorHandlingStatusPending, "", 0)
+	pending, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", ErrorHandlingStatusPending, "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 4, total)
 	require.Len(t, pending, 4)
@@ -513,12 +513,12 @@ func TestGetGroupedErrorLogsFiltersByHandlingStatus(t *testing.T) {
 		require.Equal(t, ErrorHandlingStatusPending, group.Status)
 	}
 
-	completed, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", ErrorHandlingStatusCompleted, "", 0)
+	completed, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", ErrorHandlingStatusCompleted, "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, total)
 	require.Empty(t, completed)
 
-	reopened, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "reopened", "", 0)
+	reopened, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "reopened", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, total)
 	require.Empty(t, reopened)
@@ -526,7 +526,7 @@ func TestGetGroupedErrorLogsFiltersByHandlingStatus(t *testing.T) {
 	state, err := MarkErrorUserHandled(31, 401, "handler-a", "")
 	require.NoError(t, err)
 
-	completed, total, err = GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", ErrorHandlingStatusCompleted, "", 0)
+	completed, total, err = GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", ErrorHandlingStatusCompleted, "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Len(t, completed, 1)
@@ -535,7 +535,7 @@ func TestGetGroupedErrorLogsFiltersByHandlingStatus(t *testing.T) {
 	require.Equal(t, "handler-a", completed[0].LastHandlerName)
 	require.EqualValues(t, state.LastHandledAt, completed[0].LastHandledAt)
 
-	pending, total, err = GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", ErrorHandlingStatusPending, "", 0)
+	pending, total, err = GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", ErrorHandlingStatusPending, "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 3, total)
 	require.Nil(t, findErrorLogGroup(pending, 31))
@@ -559,7 +559,7 @@ func TestGetGroupedErrorLogsFiltersByHandlingStatus(t *testing.T) {
 		Other:     common.MapToJsonStr(map[string]interface{}{"error_type": "upstream_error", "status_code": 502}),
 	}).Error)
 
-	reopened, total, err = GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "reopened", "", 0)
+	reopened, total, err = GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "reopened", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Len(t, reopened, 1)
@@ -567,7 +567,7 @@ func TestGetGroupedErrorLogsFiltersByHandlingStatus(t *testing.T) {
 	require.EqualValues(t, newErrorAt, reopened[0].LastErrorAt)
 	require.EqualValues(t, state.LastHandledAt, reopened[0].LastHandledAt)
 
-	completed, total, err = GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", ErrorHandlingStatusCompleted, "", 0)
+	completed, total, err = GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", ErrorHandlingStatusCompleted, "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, total)
 	require.Empty(t, completed)
@@ -576,7 +576,7 @@ func TestGetGroupedErrorLogsFiltersByHandlingStatus(t *testing.T) {
 	state, err = MarkErrorUserHandled(31, 402, "handler-b", "second note")
 	require.NoError(t, err)
 
-	completed, total, err = GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", ErrorHandlingStatusCompleted, "", 0)
+	completed, total, err = GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", ErrorHandlingStatusCompleted, "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Len(t, completed, 1)
@@ -585,33 +585,33 @@ func TestGetGroupedErrorLogsFiltersByHandlingStatus(t *testing.T) {
 	require.Equal(t, 402, completed[0].LastHandlerId)
 	require.EqualValues(t, 2, completed[0].HandledErrorCount)
 
-	reopened, total, err = GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "reopened", "", 0)
+	reopened, total, err = GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "reopened", "", 0, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, total)
 	require.Empty(t, reopened)
 
 	// Status filters combine with error_type and status_code filters.
-	completedUpstream, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", ErrorHandlingStatusCompleted, "upstream_error", 502)
+	completedUpstream, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", ErrorHandlingStatusCompleted, "upstream_error", 502, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Len(t, completedUpstream, 1)
 	require.Equal(t, 31, completedUpstream[0].UserId)
 
-	completedOpenAI, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", ErrorHandlingStatusCompleted, "openai_error", 429)
+	completedOpenAI, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", ErrorHandlingStatusCompleted, "openai_error", 429, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, total)
 	require.Empty(t, completedOpenAI)
 
 	// Pagination applies after the status filter: pending upstream errors are
 	// user 0 (newest) and user 33, so the second page item is user 33.
-	pendingUpstream, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", ErrorHandlingStatusPending, "upstream_error", 502)
+	pendingUpstream, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", ErrorHandlingStatusPending, "upstream_error", 502, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, total)
 	require.Len(t, pendingUpstream, 2)
 	require.Equal(t, 0, pendingUpstream[0].UserId)
 	require.Equal(t, 33, pendingUpstream[1].UserId)
 
-	pagedPending, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 1, 1, 0, "", "", "", ErrorHandlingStatusPending, "upstream_error", 502)
+	pagedPending, total, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 1, 1, 0, "", "", "", ErrorHandlingStatusPending, "upstream_error", 502, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, total)
 	require.Len(t, pagedPending, 1)

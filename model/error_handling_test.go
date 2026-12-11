@@ -99,7 +99,7 @@ func TestGroupedErrorLogsHandlingStatusTransitions(t *testing.T) {
 	state, err := MarkErrorUserHandled(21, 301, "handler-a", "")
 	require.NoError(t, err)
 
-	groups, _, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", "", 0)
+	groups, _, err := GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	userGroup := findErrorLogGroup(groups, 21)
 	require.NotNil(t, userGroup)
@@ -130,7 +130,7 @@ func TestGroupedErrorLogsHandlingStatusTransitions(t *testing.T) {
 		Content:   "error after handling",
 	}).Error)
 
-	groups, _, err = GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", "", 0)
+	groups, _, err = GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	userGroup = findErrorLogGroup(groups, 21)
 	require.NotNil(t, userGroup)
@@ -143,7 +143,7 @@ func TestGroupedErrorLogsHandlingStatusTransitions(t *testing.T) {
 	state, err = MarkErrorUserHandled(21, 302, "handler-b", "second note")
 	require.NoError(t, err)
 
-	groups, _, err = GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", "", 0)
+	groups, _, err = GetGroupedErrorLogs(0, 0, "", "", "", -1, 0, 100, 0, "", "", "", "", "", 0, nil)
 	require.NoError(t, err)
 	userGroup = findErrorLogGroup(groups, 21)
 	require.NotNil(t, userGroup)

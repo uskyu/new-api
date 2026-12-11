@@ -110,7 +110,7 @@ func GetErrorLogs(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	logs, total, err := model.GetErrorLogs(params.StartTimestamp, params.EndTimestamp, params.ModelName, params.Username, params.TokenName, params.UserId, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), params.Channel, params.Group, params.RequestId, params.Keyword, params.ErrorType, params.StatusCode)
+	logs, total, err := model.GetErrorLogs(params.StartTimestamp, params.EndTimestamp, params.ModelName, params.Username, params.TokenName, params.UserId, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), params.Channel, params.Group, params.RequestId, params.Keyword, params.ErrorType, params.StatusCode, nil)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -133,7 +133,7 @@ func GetGroupedErrorLogs(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	groups, total, err := service.GetErrorWorkbenchUserGroups(params.StartTimestamp, params.EndTimestamp, params.ModelName, params.Username, params.TokenName, params.UserId, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), params.Channel, params.Group, params.RequestId, params.Keyword, params.Status, params.ErrorType, params.StatusCode)
+	groups, total, err := service.GetErrorWorkbenchUserGroups(params.StartTimestamp, params.EndTimestamp, params.ModelName, params.Username, params.TokenName, params.UserId, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), params.Channel, params.Group, params.RequestId, params.Keyword, params.Status, params.ErrorType, params.StatusCode, nil)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -154,7 +154,7 @@ func GetErrorLogsGroupedByError(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	groups, total, truncated, err := service.GetErrorWorkbenchErrorGroups(params.StartTimestamp, params.EndTimestamp, params.ModelName, params.Username, params.TokenName, params.UserId, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), params.Channel, params.Group, params.RequestId, params.Keyword, params.ErrorType, params.StatusCode)
+	groups, total, truncated, err := service.GetErrorWorkbenchErrorGroups(params.StartTimestamp, params.EndTimestamp, params.ModelName, params.Username, params.TokenName, params.UserId, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), params.Channel, params.Group, params.RequestId, params.Keyword, params.ErrorType, params.StatusCode, nil)
 	if err != nil {
 		common.ApiError(c, err)
 		return

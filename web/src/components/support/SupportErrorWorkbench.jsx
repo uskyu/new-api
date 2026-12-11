@@ -530,9 +530,31 @@ const renderGroupHandlingInfo = (group, t) => {
   );
 };
 
-const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
+const renderAgentGroupStatus = (group, t) => {
+  let color = 'orange';
+  let label = t('待处理');
+  if (group?.status === 'completed') {
+    color = 'green';
+    label = t('已完成');
+  } else if (group?.status === 'reopened') {
+    label = t('有新错误');
+  }
+  return (
+    <div className='flex items-center gap-1 flex-wrap mt-1 min-w-0'>
+      <Tag color={color} size='small'>
+        {label}
+      </Tag>
+    </div>
+  );
+};
+
+const SupportErrorWorkbench = ({
+  height = 'calc(100vh - 240px)',
+  mode = 'user',
+}) => {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
+  const isAgentMode = mode === 'agent';
 
   const [draft, setDraft] = useState(createDefaultDraft);
   const [query, setQuery] = useState(() => buildQuery(createDefaultDraft()));
@@ -623,7 +645,38 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
     : selectedErrorGroupUser
       ? selectedErrorGroupUserId
       : expandedUserId;
-  const canHandleErrorLog = can(PERMISSIONS.ERROR_LOG_HANDLE);
+  const inviterName = user?.inviter_display_name || user?.inviter_username;
+  const inviterText = user
+    ? Number(user.inviter_id) > 0
+      ? `${inviterName || t('代理')} (#${user.inviter_id})`
+      : t('无上级代理')
+    : '';
+  const redemptionCodes = redemptions
+    .map((bill) => bill.code || bill.key)
+    .filter(Boolean);
+  const userInfoCopyText = user
+    ? [
+        `${t('显示名称')}：${user.display_name || '-'}`,
+        `${t('邮箱')}：${user.email || '-'}`,
+        `${t('上级代理')}：${inviterText}`,
+        `${t('卡密')}：${
+          redemptionCodes.length === 0
+            ? '-'
+            : redemptionCodes.length === 1
+              ? redemptionCodes[0]
+              : `\n${redemptionCodes.join('\n')}`
+        }`,
+      ].join('\n')
+    : '';
+  const canCopyUserInfo =
+    !isAgentMode &&
+    Boolean(user) &&
+    Number(user.id) === activeUserId &&
+    !userLoading &&
+    !userError &&
+    !redemptionsLoading &&
+    !redemptionsError;
+  const canHandleErrorLog = !isAgentMode && can(PERMISSIONS.ERROR_LOG_HANDLE);
   const selectablePageGroups = groups.filter((group) => group.userId > 0);
   const selectedPageCount = selectablePageGroups.filter((group) =>
     selectedUserIds.includes(group.userId),
@@ -1102,14 +1155,19 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
     setGroupsLoading(true);
     const loadGroups = async () => {
       try {
-        const res = await API.get('/api/log/errors/grouped', {
-          params: {
-            p: groupPage,
-            page_size: GROUP_PAGE_SIZE,
-            ...query,
+        const res = await API.get(
+          isAgentMode
+            ? '/api/agent/self/errors/grouped'
+            : '/api/log/errors/grouped',
+          {
+            params: {
+              p: groupPage,
+              page_size: GROUP_PAGE_SIZE,
+              ...query,
+            },
+            skipErrorHandler: true,
           },
-          skipErrorHandler: true,
-        });
+        );
         if (requestId !== groupRequestRef.current) {
           return;
         }
@@ -1151,7 +1209,7 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
         groupRequestRef.current += 1;
       }
     };
-  }, [groupMode, groupPage, query, refreshToken, t]);
+  }, [groupMode, groupPage, query, refreshToken, isAgentMode, t]);
 
   useEffect(() => {
     if (groupMode !== 'error') {
@@ -1177,10 +1235,15 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
           ...query,
         };
         delete params.status;
-        const res = await API.get('/api/log/errors/by-error', {
-          params,
-          skipErrorHandler: true,
-        });
+        const res = await API.get(
+          isAgentMode
+            ? '/api/agent/self/errors/by-error'
+            : '/api/log/errors/by-error',
+          {
+            params,
+            skipErrorHandler: true,
+          },
+        );
         if (requestId !== errorGroupRequestRef.current) {
           return;
         }
@@ -1233,7 +1296,7 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
         errorGroupRequestRef.current += 1;
       }
     };
-  }, [groupMode, errorGroupPage, query, refreshToken, t]);
+  }, [groupMode, errorGroupPage, query, refreshToken, isAgentMode, t]);
 
   useEffect(() => {
     if (!expandedGroup) {
@@ -1259,10 +1322,13 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
         if (targetGroup.userId <= 0 && targetGroup.username) {
           params.username = targetGroup.username;
         }
-        const res = await API.get('/api/log/errors', {
-          params,
-          skipErrorHandler: true,
-        });
+        const res = await API.get(
+          isAgentMode ? '/api/agent/self/errors' : '/api/log/errors',
+          {
+            params,
+            skipErrorHandler: true,
+          },
+        );
         if (!res.data?.success) {
           throw new Error(res.data?.message || t('加载错误日志失败'));
         }
@@ -1305,7 +1371,7 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
     return () => {
       cancelled = true;
     };
-  }, [expandedGroup, query, t]);
+  }, [expandedGroup, query, isAgentMode, t]);
 
   useEffect(() => {
     if (activeUserId <= 0) {
@@ -1323,14 +1389,17 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
     setUserLoading(true);
     setUserError('');
     setRedemptions([]);
-    setRedemptionsLoading(true);
+    setRedemptionsLoading(!isAgentMode);
     setRedemptionsError('');
 
     const loadUser = async () => {
       try {
-        const res = await API.get(`/api/support/users/${activeUserId}`, {
-          skipErrorHandler: true,
-        });
+        const res = await API.get(
+          isAgentMode
+            ? `/api/agent/self/errors/users/${activeUserId}`
+            : `/api/support/users/${activeUserId}`,
+          { skipErrorHandler: true },
+        );
         if (!res.data?.success) {
           throw new Error(res.data?.message || t('加载用户信息失败'));
         }
@@ -1384,15 +1453,28 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
     };
 
     loadUser();
-    loadRedemptions();
+    if (!isAgentMode) {
+      loadRedemptions();
+    }
     return () => {
       cancelled = true;
     };
-  }, [activeUserId, t]);
+  }, [activeUserId, isAgentMode, t]);
 
   useEffect(() => {
     if (activeUserId <= 0) {
       handlingUserRef.current = 0;
+      setHandlingState(null);
+      setHandlingHistory([]);
+      setHandlingLoading(false);
+      setHandlingError('');
+      setHandleModalVisible(false);
+      setHandleNote('');
+      return undefined;
+    }
+
+    if (isAgentMode) {
+      handlingUserRef.current = activeUserId;
       setHandlingState(null);
       setHandlingHistory([]);
       setHandlingLoading(false);
@@ -1443,7 +1525,7 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
     return () => {
       cancelled = true;
     };
-  }, [activeUserId, handlingRefreshToken, t]);
+  }, [activeUserId, handlingRefreshToken, isAgentMode, t]);
 
   const renderGroupErrors = (group) => {
     if (expandedErrorsLoading) {
@@ -1576,7 +1658,9 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
             <Text type='tertiary' size='small'>
               {t('{{count}} 条错误', { count: groupUser.errorCount })}
             </Text>
-            {renderGroupHandlingInfo(groupUser, t)}
+            {isAgentMode
+              ? renderAgentGroupStatus(groupUser, t)
+              : renderGroupHandlingInfo(groupUser, t)}
           </div>
           <div className='mt-1'>
             <Button
@@ -1784,20 +1868,22 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
           >
             <div className='flex items-center justify-between gap-2'>
               <div className='flex items-center gap-2 min-w-0'>
-                <span
-                  className='flex items-center flex-shrink-0'
-                  onClick={(event) => event.stopPropagation()}
-                  onKeyDown={(event) => event.stopPropagation()}
-                >
-                  <Checkbox
-                    checked={selectedUserIds.includes(group.userId)}
-                    disabled={group.userId <= 0}
-                    onChange={(event) =>
-                      toggleGroupSelection(group.userId, event.target.checked)
-                    }
-                    aria-label={t('选择用户')}
-                  />
-                </span>
+                {!isAgentMode && (
+                  <span
+                    className='flex items-center flex-shrink-0'
+                    onClick={(event) => event.stopPropagation()}
+                    onKeyDown={(event) => event.stopPropagation()}
+                  >
+                    <Checkbox
+                      checked={selectedUserIds.includes(group.userId)}
+                      disabled={group.userId <= 0}
+                      onChange={(event) =>
+                        toggleGroupSelection(group.userId, event.target.checked)
+                      }
+                      aria-label={t('选择用户')}
+                    />
+                  </span>
+                )}
                 {expanded ? (
                   <ChevronDown
                     size={14}
@@ -1828,7 +1914,9 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
                 </div>
                 <div className='min-w-0'>
                   <div className='truncate font-medium'>{name}</div>
-                  {renderGroupHandlingInfo(group, t)}
+                  {isAgentMode
+                    ? renderAgentGroupStatus(group, t)
+                    : renderGroupHandlingInfo(group, t)}
                 </div>
               </div>
               <div className='flex flex-col items-end gap-1 flex-shrink-0'>
@@ -1864,12 +1952,6 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
     }
     if (!user) {
       return <Text type='secondary'>{t('暂无用户信息')}</Text>;
-    }
-
-    const inviterName = user.inviter_display_name || user.inviter_username;
-    let inviterText = t('无上级代理');
-    if (Number(user.inviter_id) > 0) {
-      inviterText = `${inviterName || t('代理')} (#${user.inviter_id})`;
     }
 
     let statusTag = (
@@ -1939,27 +2021,35 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
         <DetailRow label={t('分组')}>
           {user.group ? renderGroup(user.group) : '-'}
         </DetailRow>
-        <DetailRow label={t('余额')}>
-          {renderQuota(Number(user.quota) || 0)}
-        </DetailRow>
-        <DetailRow label={t('已用额度')}>
-          {renderQuota(Number(user.used_quota) || 0)}
-        </DetailRow>
-        <DetailRow label={t('请求次数')}>
-          {renderNumber(Number(user.request_count) || 0)}
-        </DetailRow>
+        {!isAgentMode && (
+          <>
+            <DetailRow label={t('余额')}>
+              {renderQuota(Number(user.quota) || 0)}
+            </DetailRow>
+            <DetailRow label={t('已用额度')}>
+              {renderQuota(Number(user.used_quota) || 0)}
+            </DetailRow>
+            <DetailRow label={t('请求次数')}>
+              {renderNumber(Number(user.request_count) || 0)}
+            </DetailRow>
+          </>
+        )}
         <DetailRow label={t('注册时间')}>
           {user.created_at ? timestamp2string(user.created_at) : '-'}
         </DetailRow>
         <DetailRow label={t('最近活跃')}>
-          {Number(user.last_api_activity_at) > 0
-            ? timestamp2string(user.last_api_activity_at)
+          {Number(user.last_api_activity_time ?? user.last_api_activity_at) > 0
+            ? timestamp2string(
+                user.last_api_activity_time ?? user.last_api_activity_at,
+              )
             : '-'}
         </DetailRow>
         <DetailRow label={t('上级代理')}>{inviterText}</DetailRow>
-        <DetailRow label={t('备注')}>
-          <span style={{ whiteSpace: 'pre-wrap' }}>{user.remark || '-'}</span>
-        </DetailRow>
+        {!isAgentMode && (
+          <DetailRow label={t('备注')}>
+            <span style={{ whiteSpace: 'pre-wrap' }}>{user.remark || '-'}</span>
+          </DetailRow>
+        )}
       </div>
     );
   };
@@ -2277,21 +2367,41 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
           </div>
         </div>
 
-        {renderHandlingSection()}
+        {!isAgentMode && renderHandlingSection()}
 
         <Divider margin='16px 0 10px' />
-        <Text strong style={{ fontSize: 16 }}>
-          {t('用户信息')}
-        </Text>
+        <div className='flex items-center justify-between gap-2 flex-wrap'>
+          <Text strong style={{ fontSize: 16 }}>
+            {t('用户信息')}
+          </Text>
+          {!isAgentMode && (
+            <Button
+              size='small'
+              type='tertiary'
+              theme='light'
+              icon={<Copy size={14} />}
+              disabled={!canCopyUserInfo}
+              onClick={() =>
+                handleCopyValue(userInfoCopyText, t('已复制用户信息'))
+              }
+            >
+              {t('一键复制用户信息')}
+            </Button>
+          )}
+        </div>
         <div className='mt-2'>
           {renderUserInfo(activeUserId, t('该错误没有关联用户'))}
         </div>
 
-        <Divider margin='16px 0 10px' />
-        <Text strong style={{ fontSize: 16 }}>
-          {t('卡密记录')}
-        </Text>
-        <div className='mt-2'>{renderRedemptions(activeUserId)}</div>
+        {!isAgentMode && (
+          <>
+            <Divider margin='16px 0 10px' />
+            <Text strong style={{ fontSize: 16 }}>
+              {t('卡密记录')}
+            </Text>
+            <div className='mt-2'>{renderRedemptions(activeUserId)}</div>
+          </>
+        )}
       </div>
     );
   };
@@ -2315,20 +2425,40 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
         <Text strong style={{ fontSize: 16 }}>
           {t('用户信息')}
         </Text>
-        {groupMode === 'user' && (
-          <Text type='tertiary' size='small'>
-            {t('请选择该用户的错误查看详情')}
-          </Text>
-        )}
+        <div className='flex items-center gap-2 flex-wrap'>
+          {groupMode === 'user' && (
+            <Text type='tertiary' size='small'>
+              {t('请选择该用户的错误查看详情')}
+            </Text>
+          )}
+          {!isAgentMode && (
+            <Button
+              size='small'
+              type='tertiary'
+              theme='light'
+              icon={<Copy size={14} />}
+              disabled={!canCopyUserInfo}
+              onClick={() =>
+                handleCopyValue(userInfoCopyText, t('已复制用户信息'))
+              }
+            >
+              {t('一键复制用户信息')}
+            </Button>
+          )}
+        </div>
       </div>
       <Divider margin='10px 0' />
       {renderUserInfo(activeUserId, t('无法查看用户信息'))}
-      {renderHandlingSection()}
-      <Divider margin='16px 0 10px' />
-      <Text strong style={{ fontSize: 16 }}>
-        {t('卡密记录')}
-      </Text>
-      <div className='mt-2'>{renderRedemptions(activeUserId)}</div>
+      {!isAgentMode && renderHandlingSection()}
+      {!isAgentMode && (
+        <>
+          <Divider margin='16px 0 10px' />
+          <Text strong style={{ fontSize: 16 }}>
+            {t('卡密记录')}
+          </Text>
+          <div className='mt-2'>{renderRedemptions(activeUserId)}</div>
+        </>
+      )}
     </div>
   );
 
@@ -2576,7 +2706,7 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
             )}
           </div>
 
-          {groupMode === 'user' && (
+          {groupMode === 'user' && !isAgentMode && (
             <div
               className='flex items-center justify-between gap-2 flex-wrap'
               style={{
@@ -2775,59 +2905,63 @@ const SupportErrorWorkbench = ({ height = 'calc(100vh - 240px)' }) => {
         </Card>
       )}
 
-      <Modal
-        title={hasBeenHandled ? t('再次标记完成') : t('标记完成')}
-        visible={handleModalVisible}
-        onCancel={closeHandleModal}
-        onOk={handleMarkHandled}
-        okText={hasBeenHandled ? t('再次标记完成') : t('标记完成')}
-        cancelText={t('取消')}
-        confirmLoading={handleSubmitting}
-        maskClosable={!handleSubmitting}
-        closable={!handleSubmitting}
-        width={isMobile ? '100%' : 480}
-      >
-        <div className='flex flex-col gap-2'>
-          <Text type='secondary' size='small'>
-            {t('可填写本次处理备注（可选）')}
-          </Text>
-          <TextArea
-            value={handleNote}
-            onChange={setHandleNote}
-            placeholder={t('可选备注')}
-            autosize={{ minRows: 3, maxRows: 5 }}
-            disabled={handleSubmitting}
-          />
-        </div>
-      </Modal>
+      {!isAgentMode && (
+        <Modal
+          title={hasBeenHandled ? t('再次标记完成') : t('标记完成')}
+          visible={handleModalVisible}
+          onCancel={closeHandleModal}
+          onOk={handleMarkHandled}
+          okText={hasBeenHandled ? t('再次标记完成') : t('标记完成')}
+          cancelText={t('取消')}
+          confirmLoading={handleSubmitting}
+          maskClosable={!handleSubmitting}
+          closable={!handleSubmitting}
+          width={isMobile ? '100%' : 480}
+        >
+          <div className='flex flex-col gap-2'>
+            <Text type='secondary' size='small'>
+              {t('可填写本次处理备注（可选）')}
+            </Text>
+            <TextArea
+              value={handleNote}
+              onChange={setHandleNote}
+              placeholder={t('可选备注')}
+              autosize={{ minRows: 3, maxRows: 5 }}
+              disabled={handleSubmitting}
+            />
+          </div>
+        </Modal>
+      )}
 
-      <Modal
-        title={t('批量标记完成')}
-        visible={batchModalVisible}
-        onCancel={closeBatchModal}
-        onOk={handleBatchMarkHandled}
-        okText={t('批量标记完成')}
-        cancelText={t('取消')}
-        confirmLoading={batchSubmitting}
-        maskClosable={!batchSubmitting}
-        closable={!batchSubmitting}
-        width={isMobile ? '100%' : 480}
-      >
-        <div className='flex flex-col gap-2'>
-          <Text type='secondary' size='small'>
-            {t('已选 {{count}} 个用户，操作人将记录为当前账号', {
-              count: selectedUserIds.length,
-            })}
-          </Text>
-          <TextArea
-            value={batchNote}
-            onChange={setBatchNote}
-            placeholder={t('可选备注')}
-            autosize={{ minRows: 3, maxRows: 5 }}
-            disabled={batchSubmitting}
-          />
-        </div>
-      </Modal>
+      {!isAgentMode && (
+        <Modal
+          title={t('批量标记完成')}
+          visible={batchModalVisible}
+          onCancel={closeBatchModal}
+          onOk={handleBatchMarkHandled}
+          okText={t('批量标记完成')}
+          cancelText={t('取消')}
+          confirmLoading={batchSubmitting}
+          maskClosable={!batchSubmitting}
+          closable={!batchSubmitting}
+          width={isMobile ? '100%' : 480}
+        >
+          <div className='flex flex-col gap-2'>
+            <Text type='secondary' size='small'>
+              {t('已选 {{count}} 个用户，操作人将记录为当前账号', {
+                count: selectedUserIds.length,
+              })}
+            </Text>
+            <TextArea
+              value={batchNote}
+              onChange={setBatchNote}
+              placeholder={t('可选备注')}
+              autosize={{ minRows: 3, maxRows: 5 }}
+              disabled={batchSubmitting}
+            />
+          </div>
+        </Modal>
+      )}
     </div>
   );
 };

@@ -397,7 +397,7 @@ func clampErrorLogTimeRangeAt(startTimestamp int64, endTimestamp int64, now int6
 // applyErrorLogFilters builds the shared filter chain for error log queries.
 // userId >= 0 filters by the target user; -1 means no user filter.
 // errorType and statusCode are matched against the JSON text in logs.other.
-func applyErrorLogFilters(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, channel int, group string, requestId string, keyword string, errorType string, statusCode int) (*gorm.DB, error) {
+func applyErrorLogFilters(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, channel int, group string, requestId string, keyword string, errorType string, statusCode int, allowedUserIds []int) (*gorm.DB, error) {
 	startTimestamp, endTimestamp = clampErrorLogTimeRange(startTimestamp, endTimestamp)
 	tx := LOG_DB.Model(&Log{}).
 		Where("logs.type = ?", LogTypeError).
@@ -415,6 +415,13 @@ func applyErrorLogFilters(startTimestamp int64, endTimestamp int64, modelName st
 	}
 	if userId >= 0 {
 		tx = tx.Where("logs.user_id = ?", userId)
+	}
+	// allowedUserIds is the agent scope: nil means the global (support) scope,
+	// while a non-nil empty slice must produce no rows. System user 0 is never
+	// a valid scoped user.
+	if allowedUserIds != nil {
+		condition, args := errorLogAllowedUserIdsCondition(allowedUserIds)
+		tx = tx.Where(condition, args...)
 	}
 	if requestId != "" {
 		tx = tx.Where("logs.request_id = ?", requestId)
@@ -445,10 +452,43 @@ func applyErrorLogFilters(startTimestamp int64, endTimestamp int64, modelName st
 	return tx, nil
 }
 
+const errorLogAllowedUserBatchSize = 500
+
+// errorLogUserIdInCondition builds a batched user_id predicate so a single IN
+// list never approaches SQLite's variable limit. An empty list yields a
+// condition that matches no rows; callers decide which IDs are valid.
+func errorLogUserIdInCondition(userIds []int) (string, []any) {
+	if len(userIds) == 0 {
+		return "1 = 0", nil
+	}
+
+	batchCount := (len(userIds) + errorLogAllowedUserBatchSize - 1) / errorLogAllowedUserBatchSize
+	conditions := make([]string, 0, batchCount)
+	args := make([]any, 0, batchCount)
+	for start := 0; start < len(userIds); start += errorLogAllowedUserBatchSize {
+		end := min(start+errorLogAllowedUserBatchSize, len(userIds))
+		conditions = append(conditions, "logs.user_id IN ?")
+		args = append(args, userIds[start:end])
+	}
+	return "(" + strings.Join(conditions, " OR ") + ")", args
+}
+
+// errorLogAllowedUserIdsCondition builds the agent scope predicate. System
+// user 0 and negative IDs are never valid agent-scoped users.
+func errorLogAllowedUserIdsCondition(allowedUserIds []int) (string, []any) {
+	allowedIds := make([]int, 0, len(allowedUserIds))
+	for _, allowedId := range allowedUserIds {
+		if allowedId > 0 {
+			allowedIds = append(allowedIds, allowedId)
+		}
+	}
+	return errorLogUserIdInCondition(allowedIds)
+}
+
 // GetErrorLogs returns error logs only. The log type is always forced to
 // LogTypeError regardless of caller input.
-func GetErrorLogs(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, startIdx int, num int, channel int, group string, requestId string, keyword string, errorType string, statusCode int) (logs []*Log, total int64, err error) {
-	tx, err := applyErrorLogFilters(startTimestamp, endTimestamp, modelName, username, tokenName, userId, channel, group, requestId, keyword, errorType, statusCode)
+func GetErrorLogs(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, startIdx int, num int, channel int, group string, requestId string, keyword string, errorType string, statusCode int, allowedUserIds []int) (logs []*Log, total int64, err error) {
+	tx, err := applyErrorLogFilters(startTimestamp, endTimestamp, modelName, username, tokenName, userId, channel, group, requestId, keyword, errorType, statusCode, allowedUserIds)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -487,8 +527,8 @@ const errorLogGroupColumns = "logs.user_id AS user_id, MAX(logs.username) AS use
 // GetGroupedErrorLogs aggregates error logs by user. Groups are keyed only by
 // user_id, while username is the maximum username seen in the group. total is
 // the number of matching user groups, not the number of error log rows.
-func GetGroupedErrorLogs(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, startIdx int, num int, channel int, group string, requestId string, keyword string, status string, errorType string, statusCode int) (groups []*ErrorLogGroup, total int64, err error) {
-	tx, err := applyErrorLogFilters(startTimestamp, endTimestamp, modelName, username, tokenName, userId, channel, group, requestId, keyword, errorType, statusCode)
+func GetGroupedErrorLogs(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, startIdx int, num int, channel int, group string, requestId string, keyword string, status string, errorType string, statusCode int, allowedUserIds []int) (groups []*ErrorLogGroup, total int64, err error) {
+	tx, err := applyErrorLogFilters(startTimestamp, endTimestamp, modelName, username, tokenName, userId, channel, group, requestId, keyword, errorType, statusCode, allowedUserIds)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -554,7 +594,8 @@ func GetGroupedErrorLogs(startTimestamp int64, endTimestamp int64, modelName str
 		if len(matchedUserIds) == 0 {
 			return make([]*ErrorLogGroup, 0), 0, nil
 		}
-		tx = tx.Where("logs.user_id IN ?", matchedUserIds)
+		condition, args := errorLogUserIdInCondition(matchedUserIds)
+		tx = tx.Where(condition, args...)
 	}
 
 	countQuery := tx.Select("logs.user_id").Group("logs.user_id")
@@ -637,8 +678,8 @@ type errorLogGroupRow struct {
 // status_code live in the JSON text column logs.other, and the log database may
 // be independent or ClickHouse. Only the most recent 20000 matching logs are
 // scanned; truncated reports whether older rows were dropped.
-func GetErrorLogsGroupedByError(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, startIdx int, num int, channel int, group string, requestId string, keyword string, errorType string, statusCode int) (groups []*ErrorLogErrorGroup, total int64, truncated bool, err error) {
-	tx, err := applyErrorLogFilters(startTimestamp, endTimestamp, modelName, username, tokenName, userId, channel, group, requestId, keyword, errorType, statusCode)
+func GetErrorLogsGroupedByError(startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, userId int, startIdx int, num int, channel int, group string, requestId string, keyword string, errorType string, statusCode int, allowedUserIds []int) (groups []*ErrorLogErrorGroup, total int64, truncated bool, err error) {
+	tx, err := applyErrorLogFilters(startTimestamp, endTimestamp, modelName, username, tokenName, userId, channel, group, requestId, keyword, errorType, statusCode, allowedUserIds)
 	if err != nil {
 		return nil, 0, false, err
 	}

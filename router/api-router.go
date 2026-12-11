@@ -295,6 +295,10 @@ func SetApiRouter(router *gin.Engine) {
 			agentRoute.GET("/self/daily-metrics", middleware.UserAuth(), controller.GetAgentSelfDailyMetrics)
 			agentRoute.GET("/self/leaderboard", middleware.UserAuth(), controller.GetAgentSelfLeaderboard)
 			agentRoute.GET("/self/downlines", middleware.UserAuth(), controller.GetAgentSelfDownlines)
+			agentRoute.GET("/self/errors/grouped", middleware.UserAuth(), controller.GetAgentSelfGroupedErrorLogs)
+			agentRoute.GET("/self/errors/by-error", middleware.UserAuth(), controller.GetAgentSelfErrorGroupsByError)
+			agentRoute.GET("/self/errors", middleware.UserAuth(), controller.GetAgentSelfErrorLogs)
+			agentRoute.GET("/self/errors/users/:id", middleware.UserAuth(), controller.GetAgentSelfErrorUser)
 			agentRoute.POST("/self/upgrade-request", middleware.UserAuth(), controller.CreateAgentUpgradeRequest)
 			agentRoute.POST("/self/withdraw-request", middleware.UserAuth(), controller.CreateAgentWithdrawRequest)
 			agentRoute.GET("/self/withdraw-requests", middleware.UserAuth(), controller.GetAgentSelfWithdrawRequests)
@@ -390,6 +394,7 @@ func SetApiRouter(router *gin.Engine) {
 		logRoute.GET("/errors", middleware.PermissionAuth(common.PermissionErrorLogRead), controller.GetErrorLogs)
 		logRoute.GET("/errors/grouped", middleware.PermissionAuth(common.PermissionErrorLogRead), controller.GetGroupedErrorLogs)
 		logRoute.GET("/errors/by-error", middleware.PermissionAuth(common.PermissionErrorLogRead), controller.GetErrorLogsGroupedByError)
+		logRoute.GET("/errors/agent-summary", middleware.RootAuth(), controller.GetAgentErrorSummary)
 
 		dataRoute := apiRouter.Group("/data")
 		dataRoute.GET("/", middleware.AdminAuth(), controller.GetAllQuotaDates)
