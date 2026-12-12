@@ -19,48 +19,36 @@ type batchHandleErrorUsersRequest struct {
 	Note    string `json:"note"`
 }
 
-// HandleErrorUser marks the current error set of a user as handled.
-func HandleErrorUser(c *gin.Context) {
-	userId, err := strconv.Atoi(c.Param("user_id"))
-	if err != nil || userId <= 0 {
-		common.ApiErrorMsg(c, "无效的用户 ID")
-		return
-	}
-
-	var request handleErrorUserRequest
+// parseHandleErrorUserNote reads the optional note from a single-user handling
+// request. An empty body is accepted.
+func parseHandleErrorUserNote(c *gin.Context) (string, bool) {
 	rawBody, err := c.GetRawData()
 	if err != nil {
 		common.ApiError(c, err)
-		return
+		return "", false
 	}
+	var request handleErrorUserRequest
 	if len(rawBody) > 0 {
 		if err := common.Unmarshal(rawBody, &request); err != nil {
 			common.ApiErrorMsg(c, "无效的请求体")
-			return
+			return "", false
 		}
 	}
-
-	state, err := model.MarkErrorUserHandled(userId, c.GetInt("id"), c.GetString("username"), request.Note)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	service.InvalidateErrorWorkbenchSummaryCache()
-	common.ApiSuccess(c, state)
+	return request.Note, true
 }
 
-// BatchHandleErrorUsers marks the current error sets of multiple users as
-// handled in one all-or-nothing operation.
-func BatchHandleErrorUsers(c *gin.Context) {
+// parseBatchHandleErrorUsersRequest reads and validates a batch handling
+// request, collapsing duplicate user IDs while preserving their order.
+func parseBatchHandleErrorUsersRequest(c *gin.Context) ([]int, string, bool) {
 	var request batchHandleErrorUsersRequest
 	rawBody, err := c.GetRawData()
 	if err != nil {
 		common.ApiError(c, err)
-		return
+		return nil, "", false
 	}
 	if err := common.Unmarshal(rawBody, &request); err != nil {
 		common.ApiErrorMsg(c, "无效的请求体")
-		return
+		return nil, "", false
 	}
 
 	userIds := make([]int, 0, len(request.UserIds))
@@ -68,7 +56,7 @@ func BatchHandleErrorUsers(c *gin.Context) {
 	for _, userId := range request.UserIds {
 		if userId <= 0 {
 			common.ApiErrorMsg(c, "无效的用户 ID")
-			return
+			return nil, "", false
 		}
 		if _, ok := seen[userId]; ok {
 			continue
@@ -78,33 +66,18 @@ func BatchHandleErrorUsers(c *gin.Context) {
 	}
 	if len(userIds) == 0 {
 		common.ApiErrorMsg(c, "用户列表不能为空")
-		return
+		return nil, "", false
 	}
 	if len(userIds) > 100 {
 		common.ApiErrorMsg(c, "单次最多处理 100 个用户")
-		return
+		return nil, "", false
 	}
-
-	handledUserIds, err := model.MarkErrorUsersHandled(userIds, c.GetInt("id"), c.GetString("username"), request.Note)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	service.InvalidateErrorWorkbenchSummaryCache()
-	common.ApiSuccess(c, gin.H{
-		"handled_count": len(handledUserIds),
-		"user_ids":      handledUserIds,
-	})
+	return userIds, request.Note, true
 }
 
-// GetErrorUserHandling returns the latest handling state and history for a user.
-func GetErrorUserHandling(c *gin.Context) {
-	userId, err := strconv.Atoi(c.Param("user_id"))
-	if err != nil || userId < 0 {
-		common.ApiErrorMsg(c, "无效的用户 ID")
-		return
-	}
-
+// respondErrorUserHandling writes the latest handling state and paginated
+// history for one user. Both the support and agent endpoints share this shape.
+func respondErrorUserHandling(c *gin.Context, userId int) {
 	state, err := model.GetErrorUserHandlingState(userId)
 	if err != nil {
 		common.ApiError(c, err)
@@ -131,4 +104,56 @@ func GetErrorUserHandling(c *gin.Context) {
 		"items": items,
 		"total": total,
 	})
+}
+
+// HandleErrorUser marks the current error set of a user as handled.
+func HandleErrorUser(c *gin.Context) {
+	userId, err := strconv.Atoi(c.Param("user_id"))
+	if err != nil || userId <= 0 {
+		common.ApiErrorMsg(c, "无效的用户 ID")
+		return
+	}
+
+	note, ok := parseHandleErrorUserNote(c)
+	if !ok {
+		return
+	}
+
+	state, err := model.MarkErrorUserHandled(userId, c.GetInt("id"), c.GetString("username"), note)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	service.InvalidateErrorWorkbenchSummaryCache()
+	common.ApiSuccess(c, state)
+}
+
+// BatchHandleErrorUsers marks the current error sets of multiple users as
+// handled in one all-or-nothing operation.
+func BatchHandleErrorUsers(c *gin.Context) {
+	userIds, note, ok := parseBatchHandleErrorUsersRequest(c)
+	if !ok {
+		return
+	}
+
+	handledUserIds, err := model.MarkErrorUsersHandled(userIds, c.GetInt("id"), c.GetString("username"), note)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	service.InvalidateErrorWorkbenchSummaryCache()
+	common.ApiSuccess(c, gin.H{
+		"handled_count": len(handledUserIds),
+		"user_ids":      handledUserIds,
+	})
+}
+
+// GetErrorUserHandling returns the latest handling state and history for a user.
+func GetErrorUserHandling(c *gin.Context) {
+	userId, err := strconv.Atoi(c.Param("user_id"))
+	if err != nil || userId < 0 {
+		common.ApiErrorMsg(c, "无效的用户 ID")
+		return
+	}
+	respondErrorUserHandling(c, userId)
 }

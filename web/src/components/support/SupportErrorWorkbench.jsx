@@ -669,14 +669,13 @@ const SupportErrorWorkbench = ({
       ].join('\n')
     : '';
   const canCopyUserInfo =
-    !isAgentMode &&
     Boolean(user) &&
     Number(user.id) === activeUserId &&
     !userLoading &&
     !userError &&
     !redemptionsLoading &&
     !redemptionsError;
-  const canHandleErrorLog = !isAgentMode && can(PERMISSIONS.ERROR_LOG_HANDLE);
+  const canHandleErrorLog = isAgentMode || can(PERMISSIONS.ERROR_LOG_HANDLE);
   const selectablePageGroups = groups.filter((group) => group.userId > 0);
   const selectedPageCount = selectablePageGroups.filter((group) =>
     selectedUserIds.includes(group.userId),
@@ -1032,7 +1031,9 @@ const SupportErrorWorkbench = ({
     setHandleSubmitting(true);
     try {
       const res = await API.post(
-        `/api/support/error-users/${activeUserId}/handle`,
+        isAgentMode
+          ? `/api/agent/self/errors/users/${activeUserId}/handle`
+          : `/api/support/error-users/${activeUserId}/handle`,
         { note: handleNote.trim() },
         { skipErrorHandler: true },
       );
@@ -1074,7 +1075,9 @@ const SupportErrorWorkbench = ({
     setBatchSubmitting(true);
     try {
       const res = await API.post(
-        '/api/support/error-users/batch-handle',
+        isAgentMode
+          ? '/api/agent/self/errors/batch-handle'
+          : '/api/support/error-users/batch-handle',
         { user_ids: selectedUserIds, note: batchNote.trim() },
         { skipErrorHandler: true },
       );
@@ -1389,7 +1392,7 @@ const SupportErrorWorkbench = ({
     setUserLoading(true);
     setUserError('');
     setRedemptions([]);
-    setRedemptionsLoading(!isAgentMode);
+    setRedemptionsLoading(true);
     setRedemptionsError('');
 
     const loadUser = async () => {
@@ -1420,7 +1423,9 @@ const SupportErrorWorkbench = ({
     const loadRedemptions = async () => {
       try {
         const res = await API.get(
-          `/api/support/users/${activeUserId}/redemptions`,
+          isAgentMode
+            ? `/api/agent/self/errors/users/${activeUserId}/redemptions`
+            : `/api/support/users/${activeUserId}/redemptions`,
           {
             params: { p: 1, page_size: REDEMPTION_PAGE_SIZE },
             skipErrorHandler: true,
@@ -1453,9 +1458,7 @@ const SupportErrorWorkbench = ({
     };
 
     loadUser();
-    if (!isAgentMode) {
-      loadRedemptions();
-    }
+    loadRedemptions();
     return () => {
       cancelled = true;
     };
@@ -1464,17 +1467,6 @@ const SupportErrorWorkbench = ({
   useEffect(() => {
     if (activeUserId <= 0) {
       handlingUserRef.current = 0;
-      setHandlingState(null);
-      setHandlingHistory([]);
-      setHandlingLoading(false);
-      setHandlingError('');
-      setHandleModalVisible(false);
-      setHandleNote('');
-      return undefined;
-    }
-
-    if (isAgentMode) {
-      handlingUserRef.current = activeUserId;
       setHandlingState(null);
       setHandlingHistory([]);
       setHandlingLoading(false);
@@ -1498,7 +1490,9 @@ const SupportErrorWorkbench = ({
     const loadHandling = async () => {
       try {
         const res = await API.get(
-          `/api/support/error-users/${activeUserId}/handling`,
+          isAgentMode
+            ? `/api/agent/self/errors/users/${activeUserId}/handling`
+            : `/api/support/error-users/${activeUserId}/handling`,
           { skipErrorHandler: true },
         );
         if (!res.data?.success) {
@@ -1868,22 +1862,20 @@ const SupportErrorWorkbench = ({
           >
             <div className='flex items-center justify-between gap-2'>
               <div className='flex items-center gap-2 min-w-0'>
-                {!isAgentMode && (
-                  <span
-                    className='flex items-center flex-shrink-0'
-                    onClick={(event) => event.stopPropagation()}
-                    onKeyDown={(event) => event.stopPropagation()}
-                  >
-                    <Checkbox
-                      checked={selectedUserIds.includes(group.userId)}
-                      disabled={group.userId <= 0}
-                      onChange={(event) =>
-                        toggleGroupSelection(group.userId, event.target.checked)
-                      }
-                      aria-label={t('选择用户')}
-                    />
-                  </span>
-                )}
+                <span
+                  className='flex items-center flex-shrink-0'
+                  onClick={(event) => event.stopPropagation()}
+                  onKeyDown={(event) => event.stopPropagation()}
+                >
+                  <Checkbox
+                    checked={selectedUserIds.includes(group.userId)}
+                    disabled={group.userId <= 0}
+                    onChange={(event) =>
+                      toggleGroupSelection(group.userId, event.target.checked)
+                    }
+                    aria-label={t('选择用户')}
+                  />
+                </span>
                 {expanded ? (
                   <ChevronDown
                     size={14}
@@ -2367,41 +2359,35 @@ const SupportErrorWorkbench = ({
           </div>
         </div>
 
-        {!isAgentMode && renderHandlingSection()}
+        {renderHandlingSection()}
 
         <Divider margin='16px 0 10px' />
         <div className='flex items-center justify-between gap-2 flex-wrap'>
           <Text strong style={{ fontSize: 16 }}>
             {t('用户信息')}
           </Text>
-          {!isAgentMode && (
-            <Button
-              size='small'
-              type='tertiary'
-              theme='light'
-              icon={<Copy size={14} />}
-              disabled={!canCopyUserInfo}
-              onClick={() =>
-                handleCopyValue(userInfoCopyText, t('已复制用户信息'))
-              }
-            >
-              {t('一键复制用户信息')}
-            </Button>
-          )}
+          <Button
+            size='small'
+            type='tertiary'
+            theme='light'
+            icon={<Copy size={14} />}
+            disabled={!canCopyUserInfo}
+            onClick={() =>
+              handleCopyValue(userInfoCopyText, t('已复制用户信息'))
+            }
+          >
+            {t('一键复制用户信息')}
+          </Button>
         </div>
         <div className='mt-2'>
           {renderUserInfo(activeUserId, t('该错误没有关联用户'))}
         </div>
 
-        {!isAgentMode && (
-          <>
-            <Divider margin='16px 0 10px' />
-            <Text strong style={{ fontSize: 16 }}>
-              {t('卡密记录')}
-            </Text>
-            <div className='mt-2'>{renderRedemptions(activeUserId)}</div>
-          </>
-        )}
+        <Divider margin='16px 0 10px' />
+        <Text strong style={{ fontSize: 16 }}>
+          {t('卡密记录')}
+        </Text>
+        <div className='mt-2'>{renderRedemptions(activeUserId)}</div>
       </div>
     );
   };
@@ -2431,34 +2417,28 @@ const SupportErrorWorkbench = ({
               {t('请选择该用户的错误查看详情')}
             </Text>
           )}
-          {!isAgentMode && (
-            <Button
-              size='small'
-              type='tertiary'
-              theme='light'
-              icon={<Copy size={14} />}
-              disabled={!canCopyUserInfo}
-              onClick={() =>
-                handleCopyValue(userInfoCopyText, t('已复制用户信息'))
-              }
-            >
-              {t('一键复制用户信息')}
-            </Button>
-          )}
+          <Button
+            size='small'
+            type='tertiary'
+            theme='light'
+            icon={<Copy size={14} />}
+            disabled={!canCopyUserInfo}
+            onClick={() =>
+              handleCopyValue(userInfoCopyText, t('已复制用户信息'))
+            }
+          >
+            {t('一键复制用户信息')}
+          </Button>
         </div>
       </div>
       <Divider margin='10px 0' />
       {renderUserInfo(activeUserId, t('无法查看用户信息'))}
-      {!isAgentMode && renderHandlingSection()}
-      {!isAgentMode && (
-        <>
-          <Divider margin='16px 0 10px' />
-          <Text strong style={{ fontSize: 16 }}>
-            {t('卡密记录')}
-          </Text>
-          <div className='mt-2'>{renderRedemptions(activeUserId)}</div>
-        </>
-      )}
+      {renderHandlingSection()}
+      <Divider margin='16px 0 10px' />
+      <Text strong style={{ fontSize: 16 }}>
+        {t('卡密记录')}
+      </Text>
+      <div className='mt-2'>{renderRedemptions(activeUserId)}</div>
     </div>
   );
 
@@ -2706,7 +2686,7 @@ const SupportErrorWorkbench = ({
             )}
           </div>
 
-          {groupMode === 'user' && !isAgentMode && (
+          {groupMode === 'user' && (
             <div
               className='flex items-center justify-between gap-2 flex-wrap'
               style={{
@@ -2905,63 +2885,59 @@ const SupportErrorWorkbench = ({
         </Card>
       )}
 
-      {!isAgentMode && (
-        <Modal
-          title={hasBeenHandled ? t('再次标记完成') : t('标记完成')}
-          visible={handleModalVisible}
-          onCancel={closeHandleModal}
-          onOk={handleMarkHandled}
-          okText={hasBeenHandled ? t('再次标记完成') : t('标记完成')}
-          cancelText={t('取消')}
-          confirmLoading={handleSubmitting}
-          maskClosable={!handleSubmitting}
-          closable={!handleSubmitting}
-          width={isMobile ? '100%' : 480}
-        >
-          <div className='flex flex-col gap-2'>
-            <Text type='secondary' size='small'>
-              {t('可填写本次处理备注（可选）')}
-            </Text>
-            <TextArea
-              value={handleNote}
-              onChange={setHandleNote}
-              placeholder={t('可选备注')}
-              autosize={{ minRows: 3, maxRows: 5 }}
-              disabled={handleSubmitting}
-            />
-          </div>
-        </Modal>
-      )}
+      <Modal
+        title={hasBeenHandled ? t('再次标记完成') : t('标记完成')}
+        visible={handleModalVisible}
+        onCancel={closeHandleModal}
+        onOk={handleMarkHandled}
+        okText={hasBeenHandled ? t('再次标记完成') : t('标记完成')}
+        cancelText={t('取消')}
+        confirmLoading={handleSubmitting}
+        maskClosable={!handleSubmitting}
+        closable={!handleSubmitting}
+        width={isMobile ? '100%' : 480}
+      >
+        <div className='flex flex-col gap-2'>
+          <Text type='secondary' size='small'>
+            {t('可填写本次处理备注（可选）')}
+          </Text>
+          <TextArea
+            value={handleNote}
+            onChange={setHandleNote}
+            placeholder={t('可选备注')}
+            autosize={{ minRows: 3, maxRows: 5 }}
+            disabled={handleSubmitting}
+          />
+        </div>
+      </Modal>
 
-      {!isAgentMode && (
-        <Modal
-          title={t('批量标记完成')}
-          visible={batchModalVisible}
-          onCancel={closeBatchModal}
-          onOk={handleBatchMarkHandled}
-          okText={t('批量标记完成')}
-          cancelText={t('取消')}
-          confirmLoading={batchSubmitting}
-          maskClosable={!batchSubmitting}
-          closable={!batchSubmitting}
-          width={isMobile ? '100%' : 480}
-        >
-          <div className='flex flex-col gap-2'>
-            <Text type='secondary' size='small'>
-              {t('已选 {{count}} 个用户，操作人将记录为当前账号', {
-                count: selectedUserIds.length,
-              })}
-            </Text>
-            <TextArea
-              value={batchNote}
-              onChange={setBatchNote}
-              placeholder={t('可选备注')}
-              autosize={{ minRows: 3, maxRows: 5 }}
-              disabled={batchSubmitting}
-            />
-          </div>
-        </Modal>
-      )}
+      <Modal
+        title={t('批量标记完成')}
+        visible={batchModalVisible}
+        onCancel={closeBatchModal}
+        onOk={handleBatchMarkHandled}
+        okText={t('批量标记完成')}
+        cancelText={t('取消')}
+        confirmLoading={batchSubmitting}
+        maskClosable={!batchSubmitting}
+        closable={!batchSubmitting}
+        width={isMobile ? '100%' : 480}
+      >
+        <div className='flex flex-col gap-2'>
+          <Text type='secondary' size='small'>
+            {t('已选 {{count}} 个用户，操作人将记录为当前账号', {
+              count: selectedUserIds.length,
+            })}
+          </Text>
+          <TextArea
+            value={batchNote}
+            onChange={setBatchNote}
+            placeholder={t('可选备注')}
+            autosize={{ minRows: 3, maxRows: 5 }}
+            disabled={batchSubmitting}
+          />
+        </div>
+      </Modal>
     </div>
   );
 };

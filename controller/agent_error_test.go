@@ -17,10 +17,10 @@ import (
 
 func newAgentErrorTestRouter(t *testing.T, routePath string, handler gin.HandlerFunc) *gin.Engine {
 	t.Helper()
-	return newAgentErrorTestRouterWithAuth(t, routePath, middleware.UserAuth(), handler)
+	return newAgentErrorTestRouterWithAuth(t, http.MethodGet, routePath, middleware.UserAuth(), handler)
 }
 
-func newAgentErrorTestRouterWithAuth(t *testing.T, routePath string, auth gin.HandlerFunc, handler gin.HandlerFunc) *gin.Engine {
+func newAgentErrorTestRouterWithAuth(t *testing.T, method string, routePath string, auth gin.HandlerFunc, handler gin.HandlerFunc) *gin.Engine {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
@@ -42,7 +42,7 @@ func newAgentErrorTestRouterWithAuth(t *testing.T, routePath string, auth gin.Ha
 		}
 		c.Status(http.StatusOK)
 	})
-	router.GET(routePath, auth, handler)
+	router.Handle(method, routePath, auth, handler)
 	return router
 }
 
@@ -199,7 +199,7 @@ func TestAgentErrorSummaryEndpointRootOnly(t *testing.T) {
 	}
 	require.NoError(t, db.Create(&logs).Error)
 
-	router := newAgentErrorTestRouterWithAuth(t, "/api/log/errors/agent-summary", middleware.RootAuth(), GetAgentErrorSummary)
+	router := newAgentErrorTestRouterWithAuth(t, http.MethodGet, "/api/log/errors/agent-summary", middleware.RootAuth(), GetAgentErrorSummary)
 
 	rootResponse := decodeSupportWorkbenchResponse(t, performSupportWorkbenchGET(t, router, "/api/log/errors/agent-summary", common.RoleRootUser, rootUser.Id))
 	require.Equal(t, true, rootResponse["success"])
@@ -256,4 +256,169 @@ func collectAgentErrorGroupedUserIds(t *testing.T, items []any) []int {
 		userIds = append(userIds, int(rawItem.(map[string]any)["user_id"].(float64)))
 	}
 	return userIds
+}
+
+func TestAgentSelfErrorUserRedemptionsAndHandling(t *testing.T) {
+	db := setupTopupControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.AgentProfile{}, &model.AgentRelationship{}, &model.Redemption{}))
+
+	suffix := common.GetRandomString(6)
+	primaryAgent := seedTopupControllerUser(t, db, "agent_redeem_primary_"+suffix)
+	childAgent := seedTopupControllerUser(t, db, "agent_redeem_child_"+suffix)
+	siblingAgent := seedTopupControllerUser(t, db, "agent_redeem_sibling_"+suffix)
+	directUser := seedTopupControllerUser(t, db, "agent_redeem_direct_"+suffix)
+	childDirectUser := seedTopupControllerUser(t, db, "agent_redeem_child_direct_"+suffix)
+	siblingUser := seedTopupControllerUser(t, db, "agent_redeem_sibling_user_"+suffix)
+	nonAgent := seedTopupControllerUser(t, db, "agent_redeem_non_agent_"+suffix)
+
+	require.NoError(t, db.Create(&model.AgentProfile{UserId: primaryAgent.Id, Status: model.AgentStatusEnabled}).Error)
+	require.NoError(t, db.Create(&model.AgentProfile{UserId: childAgent.Id, Status: model.AgentStatusEnabled}).Error)
+	require.NoError(t, db.Create(&model.AgentProfile{UserId: siblingAgent.Id, Status: model.AgentStatusEnabled}).Error)
+	require.NoError(t, db.Create(&model.AgentRelationship{ParentAgentUserId: primaryAgent.Id, ChildAgentUserId: childAgent.Id, Status: model.AgentStatusEnabled}).Error)
+	require.NoError(t, db.Model(directUser).Update("inviter_id", primaryAgent.Id).Error)
+	require.NoError(t, db.Model(childDirectUser).Update("inviter_id", childAgent.Id).Error)
+	require.NoError(t, db.Model(siblingUser).Update("inviter_id", siblingAgent.Id).Error)
+
+	now := common.GetTimestamp()
+	directKey := common.GetRandomString(32)
+	childDirectKey := common.GetRandomString(32)
+	siblingKey := common.GetRandomString(32)
+	redemptions := []*model.Redemption{
+		{Key: directKey, Name: "direct-code-" + suffix, Quota: 100, Status: common.RedemptionCodeStatusUsed, UsedUserId: directUser.Id, RedeemedTime: now},
+		{Key: childDirectKey, Name: "child-code-" + suffix, Quota: 200, Status: common.RedemptionCodeStatusUsed, UsedUserId: childDirectUser.Id, RedeemedTime: now},
+		{Key: siblingKey, Name: "sibling-code-" + suffix, Quota: 300, Status: common.RedemptionCodeStatusUsed, UsedUserId: siblingUser.Id, RedeemedTime: now},
+	}
+	require.NoError(t, db.Create(&redemptions).Error)
+
+	other := common.MapToJsonStr(map[string]any{
+		"error_type":  "upstream_error",
+		"error_code":  "timeout",
+		"status_code": 502,
+	})
+	logs := []*model.Log{
+		{UserId: directUser.Id, Username: directUser.Username, CreatedAt: now - 10, Type: model.LogTypeError, Content: "direct error", Other: other},
+		{UserId: childDirectUser.Id, Username: childDirectUser.Username, CreatedAt: now - 5, Type: model.LogTypeError, Content: "child direct error", Other: other},
+	}
+	require.NoError(t, db.Create(&logs).Error)
+
+	redemptionsRouter := newAgentErrorTestRouter(t, "/api/agent/self/errors/users/:id/redemptions", GetAgentSelfErrorUserRedemptions)
+	handleRouter := newAgentErrorTestRouterWithAuth(t, http.MethodPost, "/api/agent/self/errors/users/:id/handle", middleware.UserAuth(), HandleAgentSelfErrorUser)
+	batchRouter := newAgentErrorTestRouterWithAuth(t, http.MethodPost, "/api/agent/self/errors/batch-handle", middleware.UserAuth(), BatchHandleAgentSelfErrorUsers)
+	handlingRouter := newAgentErrorTestRouter(t, "/api/agent/self/errors/users/:id/handling", GetAgentSelfErrorUserHandling)
+
+	redemptionsPath := func(userId int) string {
+		return fmt.Sprintf("/api/agent/self/errors/users/%d/redemptions", userId)
+	}
+	handlePath := func(userId int) string {
+		return fmt.Sprintf("/api/agent/self/errors/users/%d/handle", userId)
+	}
+	handlingPath := func(userId int) string {
+		return fmt.Sprintf("/api/agent/self/errors/users/%d/handling", userId)
+	}
+
+	// A primary agent sees its child agent's direct user redemptions, and the
+	// code is returned in full because the agent must follow up with the user.
+	response := decodeSupportWorkbenchResponse(t, performSupportWorkbenchGET(t, redemptionsRouter, redemptionsPath(childDirectUser.Id), common.RoleCommonUser, primaryAgent.Id))
+	require.Equal(t, true, response["success"])
+	data := response["data"].(map[string]any)
+	require.EqualValues(t, 1, data["total"])
+	items := data["items"].([]any)
+	require.Len(t, items, 1)
+	item := items[0].(map[string]any)
+	require.EqualValues(t, redemptions[1].Id, item["id"])
+	require.EqualValues(t, childDirectUser.Id, item["user_id"])
+	require.Equal(t, redemptions[1].Name, item["name"])
+	require.Equal(t, childDirectKey, item["code"])
+	require.EqualValues(t, redemptions[1].Quota, item["quota"])
+	require.EqualValues(t, now, item["redeemed_time"])
+
+	// A second-level agent sees its own direct user's redemptions.
+	response = decodeSupportWorkbenchResponse(t, performSupportWorkbenchGET(t, redemptionsRouter, redemptionsPath(childDirectUser.Id), common.RoleCommonUser, childAgent.Id))
+	require.Equal(t, true, response["success"])
+	require.EqualValues(t, 1, response["data"].(map[string]any)["total"])
+
+	// A second-level agent cannot read a user that belongs to its parent.
+	responseRecorder := performSupportWorkbenchGET(t, redemptionsRouter, redemptionsPath(directUser.Id), common.RoleCommonUser, childAgent.Id)
+	require.Equal(t, http.StatusForbidden, responseRecorder.Code)
+
+	// Another primary agent's user is out of scope.
+	responseRecorder = performSupportWorkbenchGET(t, redemptionsRouter, redemptionsPath(siblingUser.Id), common.RoleCommonUser, primaryAgent.Id)
+	require.Equal(t, http.StatusForbidden, responseRecorder.Code)
+
+	// Non-agents are rejected before any scoped query.
+	responseRecorder = performSupportWorkbenchGET(t, redemptionsRouter, redemptionsPath(childDirectUser.Id), common.RoleCommonUser, nonAgent.Id)
+	require.Equal(t, http.StatusForbidden, responseRecorder.Code)
+
+	response = decodeSupportWorkbenchResponse(t, performSupportWorkbenchRequest(
+		t, batchRouter, http.MethodPost, "/api/agent/self/errors/batch-handle", common.RoleCommonUser, nonAgent.Id, nonAgent.Username,
+		map[string]any{"user_ids": []int{childDirectUser.Id}},
+	))
+	require.Equal(t, false, response["success"])
+	require.NotContains(t, response, "data")
+
+	// A batch containing an out-of-scope user fails as a whole and writes
+	// nothing, including for the in-scope user in the same request.
+	response = decodeSupportWorkbenchResponse(t, performSupportWorkbenchRequest(
+		t, batchRouter, http.MethodPost, "/api/agent/self/errors/batch-handle", common.RoleCommonUser, primaryAgent.Id, primaryAgent.Username,
+		map[string]any{"user_ids": []int{childDirectUser.Id, siblingUser.Id}, "note": "must not persist"},
+	))
+	require.Equal(t, false, response["success"])
+	state, err := model.GetErrorUserHandlingState(childDirectUser.Id)
+	require.NoError(t, err)
+	require.Nil(t, state)
+	history, total, err := model.GetErrorUserHandlingHistory(childDirectUser.Id, 0, 50)
+	require.NoError(t, err)
+	require.Zero(t, total)
+	require.Empty(t, history)
+
+	// Single handling by the primary agent is recorded against the agent.
+	response = decodeSupportWorkbenchResponse(t, performSupportWorkbenchRequest(
+		t, handleRouter, http.MethodPost, handlePath(childDirectUser.Id), common.RoleCommonUser, primaryAgent.Id, primaryAgent.Username,
+		map[string]string{"note": "agent handled"},
+	))
+	require.Equal(t, true, response["success"])
+	handledState := response["data"].(map[string]any)
+	require.EqualValues(t, primaryAgent.Id, handledState["last_handler_id"])
+	require.Equal(t, primaryAgent.Username, handledState["last_handler_name"])
+
+	// The handling history is readable inside the scope and carries the note.
+	response = decodeSupportWorkbenchResponse(t, performSupportWorkbenchGET(t, handlingRouter, handlingPath(childDirectUser.Id), common.RoleCommonUser, primaryAgent.Id))
+	require.Equal(t, true, response["success"])
+	data = response["data"].(map[string]any)
+	require.NotNil(t, data["state"])
+	require.EqualValues(t, 1, data["total"])
+	historyItems := data["items"].([]any)
+	require.Len(t, historyItems, 1)
+	historyItem := historyItems[0].(map[string]any)
+	require.EqualValues(t, primaryAgent.Id, historyItem["handler_id"])
+	require.Equal(t, primaryAgent.Username, historyItem["handler_name"])
+	require.Equal(t, "agent handled", historyItem["note"])
+
+	// Handling history outside the scope is forbidden.
+	responseRecorder = performSupportWorkbenchGET(t, handlingRouter, handlingPath(siblingUser.Id), common.RoleCommonUser, primaryAgent.Id)
+	require.Equal(t, http.StatusForbidden, responseRecorder.Code)
+
+	// Single handling outside the scope is forbidden and writes nothing.
+	responseRecorder = performSupportWorkbenchRequest(
+		t, handleRouter, http.MethodPost, handlePath(siblingUser.Id), common.RoleCommonUser, primaryAgent.Id, primaryAgent.Username,
+		map[string]string{"note": "out of scope"},
+	)
+	require.Equal(t, http.StatusForbidden, responseRecorder.Code)
+	siblingState, err := model.GetErrorUserHandlingState(siblingUser.Id)
+	require.NoError(t, err)
+	require.Nil(t, siblingState)
+
+	// A batch fully inside the scope succeeds and is attributed to the agent.
+	response = decodeSupportWorkbenchResponse(t, performSupportWorkbenchRequest(
+		t, batchRouter, http.MethodPost, "/api/agent/self/errors/batch-handle", common.RoleCommonUser, primaryAgent.Id, primaryAgent.Username,
+		map[string]any{"user_ids": []int{directUser.Id, childDirectUser.Id}, "note": "agent batch"},
+	))
+	require.Equal(t, true, response["success"])
+	data = response["data"].(map[string]any)
+	require.EqualValues(t, 2, data["handled_count"])
+	state, err = model.GetErrorUserHandlingState(directUser.Id)
+	require.NoError(t, err)
+	require.NotNil(t, state)
+	require.Equal(t, primaryAgent.Id, state.LastHandlerId)
+	require.Equal(t, primaryAgent.Username, state.LastHandlerName)
 }

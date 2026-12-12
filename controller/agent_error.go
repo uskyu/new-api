@@ -144,13 +144,8 @@ func GetAgentErrorSummary(c *gin.Context) {
 // current agent's scope. It intentionally does not reuse the unowned
 // /support/users/:id endpoint.
 func GetAgentSelfErrorUser(c *gin.Context) {
-	scope, ok := resolveAgentErrorScope(c)
+	scope, userId, ok := resolveAgentScopedUserId(c)
 	if !ok {
-		return
-	}
-	userId, err := strconv.Atoi(c.Param("id"))
-	if err != nil || userId <= 0 {
-		agentErrorForbidden(c, "用户不在当前代理的范围内")
 		return
 	}
 	user, err := model.GetAgentErrorScopedUser(scope, userId)
@@ -163,4 +158,96 @@ func GetAgentSelfErrorUser(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, user)
+}
+
+// resolveAgentScopedUserId resolves the current agent scope and validates the
+// :id path parameter. Out-of-scope users are rejected with 403 so the endpoint
+// never discloses whether an account exists outside the agent's scope.
+func resolveAgentScopedUserId(c *gin.Context) (*model.AgentErrorScope, int, bool) {
+	scope, ok := resolveAgentErrorScope(c)
+	if !ok {
+		return nil, 0, false
+	}
+	userId, err := strconv.Atoi(c.Param("id"))
+	if err != nil || userId <= 0 || !scope.ContainsUserId(userId) {
+		agentErrorForbidden(c, "用户不在当前代理的范围内")
+		return nil, 0, false
+	}
+	return scope, userId, true
+}
+
+// GetAgentSelfErrorUserRedemptions lists the used redemption codes of a scoped
+// user, with the full code visible because the agent needs it for follow-up
+// support. It intentionally does not reuse the unowned support endpoint.
+func GetAgentSelfErrorUserRedemptions(c *gin.Context) {
+	_, userId, ok := resolveAgentScopedUserId(c)
+	if !ok {
+		return
+	}
+
+	pageInfo := common.GetPageQuery(c)
+	bills, total, err := model.GetAllRedemptionBillsByUserWithFullCode(userId, c.Query("keyword"), pageInfo)
+	respondRedemptionBills(c, bills, total, pageInfo, err)
+}
+
+// HandleAgentSelfErrorUser marks the current error set of a scoped user as
+// handled by the logged-in agent account.
+func HandleAgentSelfErrorUser(c *gin.Context) {
+	_, userId, ok := resolveAgentScopedUserId(c)
+	if !ok {
+		return
+	}
+	note, ok := parseHandleErrorUserNote(c)
+	if !ok {
+		return
+	}
+
+	state, err := model.MarkErrorUserHandled(userId, c.GetInt("id"), c.GetString("username"), note)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	service.InvalidateErrorWorkbenchSummaryCache()
+	common.ApiSuccess(c, state)
+}
+
+// BatchHandleAgentSelfErrorUsers marks multiple scoped users as handled in one
+// all-or-nothing operation. Any user outside the scope rejects the whole batch
+// before a single row is written.
+func BatchHandleAgentSelfErrorUsers(c *gin.Context) {
+	scope, ok := resolveAgentErrorScope(c)
+	if !ok {
+		return
+	}
+	userIds, note, ok := parseBatchHandleErrorUsersRequest(c)
+	if !ok {
+		return
+	}
+	for _, userId := range userIds {
+		if !scope.ContainsUserId(userId) {
+			agentErrorForbidden(c, "用户不在当前代理的范围内")
+			return
+		}
+	}
+
+	handledUserIds, err := model.MarkErrorUsersHandled(userIds, c.GetInt("id"), c.GetString("username"), note)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	service.InvalidateErrorWorkbenchSummaryCache()
+	common.ApiSuccess(c, gin.H{
+		"handled_count": len(handledUserIds),
+		"user_ids":      handledUserIds,
+	})
+}
+
+// GetAgentSelfErrorUserHandling returns the handling state and history of a
+// scoped user.
+func GetAgentSelfErrorUserHandling(c *gin.Context) {
+	_, userId, ok := resolveAgentScopedUserId(c)
+	if !ok {
+		return
+	}
+	respondErrorUserHandling(c, userId)
 }
