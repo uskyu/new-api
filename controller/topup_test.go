@@ -53,24 +53,8 @@ func setupTopupControllerTestDB(t *testing.T) *gorm.DB {
 
 	model.DB = db
 	model.LOG_DB = db
-	model.InitColumnDialect()
 	service.InvalidateErrorWorkbenchSummaryCache()
-	require.NoError(t, db.AutoMigrate(
-		&model.User{},
-		&model.Token{},
-		&model.TopUp{},
-		&model.Log{},
-		&model.ErrorUserHandlingState{},
-		&model.ErrorUserHandlingHistory{},
-		&model.Redemption{},
-		&model.Channel{},
-		&model.Ability{},
-		&model.AgentProfile{},
-		&model.AgentRelationship{},
-		&model.AuthFlow{},
-		&model.Option{},
-	))
-	resetTopupControllerTestTables(db)
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.TopUp{}, &model.Log{}, &model.ErrorUserHandlingState{}, &model.ErrorUserHandlingHistory{}))
 
 	t.Cleanup(func() {
 		sqlDB, err := db.DB()
@@ -82,29 +66,6 @@ func setupTopupControllerTestDB(t *testing.T) *gorm.DB {
 	return db
 }
 
-// resetTopupControllerTestTables clears the shared external test database so
-// controller tests cannot observe rows created by earlier tests.
-func resetTopupControllerTestTables(db *gorm.DB) {
-	session := db.Unscoped().Session(&gorm.Session{AllowGlobalUpdate: true})
-	for _, table := range []any{
-		&model.Log{},
-		&model.ErrorUserHandlingHistory{},
-		&model.ErrorUserHandlingState{},
-		&model.TopUp{},
-		&model.Redemption{},
-		&model.Ability{},
-		&model.Channel{},
-		&model.AgentRelationship{},
-		&model.AgentProfile{},
-		&model.AuthFlow{},
-		&model.Token{},
-		&model.Option{},
-		&model.User{},
-	} {
-		_ = session.Delete(table).Error
-	}
-}
-
 func seedTopupControllerUser(t *testing.T, db *gorm.DB, suffix string) *model.User {
 	t.Helper()
 	user := &model.User{
@@ -113,7 +74,7 @@ func seedTopupControllerUser(t *testing.T, db *gorm.DB, suffix string) *model.Us
 		DisplayName: "notify_" + suffix,
 		Role:        common.RoleCommonUser,
 		Status:      common.UserStatusEnabled,
-		AffCode:     "AFF" + common.GetRandomString(8),
+		AffCode:     "AFFN" + suffix,
 	}
 	require.NoError(t, db.Create(user).Error)
 	return user
