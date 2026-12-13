@@ -16,45 +16,32 @@ func ensureAgentTestTables(t *testing.T) {
 	t.Helper()
 	db := DB
 	require.NotNil(t, db)
-	previousGroupCol := commonGroupCol
-	if commonGroupCol == "" {
-		commonGroupCol = riskGroupColumn()
-	}
-	require.NoError(t, db.AutoMigrate(&User{}, &UserIPRecord{}, &UserBanBatch{}, &TopUp{}, &AgentRebateGroup{}, &AgentProfile{}, &AgentPromoLink{}, &AgentRebateRecord{}, &AgentRedemptionRebateRecord{}, &Redemption{}))
+	require.NoError(t, db.AutoMigrate(&User{}, &TopUp{}, &AgentRebateGroup{}, &AgentProfile{}, &AgentPromoLink{}, &AgentRebateRecord{}, &AgentRedemptionRebateRecord{}, &Redemption{}))
 	require.NoError(t, db.AutoMigrate(&AgentRebateAdjustment{}, &AgentRelationship{}, &AgentUpgradeRequest{}, &AgentWithdrawAccount{}, &AgentWithdrawRequest{}, &AgentBalanceLedger{}, &Log{}))
 	require.NoError(t, db.AutoMigrate(&ErrorUserHandlingState{}, &ErrorUserHandlingHistory{}))
-	// The per-test cleanup below runs after the shared DB connection is closed,
-	// so wipe rows here as well to keep external databases isolated between runs.
-	resetAgentTestTables(db)
 	t.Cleanup(func() {
-		commonGroupCol = previousGroupCol
-		resetAgentTestTables(db)
+		if db == nil {
+			return
+		}
+		session := db.Session(&gorm.Session{AllowGlobalUpdate: true})
+		_ = session.Delete(&Log{}).Error
+		_ = session.Delete(&ErrorUserHandlingHistory{}).Error
+		_ = session.Delete(&ErrorUserHandlingState{}).Error
+		_ = session.Delete(&AgentBalanceLedger{}).Error
+		_ = session.Delete(&AgentWithdrawRequest{}).Error
+		_ = session.Delete(&AgentWithdrawAccount{}).Error
+		_ = session.Delete(&AgentUpgradeRequest{}).Error
+		_ = session.Delete(&AgentRelationship{}).Error
+		_ = session.Delete(&AgentRebateAdjustment{}).Error
+		_ = session.Delete(&AgentRedemptionRebateRecord{}).Error
+		_ = session.Delete(&AgentRebateRecord{}).Error
+		_ = session.Delete(&AgentPromoLink{}).Error
+		_ = session.Delete(&AgentProfile{}).Error
+		_ = session.Delete(&AgentRebateGroup{}).Error
+		_ = session.Delete(&TopUp{}).Error
+		_ = session.Delete(&Redemption{}).Error
+		_ = session.Delete(&User{}).Error
 	})
-}
-
-// resetAgentTestTables hard-deletes all rows in the shared test schema. Unscoped
-// deletes also remove soft-deleted rows so state cannot leak across test runs.
-func resetAgentTestTables(db *gorm.DB) {
-	session := db.Unscoped().Session(&gorm.Session{AllowGlobalUpdate: true})
-	_ = session.Delete(&Log{}).Error
-	_ = session.Delete(&ErrorUserHandlingHistory{}).Error
-	_ = session.Delete(&ErrorUserHandlingState{}).Error
-	_ = session.Delete(&AgentBalanceLedger{}).Error
-	_ = session.Delete(&AgentWithdrawRequest{}).Error
-	_ = session.Delete(&AgentWithdrawAccount{}).Error
-	_ = session.Delete(&AgentUpgradeRequest{}).Error
-	_ = session.Delete(&AgentRelationship{}).Error
-	_ = session.Delete(&AgentRebateAdjustment{}).Error
-	_ = session.Delete(&AgentRedemptionRebateRecord{}).Error
-	_ = session.Delete(&AgentRebateRecord{}).Error
-	_ = session.Delete(&AgentPromoLink{}).Error
-	_ = session.Delete(&AgentProfile{}).Error
-	_ = session.Delete(&AgentRebateGroup{}).Error
-	_ = session.Delete(&TopUp{}).Error
-	_ = session.Delete(&Redemption{}).Error
-	_ = session.Delete(&UserIPRecord{}).Error
-	_ = session.Delete(&UserBanBatch{}).Error
-	_ = session.Delete(&User{}).Error
 }
 
 func createAgentTestUser(t *testing.T, username string, affCode string) *User {

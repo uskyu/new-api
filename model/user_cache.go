@@ -22,7 +22,6 @@ type UserBase struct {
 	Status   int    `json:"status"`
 	Username string `json:"username"`
 	Setting  string `json:"setting"`
-	LastIp   string `json:"last_ip"`
 }
 
 func (user *UserBase) WriteContext(c *gin.Context) {
@@ -56,25 +55,6 @@ func invalidateUserCache(userId int) error {
 		return nil
 	}
 	return common.RedisDelKey(getUserCacheKey(userId))
-}
-
-// InvalidateUserCaches clears user cache entries in batches. It is a no-op
-// when Redis is not enabled.
-func InvalidateUserCaches(userIds []int) {
-	if !common.RedisEnabled {
-		return
-	}
-	const batchSize = 500
-	for start := 0; start < len(userIds); start += batchSize {
-		end := min(start+batchSize, len(userIds))
-		keys := make([]string, 0, end-start)
-		for _, userId := range userIds[start:end] {
-			keys = append(keys, getUserCacheKey(userId))
-		}
-		if err := common.RedisDelKeys(keys); err != nil {
-			common.SysError(fmt.Sprintf("failed to invalidate user caches: %v", err))
-		}
-	}
 }
 
 // updateUserCache updates all user cache fields using hash
@@ -127,7 +107,6 @@ func GetUserCache(userId int) (userCache *UserBase, err error) {
 		Username: user.Username,
 		Setting:  user.Setting,
 		Email:    user.Email,
-		LastIp:   user.LastIp,
 	}
 
 	return userCache, nil

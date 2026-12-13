@@ -66,7 +66,6 @@ export const DEFAULT_ADMIN_CONFIG = {
     setting: true,
     support: true,
     error_logs: true,
-    risk_control: true,
   },
 };
 

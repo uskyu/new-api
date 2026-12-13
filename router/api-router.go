@@ -146,25 +146,6 @@ func SetApiRouter(router *gin.Engine) {
 			}
 		}
 
-		riskRoute := apiRouter.Group("/risk")
-		riskRoute.Use(middleware.RootAuth())
-		{
-			riskRoute.GET("/users", controller.GetRiskUsers)
-			riskRoute.GET("/users/:id/ips", controller.GetRiskUserIPs)
-			riskRoute.GET("/ip/summary", controller.GetRiskIPSummary)
-			riskRoute.POST("/users/batch-status", controller.BatchRiskUserStatus)
-			riskRoute.POST("/ip/batch-status", controller.BatchRiskIPStatus)
-			riskRoute.POST("/preview", controller.PreviewRiskFilter)
-			riskRoute.POST("/filter-batch-status", controller.BatchRiskFilterStatus)
-			riskRoute.POST("/batches/:id/revoke", controller.RevokeRiskBanBatch)
-			riskRoute.GET("/batches", controller.ListRiskBanBatches)
-			riskRoute.GET("/overview", controller.GetRiskOverview)
-			riskRoute.GET("/shared-ips", controller.GetRiskSharedIPs)
-			riskRoute.GET("/inviters", controller.GetRiskInviters)
-			riskRoute.GET("/inviters/:id/invitees", controller.GetRiskInviterInvitees)
-			riskRoute.POST("/inviters/:id/batch-status", controller.BatchRiskInviterStatus)
-		}
-
 		// Subscription billing (plans, purchase, admin management)
 		subscriptionRoute := apiRouter.Group("/subscription")
 		subscriptionRoute.Use(middleware.UserAuth())

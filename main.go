@@ -162,21 +162,6 @@ func main() {
 
 	// Initialize HTTP server
 	server := gin.New()
-	trustedProxiesRaw, trustedProxiesSet := os.LookupEnv("TRUSTED_PROXIES")
-	if !trustedProxiesSet {
-		trustedProxiesRaw = "127.0.0.1,::1"
-	}
-	var trustedProxies []string
-	if trustedProxiesRaw != "" {
-		for _, proxy := range strings.Split(trustedProxiesRaw, ",") {
-			if proxy = strings.TrimSpace(proxy); proxy != "" {
-				trustedProxies = append(trustedProxies, proxy)
-			}
-		}
-	}
-	if err := server.SetTrustedProxies(trustedProxies); err != nil {
-		common.SysError("failed to set trusted proxies: " + err.Error())
-	}
 	server.Use(gin.CustomRecovery(func(c *gin.Context, err any) {
 		common.SysLog(fmt.Sprintf("panic detected: %v", err))
 		c.JSON(http.StatusInternalServerError, gin.H{

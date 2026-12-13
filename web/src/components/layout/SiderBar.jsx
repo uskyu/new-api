@@ -61,7 +61,6 @@ const routerMap = {
   personal: '/console/personal',
   support: '/console/support',
   error_logs: '/console/error-logs',
-  risk_control: '/console/risk-control',
 };
 
 const SiderBar = ({ onNavigate = () => {} }) => {
@@ -240,12 +239,6 @@ const SiderBar = ({ onNavigate = () => {} }) => {
         itemKey: 'error_logs',
         to: '/error-logs',
         className: can(PERMISSIONS.ERROR_LOG_READ) ? '' : 'tableHiddle',
-      },
-      {
-        text: t('风控管理'),
-        itemKey: 'risk_control',
-        to: '/risk-control',
-        className: isRoot() ? '' : 'tableHiddle',
       },
       {
         text: t('系统设置'),

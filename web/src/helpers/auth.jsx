@@ -20,7 +20,7 @@ For commercial licensing, please contact support@quantumnous.com
 import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { history } from './history';
-import { can, isRoot } from './utils';
+import { can } from './utils';
 
 export function authHeader() {
   // return authorization header with jwt token
@@ -63,16 +63,6 @@ export function AdminRoute({ children }) {
     }
   } catch (e) {
     // ignore
-  }
-  return <Navigate to='/forbidden' replace />;
-}
-
-export function RootRoute({ children }) {
-  if (!localStorage.getItem('user')) {
-    return <Navigate to='/login' state={{ from: history.location }} />;
-  }
-  if (isRoot()) {
-    return children;
   }
   return <Navigate to='/forbidden' replace />;
 }
