@@ -64,6 +64,12 @@ func initCol() {
 	//common.SysLog("Using Log SQL Type: " + common.LogSqlType)
 }
 
+// InitColumnDialect refreshes dialect-specific quoted column names for tests
+// that open a database directly instead of going through InitDB.
+func InitColumnDialect() {
+	initCol()
+}
+
 var DB *gorm.DB
 
 var LOG_DB *gorm.DB

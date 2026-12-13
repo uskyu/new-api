@@ -264,7 +264,7 @@ func TestGetSupportUserReturnsExtendedFieldsWithoutSensitiveData(t *testing.T) {
 	suffix := common.GetRandomString(6)
 	inviter := seedTopupControllerUser(t, db, "support_detail_inviter_"+suffix)
 	target := seedTopupControllerUser(t, db, "support_detail_target_"+suffix)
-	accessToken := "support-detail-access-token-" + suffix
+	accessToken := "sptok_" + suffix
 	require.NoError(t, db.Model(target).Updates(map[string]interface{}{
 		"email":                "target_" + suffix + "@example.com",
 		"status":               common.UserStatusEnabled,
