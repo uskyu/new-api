@@ -289,6 +289,8 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 			return
 		}
 
+		model.RecordUserIPChangeAsync(token.UserId, userCache.LastIp, c.ClientIP())
+
 		c.Set("id", token.UserId)
 		c.Set("token_id", token.Id)
 		c.Set("token_key", token.Key)
@@ -404,6 +406,8 @@ func TokenAuth() func(c *gin.Context) {
 			abortWithOpenAiMessage(c, http.StatusForbidden, common.TranslateMessage(c, i18n.MsgAuthUserBanned))
 			return
 		}
+
+		model.RecordUserIPChangeAsync(token.UserId, userCache.LastIp, c.ClientIP())
 
 		userCache.WriteContext(c)
 

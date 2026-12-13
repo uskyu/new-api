@@ -189,6 +189,13 @@ func sanitizeErrorLogsForSupport(logs []*model.Log) {
 	}
 }
 
+// clearLogIPs removes historical IP addresses from user-facing log payloads.
+func clearLogIPs(logs []*model.Log) {
+	for _, log := range logs {
+		log.Ip = ""
+	}
+}
+
 func GetUserLogs(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
 	userId := c.GetInt("id")
@@ -204,6 +211,7 @@ func GetUserLogs(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	clearLogIPs(logs)
 	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(logs)
 	common.ApiSuccess(c, pageInfo)
@@ -243,6 +251,7 @@ func GetLogByKey(c *gin.Context) {
 		})
 		return
 	}
+	clearLogIPs(logs)
 	c.JSON(200, gin.H{
 		"success": true,
 		"message": "",

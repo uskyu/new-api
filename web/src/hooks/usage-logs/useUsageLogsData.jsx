@@ -58,7 +58,6 @@ export const useLogsData = () => {
     COMPLETION: 'completion',
     COST: 'cost',
     RETRY: 'retry',
-    IP: 'ip',
     DETAILS: 'details',
   };
 
@@ -121,7 +120,6 @@ export const useLogsData = () => {
       [COLUMN_KEYS.COMPLETION]: true,
       [COLUMN_KEYS.COST]: true,
       [COLUMN_KEYS.RETRY]: isAdminUser,
-      [COLUMN_KEYS.IP]: true,
       [COLUMN_KEYS.DETAILS]: true,
     };
   };
@@ -137,6 +135,8 @@ export const useLogsData = () => {
     try {
       const parsed = JSON.parse(savedColumns);
       const merged = { ...defaults, ...parsed };
+      // 用户端 IP 列已移除，清理历史存储中的遗留开关。
+      delete merged.ip;
 
       if (!isAdminUser) {
         merged[COLUMN_KEYS.CHANNEL] = false;

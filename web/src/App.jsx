@@ -31,6 +31,7 @@ import {
   AuthRedirect,
   PrivateRoute,
   AdminRoute,
+  RootRoute,
   PermissionRoute,
   PERMISSIONS,
   isSupport,
@@ -85,6 +86,7 @@ const QuickLogin = lazy(() => import('./pages/QuickLogin'));
 const ErrorLogs = lazy(() => import('./pages/ErrorLogs'));
 const AgentErrors = lazy(() => import('./pages/AgentErrors'));
 const AgentOverview = lazy(() => import('./pages/AgentOverview'));
+const RiskControl = lazy(() => import('./pages/RiskControl'));
 
 function DynamicOAuth2Callback() {
   const { provider } = useParams();
@@ -301,6 +303,16 @@ function App() {
                 <ErrorLogs />
               </Suspense>
             </PermissionRoute>
+          }
+        />
+        <Route
+          path='/console/risk-control'
+          element={
+            <RootRoute>
+              <Suspense fallback={<Loading></Loading>} key={location.pathname}>
+                <RiskControl />
+              </Suspense>
+            </RootRoute>
           }
         />
         <Route
