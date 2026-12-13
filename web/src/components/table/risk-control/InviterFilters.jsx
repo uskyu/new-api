@@ -1,0 +1,183 @@
+/*
+Copyright (C) 2025 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+
+import React, { useRef, useState } from 'react';
+import { Button, Form } from '@douyinfe/semi-ui';
+import { IconSearch } from '@douyinfe/semi-icons';
+
+const QuickChip = ({ active, label, onClick }) => (
+  <Button
+    htmlType='button'
+    size='small'
+    theme={active ? 'solid' : 'light'}
+    type={active ? 'primary' : 'tertiary'}
+    onClick={onClick}
+  >
+    {label}
+  </Button>
+);
+
+const InviterFilters = ({
+  formInitValues,
+  setFormApi,
+  onSearch,
+  onReset,
+  loading,
+  t,
+}) => {
+  const formApiRef = useRef(null);
+  const [activeQuick, setActiveQuick] = useState('all');
+
+  const applyQuick = (key, patch) => {
+    const current = formApiRef.current?.getValues() || {};
+    const next = { ...current, ...patch };
+    formApiRef.current?.setValues(next);
+    setActiveQuick(key);
+    onSearch(next);
+  };
+
+  return (
+    <Form
+      initValues={formInitValues}
+      getFormApi={(api) => {
+        setFormApi?.(api);
+        formApiRef.current = api;
+      }}
+      onSubmit={(values) => {
+        setActiveQuick('');
+        onSearch(values);
+      }}
+      allowEmpty={true}
+      autoComplete='off'
+      layout='horizontal'
+      stopValidateWithError={false}
+      className='w-full'
+    >
+      <div className='mb-2 flex flex-wrap items-center gap-1'>
+        <QuickChip
+          active={activeQuick === 'all'}
+          label={t('全部')}
+          onClick={() =>
+            applyQuick('all', { keyword: '', min_invites: 1, ban_state: 'all' })
+          }
+        />
+        <QuickChip
+          active={activeQuick === 'large'}
+          label={t('大邀请人（≥10）')}
+          onClick={() =>
+            applyQuick('large', { min_invites: 10, ban_state: 'all' })
+          }
+        />
+        <QuickChip
+          active={activeQuick === 'disabled_inviter'}
+          label={t('已封禁邀请人')}
+          onClick={() =>
+            applyQuick('disabled_inviter', { min_invites: 1, ban_state: 'disabled' })
+          }
+        />
+      </div>
+      <div className='flex flex-col md:flex-row md:flex-wrap items-stretch md:items-center gap-2 w-full'>
+        <div className='w-full md:w-64'>
+          <Form.Input
+            field='keyword'
+            prefix={<IconSearch />}
+            placeholder={t('搜索邀请人ID、用户名、昵称或邮箱')}
+            showClear
+            pure
+            size='small'
+          />
+        </div>
+        <div className='w-full md:w-32'>
+          <Form.InputNumber
+            field='min_invites'
+            noLabel={true}
+            min={1}
+            max={100000}
+            precision={0}
+            placeholder={t('最少邀请数')}
+            className='w-full'
+            size='small'
+          />
+        </div>
+        <div className='w-full md:w-32'>
+          <Form.Select
+            field='ban_state'
+            optionList={[
+              { label: t('全部'), value: 'all' },
+              { label: t('已封禁'), value: 'disabled' },
+            ]}
+            className='w-full'
+            pure
+            size='small'
+          />
+        </div>
+        <div className='w-full md:w-36'>
+          <Form.Select
+            field='sort_by'
+            optionList={[
+              { label: t('邀请人数'), value: 'invitee_count' },
+              { label: t('注册时间'), value: 'created_at' },
+              { label: t('ID'), value: 'id' },
+            ]}
+            className='w-full'
+            pure
+            size='small'
+          />
+        </div>
+        <div className='w-full md:w-24'>
+          <Form.Select
+            field='order'
+            optionList={[
+              { label: t('升序'), value: 'asc' },
+              { label: t('降序'), value: 'desc' },
+            ]}
+            className='w-full'
+            pure
+            size='small'
+          />
+        </div>
+        <div className='flex gap-2 w-full md:w-auto'>
+          <Button
+            type='tertiary'
+            htmlType='submit'
+            loading={loading}
+            className='flex-1 md:flex-initial'
+            size='small'
+          >
+            {t('查询')}
+          </Button>
+          <Button
+            type='tertiary'
+            className='flex-1 md:flex-initial'
+            size='small'
+            onClick={() => {
+              formApiRef.current?.reset();
+              setActiveQuick('all');
+              setTimeout(() => onReset(), 0);
+            }}
+          >
+            {t('重置')}
+          </Button>
+        </div>
+      </div>
+    </Form>
+  );
+};
+
+export default InviterFilters;

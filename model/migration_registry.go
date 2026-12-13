@@ -50,6 +50,8 @@ func CoreSchemaModels() []interface{} {
 		&Channel{},
 		&Token{},
 		&User{},
+		&UserIPRecord{},
+		&UserBanBatch{},
 		&AuthFlow{},
 		&AgentRebateGroup{},
 		&AgentProfile{},
