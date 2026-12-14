@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -110,7 +111,7 @@ func seedBenchData(db *gorm.DB) (*datasetCounts, error) {
 	)
 
 	users := newInsertBuffer(db, "users",
-		"id", "username", "password", "display_name", "role", "status", "quota",
+		"id", "username", "password", "display_name", "email", "role", "status", "quota",
 		"created_at", "inviter_id", "aff_code", "last_ip", "last_ip_at")
 	for u := 1; u <= userCount; u++ {
 		// Every 500-user block links to its first user as the inviter, giving
@@ -132,6 +133,9 @@ func seedBenchData(db *gorm.DB) (*datasetCounts, error) {
 			fmt.Sprintf("u%05d", u),
 			"bench-password",
 			"bench",
+			// Risk queries scan email/display_name/last_ip into plain Go
+			// strings, so these columns must hold "" rather than NULL.
+			"",
 			common.RoleCommonUser,
 			status,
 			((u-1)%1001)*1000,
@@ -404,7 +408,7 @@ func runCacheBench(name string, fn func() error) cacheResult {
 	return cacheResult{name: name, cold: cold, hotTotal: hotTotal, hotAvg: hotTotal / benchCacheHotRuns}
 }
 
-func renderCacheTable(results []cacheResult, concurrentCold time.Duration, concurrentErrors int) string {
+func renderCacheTable(results []cacheResult, concurrentCold time.Duration, concurrentErrors int, concurrentQueries int64) string {
 	var b strings.Builder
 	b.WriteString("| 接口 | 冷 (ms) | 热 40 次总耗时 (ms) | 热均 (ms) | 结果 |\n")
 	b.WriteString("| --- | ---: | ---: | ---: | --- |\n")
@@ -425,6 +429,8 @@ func renderCacheTable(results []cacheResult, concurrentCold time.Duration, concu
 	}
 	fmt.Fprintf(&b, "| `%d 路并发同一 shared IP 页 (冷启动)` | %s | - | - | %s |\n",
 		benchConcurrency, warnCell(concurrentCold), concurrentStatus(concurrentErrors))
+	fmt.Fprintf(&b, "\n并发窗内执行 SQL 数：%d（singleflight 生效时应远小于 %d 次加载的查询总量）。\n",
+		concurrentQueries, benchConcurrency)
 	return b.String()
 }
 
@@ -433,6 +439,18 @@ func concurrentStatus(errorCount int) string {
 		return fmt.Sprintf("ERROR: %d requests failed", errorCount)
 	}
 	return "OK"
+}
+
+// registerQueryCounter counts executed SQL queries so the concurrent burst can
+// show that singleflight collapsed 32 identical cache misses into one loader.
+func registerQueryCounter(db *gorm.DB) *atomic.Int64 {
+	counter := &atomic.Int64{}
+	if err := db.Callback().Query().Before("gorm:query").Register("bench:query_counter", func(*gorm.DB) {
+		counter.Add(1)
+	}); err != nil {
+		fmt.Fprintf(os.Stderr, "warn: register query counter failed: %v\n", err)
+	}
+	return counter
 }
 
 // dropBenchDatabase removes the benchmark database. Connections of the bench
@@ -620,6 +638,8 @@ func run() error {
 	}
 
 	service.InvalidateRiskControlCache()
+	queryCounter := registerQueryCounter(db)
+	queriesBefore := queryCounter.Load()
 	concurrentErrors := make([]error, benchConcurrency)
 	var wg sync.WaitGroup
 	concurrentStart := time.Now()
@@ -630,13 +650,15 @@ func run() error {
 	}
 	wg.Wait()
 	concurrentCold := time.Since(concurrentStart)
+	concurrentQueries := queryCounter.Load() - queriesBefore
 	failedConcurrent := 0
 	for _, err := range concurrentErrors {
 		if err != nil {
 			failedConcurrent++
 		}
 	}
-	fmt.Fprintf(os.Stderr, "cache concurrent shared page: wall=%s errors=%d\n", concurrentCold, failedConcurrent)
+	fmt.Fprintf(os.Stderr, "cache concurrent shared page: wall=%s queries=%d errors=%d\n",
+		concurrentCold, concurrentQueries, failedConcurrent)
 
 	var report strings.Builder
 	report.WriteString("# Risk Control MySQL Bench\n\n")
@@ -650,7 +672,7 @@ func run() error {
 	report.WriteString("## Model queries\n\n")
 	report.WriteString(renderBenchTable(benchResults))
 	report.WriteString("\n## Service cache layer\n\n")
-	report.WriteString(renderCacheTable(cacheResults, concurrentCold, failedConcurrent))
+	report.WriteString(renderCacheTable(cacheResults, concurrentCold, failedConcurrent, concurrentQueries))
 
 	output := report.String()
 	fmt.Print(output)
