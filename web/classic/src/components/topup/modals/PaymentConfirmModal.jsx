@@ -39,6 +39,7 @@ const PaymentConfirmModal = ({
   // 新增：用于显示折扣明细
   amountNumber,
   discountRate,
+  onAfterClose,
 }) => {
   const hasDiscount =
     discountRate && discountRate > 0 && discountRate < 1 && amountNumber > 0;
@@ -55,6 +56,7 @@ const PaymentConfirmModal = ({
       visible={open}
       onOk={onlineTopUp}
       onCancel={handleCancel}
+      afterClose={onAfterClose}
       maskClosable={false}
       size='small'
       centered

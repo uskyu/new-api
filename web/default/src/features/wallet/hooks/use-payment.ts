@@ -30,8 +30,10 @@ import {
 import {
   isStripePayment,
   isWaffoPancakePayment,
+  isWeChatBrowser,
   submitPaymentForm,
 } from '../lib'
+import type { EpayQrPaymentData } from '../types'
 
 // ============================================================================
 // Payment Hook
@@ -41,6 +43,7 @@ export function usePayment() {
   const [amount, setAmount] = useState<number>(0)
   const [calculating, setCalculating] = useState(false)
   const [processing, setProcessing] = useState(false)
+  const [qrPayment, setQrPayment] = useState<EpayQrPaymentData | null>(null)
 
   // Calculate payment amount
   const calculatePaymentAmount = useCallback(
@@ -80,6 +83,7 @@ export function usePayment() {
     async (topupAmount: number, paymentType: string) => {
       try {
         setProcessing(true)
+        setQrPayment(null)
 
         const isStripe = isStripePayment(paymentType)
         const amount = Math.floor(topupAmount)
@@ -108,6 +112,32 @@ export function usePayment() {
 
         // Handle non-Stripe payment
         if (!isStripe && response.data) {
+          const qrData = response.data as unknown as Partial<EpayQrPaymentData>
+          if (
+            qrData.mode === 'qrcode' &&
+            typeof qrData.qrcode === 'string' &&
+            qrData.qrcode
+          ) {
+            const target = qrData.qrcode
+            if (isWeChatBrowser()) {
+              // Inside WeChat, opening the QR-code link directly is the only
+              // usable flow (the same device cannot scan its own screen).
+              window.location.assign(target)
+              toast.success(
+                i18next.t('Redirecting to WeChat payment...')
+              )
+              return true
+            }
+            setQrPayment({
+              mode: 'qrcode',
+              trade_no:
+                typeof qrData.trade_no === 'string' ? qrData.trade_no : '',
+              qrcode: qrData.qrcode,
+              payurl: qrData.payurl,
+            })
+            return true
+          }
+
           const url = (response as unknown as { url?: string }).url
           if (url) {
             submitPaymentForm(url, response.data)
@@ -131,8 +161,10 @@ export function usePayment() {
     amount,
     calculating,
     processing,
+    qrPayment,
     calculatePaymentAmount,
     processPayment,
     setAmount,
+    setQrPayment,
   }
 }

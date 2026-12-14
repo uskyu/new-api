@@ -39,6 +39,15 @@ function isSafariBrowser(): boolean {
 }
 
 /**
+ * Check if the page is running inside the WeChat in-app browser.
+ * Inside WeChat a QR code cannot be scanned by the same device, so the
+ * payment link must be opened directly instead.
+ */
+export function isWeChatBrowser(): boolean {
+  return /MicroMessenger/i.test(navigator.userAgent)
+}
+
+/**
  * Submit payment form (for non-Stripe payments)
  */
 export function submitPaymentForm(

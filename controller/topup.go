@@ -227,7 +227,7 @@ func RequestEpay(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "当前管理员未配置支付信息"})
 		return
 	}
-	uri, params, err := client.Purchase(&epay.PurchaseArgs{
+	purchaseArgs := &epay.PurchaseArgs{
 		Type:           req.PaymentMethod,
 		ServiceTradeNo: tradeNo,
 		Name:           fmt.Sprintf("TUC%d", req.Amount),
@@ -235,7 +235,19 @@ func RequestEpay(c *gin.Context) {
 		Device:         epay.PC,
 		NotifyUrl:      notifyUrl,
 		ReturnUrl:      returnUrl,
-	})
+	}
+	var (
+		uri       string
+		params    map[string]string
+		mapiOrder *epayMapiOrder
+	)
+	if strings.EqualFold(req.PaymentMethod, "wxpay") {
+		// 微信支付走 mapi.php 统一下单，返回二维码链接供前端自行渲染扫码窗口，
+		// 避免把用户重定向到七相支付的收银台页面。
+		mapiOrder, err = requestEpayMapiOrder(c.Request.Context(), client, purchaseArgs, c.ClientIP())
+	} else {
+		uri, params, err = client.Purchase(purchaseArgs)
+	}
 	if err != nil {
 		logger.LogError(c.Request.Context(), fmt.Sprintf("易支付 拉起支付失败 user_id=%d trade_no=%s payment_method=%s amount=%d error=%q", id, tradeNo, req.PaymentMethod, req.Amount, err.Error()))
 		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "拉起支付失败"})
@@ -261,6 +273,19 @@ func RequestEpay(c *gin.Context) {
 	if err != nil {
 		logger.LogError(c.Request.Context(), fmt.Sprintf("易支付 创建充值订单失败 user_id=%d trade_no=%s payment_method=%s amount=%d error=%q", id, tradeNo, req.PaymentMethod, req.Amount, err.Error()))
 		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "创建订单失败"})
+		return
+	}
+	if mapiOrder != nil {
+		logger.LogInfo(c.Request.Context(), fmt.Sprintf("易支付 二维码订单创建成功 user_id=%d trade_no=%s gateway_trade_no=%s payment_method=%s amount=%d money=%.2f", id, tradeNo, mapiOrder.TradeNo, req.PaymentMethod, req.Amount, payMoney))
+		c.JSON(http.StatusOK, gin.H{
+			"message": "success",
+			"data": gin.H{
+				"mode":     "qrcode",
+				"trade_no": tradeNo,
+				"qrcode":   mapiOrder.QRCode,
+				"payurl":   mapiOrder.PayURL,
+			},
+		})
 		return
 	}
 	logger.LogInfo(c.Request.Context(), fmt.Sprintf("易支付 充值订单创建成功 user_id=%d trade_no=%s payment_method=%s amount=%d money=%.2f uri=%q params=%q", id, tradeNo, req.PaymentMethod, req.Amount, payMoney, uri, common.GetJsonString(params)))

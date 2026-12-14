@@ -38,6 +38,7 @@ import RechargeCard from './RechargeCard';
 import InvitationCard from './InvitationCard';
 import TransferModal from './modals/TransferModal';
 import PaymentConfirmModal from './modals/PaymentConfirmModal';
+import QrCodePaymentModal from './modals/QrCodePaymentModal';
 import TopupHistoryModal from './modals/TopupHistoryModal';
 
 // Reject non-navigable schemes (e.g. javascript:, data:) and relative URLs.
@@ -55,6 +56,11 @@ function isSafeHttpCheckoutUrl(value) {
   } catch {
     return false;
   }
+}
+
+// 微信内置浏览器无法扫描自己屏幕上的二维码，应直接打开支付链接。
+function isWeChatBrowser() {
+  return /MicroMessenger/i.test(navigator.userAgent);
 }
 
 const TopUp = () => {
@@ -100,8 +106,55 @@ const TopUp = () => {
   const [paymentLoading, setPaymentLoading] = useState(false);
   const [confirmLoading, setConfirmLoading] = useState(false);
   const [payMethods, setPayMethods] = useState([]);
+  const [qrPayment, setQrPayment] = useState(null);
+  const pendingQrRef = useRef(null);
 
   const affFetchedRef = useRef(false);
+
+  // 二维码弹窗打开后轮询订单状态，支付成功后自动关闭并刷新余额。
+  useEffect(() => {
+    if (!qrPayment?.trade_no) {
+      return undefined;
+    }
+    let cancelled = false;
+    let attempts = 0;
+    const timer = window.setInterval(async () => {
+      attempts += 1;
+      if (attempts > 100) {
+        window.clearInterval(timer);
+        return;
+      }
+      try {
+        const res = await API.get(
+          `/api/user/topup/self?p=1&page_size=10&keyword=${encodeURIComponent(
+            qrPayment.trade_no,
+          )}`,
+        );
+        if (cancelled) {
+          return;
+        }
+        const items = res.data?.data?.items || [];
+        const record = items.find(
+          (item) => item.trade_no === qrPayment.trade_no,
+        );
+        if (record?.status === 'success') {
+          window.clearInterval(timer);
+          setQrPayment(null);
+          showSuccess(t('支付成功'));
+          const userRes = await API.get('/api/user/self');
+          if (userRes.data?.success) {
+            userDispatch({ type: 'login', payload: userRes.data.data });
+          }
+        }
+      } catch {
+        // 单次轮询失败不提示，下个周期继续。
+      }
+    }, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [qrPayment, t, userDispatch]);
 
   // 邀请相关状态
   const [affLink, setAffLink] = useState('');
@@ -312,6 +365,22 @@ const TopUp = () => {
           if (payWay === 'stripe') {
             // Stripe 支付回调处理
             window.open(data.pay_link, '_blank');
+          } else if (
+            data &&
+            data.mode === 'qrcode' &&
+            typeof data.qrcode === 'string' &&
+            data.qrcode
+          ) {
+            // 微信支付：后端已返回二维码链接，前端自行渲染扫码窗口。
+            if (isWeChatBrowser()) {
+              // 微信内无法扫描当前屏幕，直接打开支付链接。
+              window.location.assign(data.qrcode);
+            } else {
+              pendingQrRef.current = {
+                qrcode: data.qrcode,
+                trade_no: data.trade_no,
+              };
+            }
           } else {
             // 普通支付表单提交
             let params = data;
@@ -932,6 +1001,20 @@ const TopUp = () => {
         payMethods={confirmPayMethods}
         amountNumber={amount}
         discountRate={topupInfo?.discount?.[topUpCount] || 1.0}
+        onAfterClose={() => {
+          if (pendingQrRef.current) {
+            setQrPayment(pendingQrRef.current);
+            pendingQrRef.current = null;
+          }
+        }}
+      />
+
+      <QrCodePaymentModal
+        t={t}
+        open={!!qrPayment}
+        onClose={() => setQrPayment(null)}
+        qrcode={qrPayment?.qrcode || ''}
+        amountText={renderAmount()}
       />
 
       {/* 充值账单模态框 */}

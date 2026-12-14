@@ -18,13 +18,16 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import { getSelf } from '@/lib/api'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { SectionPageLayout } from '@/components/layout'
+import { getUserBillingHistory } from './api'
 import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
 import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
 import { CreemConfirmDialog } from './components/dialogs/creem-confirm-dialog'
+import { EpayQrCodeDialog } from './components/dialogs/epay-qr-code-dialog'
 import { PaymentConfirmDialog } from './components/dialogs/payment-confirm-dialog'
 import { TransferDialog } from './components/dialogs/transfer-dialog'
 import { RechargeFormCard } from './components/recharge-form-card'
@@ -88,8 +91,10 @@ export function Wallet(props: WalletProps) {
     amount: paymentAmount,
     calculating,
     processing,
+    qrPayment,
     calculatePaymentAmount,
     processPayment,
+    setQrPayment,
   } = usePayment()
   const {
     affiliateLink,
@@ -122,6 +127,44 @@ export function Wallet(props: WalletProps) {
   useEffect(() => {
     fetchUser()
   }, [fetchUser])
+
+  // Poll the pending order while the QR-code dialog is open so the balance
+  // updates as soon as the gateway callback succeeds.
+  useEffect(() => {
+    if (!qrPayment?.trade_no) return
+    let attempts = 0
+    let cancelled = false
+    const timer = window.setInterval(async () => {
+      attempts += 1
+      if (attempts > 100) {
+        window.clearInterval(timer)
+        return
+      }
+      try {
+        const response = await getUserBillingHistory(
+          1,
+          10,
+          qrPayment.trade_no
+        )
+        if (cancelled) return
+        const record = response.data?.items?.find(
+          (item) => item.trade_no === qrPayment.trade_no
+        )
+        if (record?.status === 'success') {
+          window.clearInterval(timer)
+          toast.success(t('Payment successful'))
+          setQrPayment(null)
+          await fetchUser()
+        }
+      } catch {
+        // Transient polling failures are ignored; the next tick retries.
+      }
+    }, 3000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [qrPayment, fetchUser, setQrPayment, t])
 
   useEffect(() => {
     if (props.initialShowHistory) {
@@ -338,6 +381,16 @@ export function Wallet(props: WalletProps) {
         processing={processing || pancakeProcessing}
         discountRate={getDiscountRate()}
         usdExchangeRate={effectiveUsdExchangeRate}
+      />
+
+      <EpayQrCodeDialog
+        open={!!qrPayment}
+        onOpenChange={(open) => {
+          if (!open) setQrPayment(null)
+        }}
+        payment={qrPayment}
+        amount={paymentAmount}
+        paymentMethod={selectedPaymentMethod}
       />
 
       <TransferDialog

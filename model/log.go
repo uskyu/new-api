@@ -506,11 +506,11 @@ func GetAllLogsFiltered(filter LogQueryFilter, startIdx int, num int) (logs []*L
 const logSearchCountLimit = 10000
 
 func GetUserLogs(userId int, logType int, startTimestamp int64, endTimestamp int64, modelName string, tokenName string, startIdx int, num int, group string, requestId string, upstreamRequestId string) (logs []*Log, total int64, err error) {
-	var tx *gorm.DB
-	if logType == LogTypeUnknown {
-		tx = LOG_DB.Where("logs.user_id = ?", userId)
-	} else {
-		tx = LOG_DB.Where("logs.user_id = ? and logs.type = ?", userId, logType)
+	// 登录审计日志仅管理员可见：用户自助日志接口始终排除 LogTypeLogin，
+	// 即使显式传入 type=7 也返回空结果，避免普通用户看到“登录成功”等记录。
+	var tx *gorm.DB = LOG_DB.Where("logs.user_id = ?", userId).Where("logs.type <> ?", LogTypeLogin)
+	if logType != LogTypeUnknown {
+		tx = tx.Where("logs.type = ?", logType)
 	}
 
 	if tx, err = applyExplicitLogTextFilter(tx, "logs.model_name", modelName); err != nil {

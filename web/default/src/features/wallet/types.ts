@@ -38,6 +38,17 @@ export type AmountResponse = ApiResponse<string>
 export type PaymentResponse = ApiResponse<Record<string, unknown>> & {
   url?: string
 }
+
+/**
+ * EPAY mapi.php unified-order response for the QR-code payment flow.
+ * `mode` distinguishes it from the legacy submit.php form parameters.
+ */
+export interface EpayQrPaymentData {
+  mode: 'qrcode'
+  trade_no: string
+  qrcode: string
+  payurl?: string
+}
 export type StripePaymentResponse = ApiResponse<{ pay_link: string }>
 export type AffiliateCodeResponse = ApiResponse<string>
 export type AffiliateTransferResponse = ApiResponse
