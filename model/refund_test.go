@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -163,7 +164,7 @@ func TestPreviewRefundFiltersAndRequiresExplicitWallet(t *testing.T) {
 	require.Equal(t, 1, preview.ByChannel[1].Items)
 	require.Equal(t, 1, preview.ByModel["wanted"].Items)
 
-	options, err := GetRefundOptions(1000, 1000)
+	options, err := GetRefundOptions(context.Background(), 1000, 1000)
 	require.NoError(t, err)
 	require.Len(t, options.Channels, 2)
 	require.Equal(t, []string{"other", "wanted"}, options.Models)
@@ -251,6 +252,12 @@ func TestRefundPreviewScansMoreThanOneThousandLogs(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1001, preview.MatchedItems)
 	require.Equal(t, int64(1001), preview.RefundQuota)
+
+	options, err := GetRefundOptions(context.Background(), 1000, 1000)
+	require.NoError(t, err)
+	require.Len(t, options.Channels, 1)
+	require.Equal(t, 1, options.Channels[0].Id)
+	require.Equal(t, []string{"m"}, options.Models)
 }
 
 func TestRefundWorkerResumesWithoutCreditingCompletedItemsTwice(t *testing.T) {

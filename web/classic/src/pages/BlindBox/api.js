@@ -98,10 +98,14 @@ export async function getMyBlindBoxOrders(page = 1, pageSize = 20) {
   };
 }
 
+const readString = (value) => (typeof value === 'string' ? value.trim() : '');
+
 /**
- * 购买盲盒（易支付）
+ * 购买盲盒（易支付 / 微信扫码）
  * POST /api/blind-box/purchase
- * 返回 { data: 支付参数, url: 支付地址, trade_no: 订单号 }
+ * - 微信扫码：{ message: "success", data: { mode: "qrcode", trade_no, qrcode, payurl }, trade_no }
+ * - 易支付：{ message: "success", data: 支付参数, url: 支付地址, trade_no: 订单号 }
+ * 统一返回 qrcode / legacy 两种结构之一。
  */
 export async function purchaseBlindBox(boxId, paymentMethod) {
   const body = await request({
@@ -113,21 +117,42 @@ export async function purchaseBlindBox(boxId, paymentMethod) {
     },
   });
 
-  const params = body?.data;
-  const url = body?.url;
+  const data = body?.data;
+  const topLevelTradeNo = readString(body?.trade_no);
+  const invalidResponse = () => {
+    const message = readString(body?.message);
+    throw new Error(
+      message && message !== 'success' ? message : '拉起支付失败',
+    );
+  };
+
   if (
-    !url ||
-    typeof url !== 'string' ||
-    !params ||
-    typeof params !== 'object'
+    data &&
+    typeof data === 'object' &&
+    !Array.isArray(data) &&
+    data.mode === 'qrcode'
   ) {
-    throw new Error(body?.message || '拉起支付失败');
+    const qrcode = readString(data.qrcode);
+    if (!qrcode) {
+      invalidResponse();
+    }
+    return {
+      mode: 'qrcode',
+      qrcode,
+      payurl: readString(data.payurl),
+      tradeNo: topLevelTradeNo || readString(data.trade_no),
+    };
+  }
+
+  const url = readString(body?.url);
+  if (!url || !data || typeof data !== 'object' || Array.isArray(data)) {
+    invalidResponse();
   }
 
   return {
     url,
-    params,
-    tradeNo: typeof body?.trade_no === 'string' ? body.trade_no : '',
+    params: data,
+    tradeNo: topLevelTradeNo,
   };
 }
 

@@ -3092,6 +3092,8 @@
     "请为渠道命名": "Veuillez nommer le canal",
     "请使用 Project 为 io.cloud 的密钥": "Please use a key with Project set to io.cloud",
     "请使用微信扫一扫完成支付": "Scannez le code QR avec WeChat pour finaliser votre paiement",
+    "手机端用户请截图此二维码保存到手机打开微信扫相册二维码支付": "Utilisateurs mobiles : capturez ce code QR, enregistrez-le sur votre téléphone, puis scannez-le depuis l'album WeChat.",
+    "二维码获取失败，请关闭后重试": "Échec du chargement du code QR. Veuillez fermer et réessayer.",
     "请先勾选需要批量设置的模型": "Veuillez d'abord sélectionner les modèles à configurer en lot",
     "请先在设置中启用图片功能": "Veuillez d'abord activer la fonction image dans les paramètres",
     "请先填写 API Key": "Please fill in API Key first",

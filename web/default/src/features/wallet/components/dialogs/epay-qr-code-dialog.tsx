@@ -18,13 +18,11 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { QRCodeSVG } from 'qrcode.react'
 import { useTranslation } from 'react-i18next'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/dialog'
 import { formatCurrency, getPaymentIcon } from '../../lib'
-import type {
-  EpayQrPaymentData,
-  PaymentMethod,
-} from '../../types'
+import type { EpayQrPaymentData, PaymentMethod } from '../../types'
 
 interface EpayQrCodeDialogProps {
   open: boolean
@@ -42,15 +40,24 @@ export function EpayQrCodeDialog({
   paymentMethod,
 }: EpayQrCodeDialogProps) {
   const { t } = useTranslation()
+  const isMobile = useIsMobile()
 
   if (!payment) return null
+
+  const hasQrCode = payment.qrcode.trim().length > 0
 
   return (
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
       title={t('WeChat QR Code Payment')}
-      description={t('Scan the QR code with WeChat to complete your payment')}
+      description={
+        isMobile
+          ? t(
+              'Mobile users: screenshot this QR code, save it to your phone, then scan it from your WeChat album.'
+            )
+          : t('Scan the QR code with WeChat to complete your payment')
+      }
       contentClassName='max-sm:w-[calc(100vw-1.5rem)] sm:max-w-sm'
       bodyClassName='space-y-4'
       footer={
@@ -68,14 +75,25 @@ export function EpayQrCodeDialog({
         <span className='text-xl font-semibold'>{formatCurrency(amount)}</span>
       </div>
 
-      <div className='flex flex-col items-center gap-3 rounded-lg bg-white p-4'>
-        <QRCodeSVG
-          value={payment.qrcode}
-          size={220}
-          level='M'
-          marginSize={2}
-          className='h-auto max-w-full'
-        />
+      <div
+        className='flex flex-col items-center gap-3 rounded-lg bg-white p-4'
+        style={{ backgroundColor: '#fff', colorScheme: 'light' }}
+      >
+        {hasQrCode ? (
+          <QRCodeSVG
+            value={payment.qrcode}
+            size={220}
+            level='M'
+            marginSize={2}
+            fgColor='#000000'
+            bgColor='#FFFFFF'
+            className='h-auto max-w-full'
+          />
+        ) : (
+          <p className='text-center text-sm text-red-600'>
+            {t('Failed to load the QR code. Please close and try again.')}
+          </p>
+        )}
         {paymentMethod && (
           <div className='flex items-center gap-2 text-sm text-slate-600'>
             {getPaymentIcon(

@@ -29,6 +29,7 @@ import {
   copy,
   getQuotaPerUnit,
 } from '../../helpers';
+import { isWeChatBrowser } from '../../helpers/browser';
 import { Modal, Toast } from '@douyinfe/semi-ui';
 import { useTranslation } from 'react-i18next';
 import { UserContext } from '../../context/User';
@@ -56,11 +57,6 @@ function isSafeHttpCheckoutUrl(value) {
   } catch {
     return false;
   }
-}
-
-// 微信内置浏览器无法扫描自己屏幕上的二维码，应直接打开支付链接。
-function isWeChatBrowser() {
-  return /MicroMessenger/i.test(navigator.userAgent);
 }
 
 const TopUp = () => {

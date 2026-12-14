@@ -27,7 +27,7 @@ func GetRefundOptions(c *gin.Context) {
 		common.ApiError(c, errors.New("start_time and end_time are required"))
 		return
 	}
-	data, err := model.GetRefundOptions(start, end)
+	data, err := model.GetRefundOptions(c.Request.Context(), start, end)
 	if err != nil {
 		common.ApiError(c, err)
 		return

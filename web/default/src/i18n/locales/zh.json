@@ -3669,6 +3669,8 @@
     "Scan the QR code to follow the official account and reply with “验证码” to receive your verification code.": "扫描二维码关注官方账号，回复“验证码”以接收您的验证码。",
     "Scan the QR code with WeChat to bind your account": "使用微信扫描二维码绑定您的账户",
     "Scan the QR code with WeChat to complete your payment": "请使用微信扫一扫完成支付",
+    "Mobile users: screenshot this QR code, save it to your phone, then scan it from your WeChat album.": "手机端用户请截图此二维码保存到手机打开微信扫相册二维码支付",
+    "Failed to load the QR code. Please close and try again.": "二维码获取失败，请关闭后重试",
     "Scan this QR code with your authenticator app (Google Authenticator, Microsoft Authenticator, etc.)": "使用您的身份验证器应用（Google Authenticator、Microsoft Authenticator 等）扫描此二维码",
     "Scanned Records": "扫描记录",
     "Scenario Templates": "场景模板",

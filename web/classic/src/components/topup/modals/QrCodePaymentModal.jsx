@@ -21,6 +21,7 @@ import React from 'react';
 import { Modal, Typography, Button } from '@douyinfe/semi-ui';
 import { QRCodeSVG } from 'qrcode.react';
 import { SiWechat } from 'react-icons/si';
+import { useIsMobile } from '../../../hooks/common/useIsMobile';
 
 const { Text } = Typography;
 
@@ -31,6 +32,8 @@ const QrCodePaymentModal = ({
   qrcode,
   amountText,
 }) => {
+  const isMobile = useIsMobile();
+
   return (
     <Modal
       title={
@@ -51,15 +54,33 @@ const QrCodePaymentModal = ({
       }
     >
       <div className='flex flex-col items-center gap-3'>
-        <Text type='secondary'>{t('请使用微信扫一扫完成支付')}</Text>
+        <Text type='secondary' style={{ textAlign: 'center' }}>
+          {isMobile
+            ? t(
+                '手机端用户请截图此二维码保存到手机打开微信扫相册二维码支付',
+              )
+            : t('请使用微信扫一扫完成支付')}
+        </Text>
         <div
           style={{
             background: '#fff',
             padding: 16,
             borderRadius: 12,
+            colorScheme: 'light',
           }}
         >
-          <QRCodeSVG value={qrcode} size={220} level='M' marginSize={2} />
+          {qrcode ? (
+            <QRCodeSVG
+              value={qrcode}
+              size={220}
+              level='M'
+              marginSize={2}
+              fgColor='#000000'
+              bgColor='#FFFFFF'
+            />
+          ) : (
+            <Text type='danger'>{t('二维码获取失败，请关闭后重试')}</Text>
+          )}
         </div>
         {amountText ? (
           <div className='flex items-center gap-2'>

@@ -31,6 +31,9 @@ const request = async (config) => {
   try {
     return unwrap(await API.request({ ...config, skipErrorHandler: true }));
   } catch (error) {
+    if (error?.name === 'AbortError' || error?.code === 'ERR_CANCELED') {
+      throw error;
+    }
     const message =
       error?.response?.data?.message ||
       error?.response?.data?.error ||
@@ -40,11 +43,12 @@ const request = async (config) => {
   }
 };
 
-export const getRefundOptions = (startTime, endTime) =>
+export const getRefundOptions = (startTime, endTime, signal) =>
   request({
     method: 'GET',
     url: '/api/refund/admin/options',
     params: { start_time: startTime, end_time: endTime },
+    signal,
   });
 
 export const previewRefund = (payload) =>

@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Banner,
   Button,
@@ -150,6 +150,7 @@ export default function QuickRefund() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState('');
   const [detailItemPage, setDetailItemPage] = useState(1);
+  const optionsRequestRef = useRef(null);
 
   const payload = useMemo(
     () => ({
@@ -203,10 +204,15 @@ export default function QuickRefund() {
       setOptionsError(t('请选择有效的开始和结束时间'));
       return;
     }
+    if (optionsRequestRef.current) {
+      optionsRequestRef.current.abort();
+    }
+    const controller = new AbortController();
+    optionsRequestRef.current = controller;
     setOptionsLoading(true);
     setOptionsError('');
     try {
-      const data = await getRefundOptions(start, end);
+      const data = await getRefundOptions(start, end, controller.signal);
       const next = data || { channels: [], models: [] };
       setOptions(next);
       const validChannelIds = new Set(
@@ -220,12 +226,31 @@ export default function QuickRefund() {
         current.filter((name) => validModels.has(name)),
       );
     } catch (error) {
+      if (
+        error?.name === 'AbortError' ||
+        error?.code === 'ERR_CANCELED' ||
+        controller.signal.aborted
+      ) {
+        return;
+      }
       setOptions({ channels: [], models: [] });
       setOptionsError(error.message);
     } finally {
-      setOptionsLoading(false);
+      if (optionsRequestRef.current === controller) {
+        optionsRequestRef.current = null;
+        setOptionsLoading(false);
+      }
     }
   }, [dateRange, t]);
+
+  useEffect(
+    () => () => {
+      if (optionsRequestRef.current) {
+        optionsRequestRef.current.abort();
+      }
+    },
+    [],
+  );
 
   const loadHistory = useCallback(
     async (page = historyPage) => {
@@ -428,8 +453,7 @@ export default function QuickRefund() {
           />
         ) : null}
 
-        <Spin spinning={optionsLoading}>
-          <div className='grid grid-cols-1 gap-4 lg:grid-cols-2'>
+        <div className='grid grid-cols-1 gap-4 lg:grid-cols-2'>
             <div className='lg:col-span-2'>
               <Text strong>{t('时间范围')}</Text>
               <DatePicker
@@ -577,7 +601,6 @@ export default function QuickRefund() {
               {t('未选择模型时，将匹配所选渠道下的全部模型。')}
             </Text>
           </div>
-        </Spin>
       </Card>
 
       <Card>

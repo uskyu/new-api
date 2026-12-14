@@ -3669,6 +3669,8 @@
     "Scan the QR code to follow the official account and reply with “验证码” to receive your verification code.": "Quét mã QR để theo dõi tài khoản chính thức, trả lời « 验证码 » để nhận mã xác minh.",
     "Scan the QR code with WeChat to bind your account": "Quét mã QR bằng WeChat để liên kết tài khoản của bạn",
     "Scan the QR code with WeChat to complete your payment": "Quét mã QR bằng WeChat để hoàn tất thanh toán",
+    "Mobile users: screenshot this QR code, save it to your phone, then scan it from your WeChat album.": "Người dùng di động: chụp màn hình mã QR này, lưu vào điện thoại rồi quét từ album WeChat.",
+    "Failed to load the QR code. Please close and try again.": "Không lấy được mã QR. Vui lòng đóng và thử lại.",
     "Scan this QR code with your authenticator app (Google Authenticator, Microsoft Authenticator, etc.)": "Quét mã QR này bằng ứng dụng xác thực của bạn (Google Authenticator, Microsoft Authenticator, v.v.)",
     "Scanned Records": "Bản ghi đã quét",
     "Scenario Templates": "Mẫu kịch bản",

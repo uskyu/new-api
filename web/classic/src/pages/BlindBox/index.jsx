@@ -34,7 +34,9 @@ import { Gift } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { UserContext } from '../../context/User';
 import { API, showError, showWarning } from '../../helpers';
+import { isWeChatBrowser } from '../../helpers/browser';
 import { useIsMobile } from '../../hooks/common/useIsMobile';
+import QrCodePaymentModal from '../../components/topup/modals/QrCodePaymentModal';
 import {
   getBlindBoxList,
   getEpayPaymentMethods,
@@ -45,12 +47,15 @@ import BlindBoxCard from './components/BlindBoxCard';
 import PurchaseModal from './components/PurchaseModal';
 import RewardModal from './components/RewardModal';
 import OrdersTable from './components/OrdersTable';
+import { formatPrice } from './components/format';
 
 const { Text, Title } = Typography;
 
 const TRADE_NO_STORAGE_KEY = 'blind_box_pending_trade_no';
 const POLL_INTERVAL_MS = 2500;
 const POLL_MAX_ATTEMPTS = 13;
+// QR payment keeps the page open; allow enough time for scan + gateway callback.
+const QR_POLL_MAX_ATTEMPTS = 120;
 const ORDERS_DEFAULT_PAGE_SIZE = 10;
 
 // 只允许 http/https 的支付跳转地址，避免后端配置错误时打开危险协议；
@@ -119,6 +124,8 @@ const BlindBox = () => {
   const [payMethod, setPayMethod] = useState('alipay');
   const [purchasing, setPurchasing] = useState(false);
   const [reward, setReward] = useState(null);
+  // 微信扫码支付弹窗：{ qrcode, payurl, trade_no, amountText }
+  const [qrPayment, setQrPayment] = useState(null);
 
   const [orders, setOrders] = useState([]);
   const [ordersTotal, setOrdersTotal] = useState(0);
@@ -242,9 +249,12 @@ const BlindBox = () => {
     };
   }, [page, pageSize, ordersRefreshToken, t]);
 
-  // 支付回跳开奖轮询：2.5 秒一次，最多约 30 秒；组件卸载时清理定时器
+  // 支付回跳/扫码开奖轮询：2.5 秒一次，最多约 30 秒；
+  // 订单号来自当前扫码弹窗或支付跳转前写入的 localStorage。
+  // 组件卸载、弹窗关闭或切换订单时取消定时器。
   useEffect(() => {
-    const tradeNo = localStorage.getItem(TRADE_NO_STORAGE_KEY);
+    const pendingTradeNo = localStorage.getItem(TRADE_NO_STORAGE_KEY);
+    const tradeNo = qrPayment?.trade_no || pendingTradeNo;
     if (!tradeNo) {
       return undefined;
     }
@@ -252,6 +262,14 @@ const BlindBox = () => {
     let cancelled = false;
     let attempts = 0;
     let timerId = null;
+    const maxAttempts = qrPayment?.trade_no
+      ? QR_POLL_MAX_ATTEMPTS
+      : POLL_MAX_ATTEMPTS;
+
+    const stopPolling = () => {
+      localStorage.removeItem(TRADE_NO_STORAGE_KEY);
+      setQrPayment(null);
+    };
 
     const poll = async () => {
       if (cancelled) return;
@@ -264,17 +282,17 @@ const BlindBox = () => {
           (item) => item.trade_no === tradeNo,
         );
         if (order?.status === 'success') {
-          localStorage.removeItem(TRADE_NO_STORAGE_KEY);
+          stopPolling();
           handleRewardFound(order);
           return;
         }
         if (order?.status === 'failed') {
-          localStorage.removeItem(TRADE_NO_STORAGE_KEY);
+          stopPolling();
           showError(t('盲盒订单支付失败，请重新购买'));
           return;
         }
         if (order?.status === 'expired') {
-          localStorage.removeItem(TRADE_NO_STORAGE_KEY);
+          stopPolling();
           showWarning(t('盲盒订单已过期，请重新购买'));
           return;
         }
@@ -282,7 +300,7 @@ const BlindBox = () => {
         // 轮询期间忽略瞬时网络错误，继续重试
       }
 
-      if (cancelled || attempts >= POLL_MAX_ATTEMPTS) {
+      if (cancelled || attempts >= maxAttempts) {
         return;
       }
       timerId = setTimeout(poll, POLL_INTERVAL_MS);
@@ -295,7 +313,7 @@ const BlindBox = () => {
         clearTimeout(timerId);
       }
     };
-  }, [handleRewardFound, t]);
+  }, [qrPayment, handleRewardFound, t]);
 
   const visibleBoxes = useMemo(
     () => (activity.boxes || []).filter((box) => box && box.enabled !== false),
@@ -316,15 +334,44 @@ const BlindBox = () => {
   const handlePurchase = async () => {
     if (!purchaseBox || purchasing) return;
 
+    const currentBox = purchaseBox;
     setPurchasing(true);
     try {
-      const result = await purchaseBlindBox(purchaseBox.id, payMethod);
+      const result = await purchaseBlindBox(currentBox.id, payMethod);
 
-      // 在跳转支付前记录订单号，支付回跳后据此轮询开奖结果
+      // 在跳转支付/打开扫码窗口前记录订单号，支付完成后据此轮询开奖结果
       if (result.tradeNo) {
         localStorage.setItem(TRADE_NO_STORAGE_KEY, result.tradeNo);
       }
 
+      if (result.mode === 'qrcode') {
+        if (isWeChatBrowser()) {
+          // 微信内无法扫描当前屏幕上的二维码，直接打开支付地址；
+          // qrcode 可能是 weixin:// 协议，不可用时回退到 payurl。
+          const checkoutUrl =
+            resolveSafeCheckoutUrl(result.qrcode) ||
+            resolveSafeCheckoutUrl(result.payurl);
+          if (!checkoutUrl) {
+            showError(t('支付跳转地址无效，请联系管理员'));
+            return;
+          }
+          setPurchaseBox(null);
+          window.location.assign(checkoutUrl);
+          return;
+        }
+
+        // 普通浏览器渲染二维码，等待用户扫码支付。
+        setPurchaseBox(null);
+        setQrPayment({
+          qrcode: result.qrcode,
+          payurl: result.payurl,
+          trade_no: result.tradeNo,
+          amountText: formatPrice(currentBox.price),
+        });
+        return;
+      }
+
+      // 易支付：提交表单跳转到支付平台
       const checkoutUrl = resolveSafeCheckoutUrl(result.url);
       if (!checkoutUrl) {
         showError(t('支付跳转地址无效，请联系管理员'));
@@ -482,6 +529,14 @@ const BlindBox = () => {
           onConfirm={handlePurchase}
           onCancel={closePurchase}
           confirmLoading={purchasing}
+        />
+
+        <QrCodePaymentModal
+          t={t}
+          open={Boolean(qrPayment)}
+          onClose={() => setQrPayment(null)}
+          qrcode={qrPayment?.qrcode || ''}
+          amountText={qrPayment?.amountText || ''}
         />
 
         <RewardModal

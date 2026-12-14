@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -25,6 +26,10 @@ const (
 	RefundItemPageSize    = 100
 	RefundItemMaxAttempts = 3
 	RefundMaxRangeSeconds = 7 * 24 * 60 * 60
+	// refundWalletLikePattern is a safe SQL prefilter: every eligible refund
+	// source log contains both the billing_source key and the wallet value.
+	// Rows still go through refundSourceEligible for strict JSON validation.
+	refundWalletLikePattern = "%billing_source%wallet%"
 )
 
 type RefundBatch struct {
@@ -139,11 +144,15 @@ func validateRefundFilter(f RefundFilter) error {
 }
 
 func refundSourceEligible(log *Log) bool {
-	var other map[string]interface{}
-	if common.UnmarshalJsonStr(log.Other, &other) != nil {
+	return refundSourceEligibleOther(log.Other)
+}
+
+func refundSourceEligibleOther(other string) bool {
+	var parsed map[string]interface{}
+	if common.UnmarshalJsonStr(other, &parsed) != nil {
 		return false
 	}
-	source, _ := other["billing_source"].(string)
+	source, _ := parsed["billing_source"].(string)
 	return source == "wallet"
 }
 
@@ -270,7 +279,7 @@ func PreviewRefund(f RefundFilter) (*RefundPreview, error) {
 	return p, nil
 }
 
-func GetRefundOptions(start, end int64) (*RefundOptions, error) {
+func GetRefundOptions(ctx context.Context, start, end int64) (*RefundOptions, error) {
 	if start <= 0 || end <= 0 || start > end {
 		return nil, errors.New("invalid refund time range")
 	}
@@ -279,28 +288,41 @@ func GetRefundOptions(start, end int64) (*RefundOptions, error) {
 	}
 	channelSet := map[int]bool{}
 	modelSet := map[string]bool{}
-	cursor := 0
-	for {
-		var logs []*Log
-		if err := LOG_DB.Where("id > ? AND type = ? AND created_at >= ? AND created_at <= ? AND quota > 0", cursor, LogTypeConsume, start, end).Order("id asc").Limit(RefundScanPageSize).Find(&logs).Error; err != nil {
+
+	// One streaming range scan instead of repeated 200-row pages. Selecting only
+	// the three needed columns keeps the scan light; rows still receive the strict
+	// JSON eligibility check below.
+	rows, err := LOG_DB.WithContext(ctx).
+		Model(&Log{}).
+		Select("channel_id", "model_name", "other").
+		Where("type = ? AND created_at >= ? AND created_at <= ? AND quota > 0 AND other LIKE ?", LogTypeConsume, start, end, refundWalletLikePattern).
+		Rows()
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			channelID int
+			modelName string
+			other     string
+		)
+		if err := rows.Scan(&channelID, &modelName, &other); err != nil {
 			return nil, err
 		}
-		if len(logs) == 0 {
-			break
+		if !refundSourceEligibleOther(other) {
+			continue
 		}
-		cursor = logs[len(logs)-1].Id
-		for _, l := range logs {
-			if refundSourceEligible(l) {
-				channelSet[l.ChannelId] = true
-				if l.ModelName != "" {
-					modelSet[l.ModelName] = true
-				}
-			}
-		}
-		if len(logs) < RefundScanPageSize {
-			break
+		channelSet[channelID] = true
+		if modelName != "" {
+			modelSet[modelName] = true
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
 	ids := make([]int, 0, len(channelSet))
 	for id := range channelSet {
 		ids = append(ids, id)
