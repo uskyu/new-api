@@ -2,6 +2,15 @@ name: Risk Control MySQL Bench
 
 on:
   workflow_dispatch:
+  # workflow_dispatch only resolves on the default branch, so non-default
+  # branches need a narrow push trigger that fires only when the benchmark
+  # itself changes.
+  push:
+    branches:
+      - feat/personal-ai-console-mvp
+    paths:
+      - .github/workflows/risk-bench.yml
+      - scripts/riskbench/**
 
 jobs:
   bench:
