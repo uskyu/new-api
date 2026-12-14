@@ -4300,6 +4300,12 @@
     "该邀请人暂无被邀请用户": "Người mời này chưa có người được mời",
     "降序": "Giảm dần",
     "高危（≥3 且含已封禁）": "Rủi ro cao (>=3 có người bị cấm)",
-    "按用户、同 IP 分组和邀请关系集中查看风险记录，支持批量封禁与解封。": "Xem hồ sơ rủi ro theo người dùng, nhóm IP dùng chung và quan hệ mời; hỗ trợ cấm và bỏ cấm hàng loạt."
+    "按用户、同 IP 分组和邀请关系集中查看风险记录，支持批量封禁与解封。": "Xem hồ sơ rủi ro theo người dùng, nhóm IP dùng chung và quan hệ mời; hỗ trợ cấm và bỏ cấm hàng loạt.",
+    "同IP用户": "Người dùng chung IP",
+    "邀请关系": "Quan hệ mời",
+    "用户筛选": "Lọc người dùng",
+    "已记录用户": "Người dùng đã ghi nhận",
+    "同IP组": "Nhóm IP dùng chung",
+    "24小时活跃记录": "Hoạt động 24 giờ"
   }
 }

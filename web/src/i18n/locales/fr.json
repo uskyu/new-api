@@ -3758,6 +3758,12 @@
     "该邀请人暂无被邀请用户": "Ce parrain n'a aucun invité",
     "降序": "Décroissant",
     "高危（≥3 且含已封禁）": "Risque élevé (>=3 avec bannis)",
-    "按用户、同 IP 分组和邀请关系集中查看风险记录，支持批量封禁与解封。": "Consultez les enregistrements de risque par utilisateur, groupe d'IP partagées et relation de parrainage, avec bannissement et débannissement en masse."
+    "按用户、同 IP 分组和邀请关系集中查看风险记录，支持批量封禁与解封。": "Consultez les enregistrements de risque par utilisateur, groupe d'IP partagées et relation de parrainage, avec bannissement et débannissement en masse.",
+    "同IP用户": "Utilisateurs partageant une IP",
+    "邀请关系": "Relations de parrainage",
+    "用户筛选": "Filtre utilisateurs",
+    "已记录用户": "Utilisateurs suivis",
+    "同IP组": "Groupes d'IP partagées",
+    "24小时活跃记录": "Activité (24 h)"
   }
 }

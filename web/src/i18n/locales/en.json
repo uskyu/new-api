@@ -3807,6 +3807,12 @@
     "该邀请人暂无被邀请用户": "This inviter has no invitees",
     "降序": "Descending",
     "高危（≥3 且含已封禁）": "High risk (>=3 with banned)",
-    "按用户、同 IP 分组和邀请关系集中查看风险记录，支持批量封禁与解封。": "Review risk records by user, shared IP group, and inviter relationship; supports bulk ban and unban."
+    "按用户、同 IP 分组和邀请关系集中查看风险记录，支持批量封禁与解封。": "Review risk records by user, shared IP group, and inviter relationship; supports bulk ban and unban.",
+    "同IP用户": "Users sharing an IP",
+    "邀请关系": "Inviter relations",
+    "用户筛选": "User filter",
+    "已记录用户": "Tracked users",
+    "同IP组": "Shared IP groups",
+    "24小时活跃记录": "Active records (24h)"
   }
 }

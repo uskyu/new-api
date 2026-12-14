@@ -70,17 +70,6 @@ const createEmptySnapshot = () => ({
 
 let riskControlSnapshot = createEmptySnapshot();
 
-// The module-level snapshot survives unmount, so it is scoped to the signed-in
-// user: a different account must never render the previous account's rows while
-// its own request is still in flight.
-const ensureSnapshotOwner = () => {
-  const owner = String(getUserIdFromLocalStorage() || '');
-  if (riskControlSnapshot.owner !== owner) {
-    riskControlSnapshot = { ...createEmptySnapshot(), owner };
-  }
-  return owner;
-};
-
 // 同一 key 的请求只保留一个 Promise，避免快速切 Tab / 连点筛选造成并发重复请求。
 // 每条记录带上发起时的快照版本：批量操作失效快照后，强制刷新不会复用操作前的旧请求。
 const inFlightRequests = new Map();
@@ -97,13 +86,26 @@ let latestGroupOptionsRequestSeq = 0;
 // 批量操作会整体失效快照；此前发起的请求即使晚到，也不能把操作前的数据写回。
 let snapshotEpoch = 0;
 
+// 页面级快照在组件卸载后仍然存活，因此必须绑定当前登录账号：切换账号后不能
+// 先渲染上一个账号的数据，也不能复用上一个账号仍在途的请求。
+const ensureSnapshotOwner = () => {
+  const owner = String(getUserIdFromLocalStorage() || '');
+  if (riskControlSnapshot.owner !== owner) {
+    inFlightRequests.clear();
+    snapshotEpoch += 1;
+    riskControlSnapshot = { ...createEmptySnapshot(), owner };
+  }
+  return owner;
+};
+
 const isFresh = (record, ttl = SNAPSHOT_TTL_MS) =>
   Boolean(record) && Date.now() - record.fetchedAt < ttl;
 
 const requestRiskApi = (cacheKey, url, config = {}, force = false) => {
   const existing = inFlightRequests.get(cacheKey);
-  // 普通请求直接复用同 key 在途请求；强制刷新只复用同一快照版本的在途请求。
-  if (existing && (!force || existing.epoch === snapshotEpoch)) {
+  // 只复用同一快照版本的在途请求；批量操作或账号切换会让版本号前进，旧版本
+  // 请求的响应可能早于操作发生，必须重新请求，否则会把过期数据写回新快照。
+  if (existing && existing.epoch === snapshotEpoch) {
     return existing.promise;
   }
 
