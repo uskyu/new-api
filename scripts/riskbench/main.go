@@ -149,9 +149,10 @@ func seedBenchData(db *gorm.DB) (*datasetCounts, error) {
 	}
 	fmt.Fprintf(os.Stderr, "seeded %d users\n", userCount)
 
-	// Base records: 1-3 distinct IPs per user (100,001 rows) in the TEST-NET
-	// ranges. Deliberately shared IP groups are added on top, then unique
-	// filler records bring user_ip_records to exactly 200,000 rows.
+	// Base records: 1-3 distinct IPs per user (100,001 rows) inside the
+	// TEST-NET ranges 192.0.2.0/24 and 198.51.100.0/24. Each /24 only has 254
+	// usable host addresses, so these addresses are heavily shared, which is
+	// the realistic shape of tracked client IPs.
 	baseRecords := 0
 	for u := 1; u <= userCount; u++ {
 		baseRecords += 1 + u%3
@@ -495,7 +496,16 @@ func run() error {
 	common.UsingMySQL = true
 	common.UsingSQLite = false
 	common.UsingPostgreSQL = false
+	common.LogSqlType = common.DatabaseTypeMySQL
 	model.InitColumnDialect()
+
+	// Align the benchmark database with the production charset so table and
+	// index definitions match what new-api creates on MySQL deployments. This
+	// is best-effort: a DSN that targets a differently named database must not
+	// abort the run.
+	if err := db.Exec("ALTER DATABASE " + benchDatabase + " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci").Error; err != nil {
+		fmt.Fprintf(os.Stderr, "warn: set database charset failed: %v\n", err)
+	}
 
 	fmt.Fprintln(os.Stderr, "running AutoMigrate(CoreSchemaModels) ...")
 	if err := db.AutoMigrate(model.CoreSchemaModels()...); err != nil {
