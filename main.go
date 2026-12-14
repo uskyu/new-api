@@ -41,6 +41,22 @@ var buildFS embed.FS
 //go:embed web/dist/index.html
 var indexPage []byte
 
+// defaultTrustedProxies keeps loopback trusted and also covers Docker's private
+// bridge range. A reverse proxy on the host reaches a published container port
+// through a 172.16.0.0/12 gateway, so without this range Gin ignores the proxy's
+// X-Forwarded-For header and rate limits every client under that gateway IP.
+const defaultTrustedProxies = "127.0.0.1,::1,172.16.0.0/12"
+
+func parseTrustedProxies(raw string) []string {
+	var proxies []string
+	for proxy := range strings.SplitSeq(raw, ",") {
+		if proxy = strings.TrimSpace(proxy); proxy != "" {
+			proxies = append(proxies, proxy)
+		}
+	}
+	return proxies
+}
+
 func main() {
 	startTime := time.Now()
 
@@ -164,19 +180,13 @@ func main() {
 	server := gin.New()
 	trustedProxiesRaw, trustedProxiesSet := os.LookupEnv("TRUSTED_PROXIES")
 	if !trustedProxiesSet {
-		trustedProxiesRaw = "127.0.0.1,::1"
+		trustedProxiesRaw = defaultTrustedProxies
 	}
-	var trustedProxies []string
-	if trustedProxiesRaw != "" {
-		for _, proxy := range strings.Split(trustedProxiesRaw, ",") {
-			if proxy = strings.TrimSpace(proxy); proxy != "" {
-				trustedProxies = append(trustedProxies, proxy)
-			}
-		}
-	}
+	trustedProxies := parseTrustedProxies(trustedProxiesRaw)
 	if err := server.SetTrustedProxies(trustedProxies); err != nil {
 		common.SysError("failed to set trusted proxies: " + err.Error())
 	}
+	common.SysLog("trusted proxies: " + strings.Join(trustedProxies, ","))
 	server.Use(gin.CustomRecovery(func(c *gin.Context, err any) {
 		common.SysLog(fmt.Sprintf("panic detected: %v", err))
 		c.JSON(http.StatusInternalServerError, gin.H{
