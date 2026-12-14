@@ -1,0 +1,61 @@
+name: Risk Control MySQL Bench
+
+on:
+  workflow_dispatch:
+
+jobs:
+  bench:
+    name: Risk control queries (50k users, MySQL 5.7)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      mysql:
+        image: mysql:5.7
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+          MYSQL_ROOT_HOST: "%"
+          MYSQL_DATABASE: riskbench
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot"
+          --health-interval 10s
+          --health-timeout 10s
+          --health-retries 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Wait for MySQL
+        run: |
+          for attempt in $(seq 1 60); do
+            if docker exec "${{ job.services.mysql.id }}" mysqladmin ping -h 127.0.0.1 -uroot --silent >/dev/null 2>&1; then
+              echo "MySQL is ready"
+              exit 0
+            fi
+            echo "waiting for MySQL ($attempt/60)"
+            sleep 2
+          done
+          echo "MySQL did not become ready" >&2
+          exit 1
+
+      - name: Run risk control bench
+        env:
+          BENCH_DSN: "root:@tcp(127.0.0.1:3306)/riskbench?charset=utf8mb4&parseTime=True&loc=Local"
+        run: GOMAXPROCS=2 go run ./scripts/riskbench
+
+      - name: Upload bench report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: risk-bench-result
+          path: bench-result.md
+          if-no-files-found: warn

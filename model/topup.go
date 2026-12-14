@@ -14,14 +14,20 @@ import (
 
 type TopUp struct {
 	Id            int     `json:"id"`
-	UserId        int     `json:"user_id" gorm:"index;index:idx_top_ups_user_status,priority:1"`
+	UserId        int     `json:"user_id" gorm:"index"`
 	Amount        int64   `json:"amount"`
 	Money         float64 `json:"money"`
 	TradeNo       string  `json:"trade_no" gorm:"unique;type:varchar(255);index"`
 	PaymentMethod string  `json:"payment_method" gorm:"type:varchar(50)"`
 	CreateTime    int64   `json:"create_time"`
 	CompleteTime  int64   `json:"complete_time"`
-	Status        string  `json:"status" gorm:"index:idx_top_ups_user_status,priority:2"`
+	// Status intentionally keeps the historical declaration: no explicit type
+	// and no index. GORM maps an untyped indexed string to varchar(191) and an
+	// untyped non-indexed one to longtext, so adding an index here made older
+	// releases (which still map it to longtext) fail with MySQL error 1170 on
+	// downgrade. The legacy (user_id, status) index is dropped by a pre-schema
+	// migration so both directions stay migration-safe.
+	Status string `json:"status"`
 }
 
 var ErrPaymentMethodMismatch = errors.New("payment method mismatch")

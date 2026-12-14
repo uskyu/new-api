@@ -23,6 +23,12 @@ const (
 	// 600 次 / 180 秒足以覆盖多个客服工作台与用户浮窗同时在线。
 	supportPollingRateLimitNum      = 600
 	supportPollingRateLimitDuration = 180
+
+	// riskControlRateLimitNum 风控页会同时加载概览、用户、同 IP 分组与邀请人
+	// 多个 Tab，并叠加分页和批量操作，请求密度远高于普通页面。使用独立限额，
+	// 避免这些高频请求挤占同 IP 的全局 API 额度后互相触发 429。
+	riskControlRateLimitNum      = 600
+	riskControlRateLimitDuration = 180
 )
 
 var timeFormat = "2006-01-02T15:04:05.000Z"
@@ -141,8 +147,19 @@ func GlobalAPIRateLimit() func(c *gin.Context) {
 			supportLimiter(c)
 			return
 		}
+		// 风控页同理：它由 RootAuth 后的 RiskControlRateLimit 独立计数，
+		// 这里直接放行，避免多个 Tab 的查询先耗尽全局额度而返回 429。
+		if strings.HasPrefix(c.Request.URL.Path, "/api/risk/") {
+			return
+		}
 		generalLimiter(c)
 	}
+}
+
+// RiskControlRateLimit limits risk-control requests per client IP. It is applied
+// after RootAuth so only authenticated root requests consume the quota.
+func RiskControlRateLimit() func(c *gin.Context) {
+	return rateLimitFactory(riskControlRateLimitNum, riskControlRateLimitDuration, "RC")
 }
 
 func CriticalRateLimit() func(c *gin.Context) {

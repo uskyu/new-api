@@ -148,6 +148,7 @@ func SetApiRouter(router *gin.Engine) {
 
 		riskRoute := apiRouter.Group("/risk")
 		riskRoute.Use(middleware.RootAuth())
+		riskRoute.Use(middleware.RiskControlRateLimit())
 		{
 			riskRoute.GET("/users", controller.GetRiskUsers)
 			riskRoute.GET("/users/:id/ips", controller.GetRiskUserIPs)

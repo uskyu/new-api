@@ -122,6 +122,10 @@ func preSchemaCompatMigrations() []Migration {
 			name: "users_last_api_activity_at_column",
 			run:  ensureUserLastAPIActivityAtColumn,
 		},
+		namedMigration{
+			name: "drop_legacy_risk_composite_indexes",
+			run:  dropLegacyRiskCompositeIndexes,
+		},
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 
 	"github.com/gin-gonic/gin"
 )
@@ -191,6 +192,7 @@ func BatchRiskUserStatus(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	service.InvalidateRiskControlCache()
 	common.ApiSuccess(c, result)
 }
 
@@ -245,6 +247,7 @@ func BatchRiskIPStatus(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	service.InvalidateRiskControlCache()
 	common.ApiSuccess(c, result)
 }
 
@@ -356,6 +359,7 @@ func BatchRiskFilterStatus(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	service.InvalidateRiskControlCache()
 	common.ApiSuccess(c, result)
 }
 
@@ -371,6 +375,7 @@ func RevokeRiskBanBatch(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	service.InvalidateRiskControlCache()
 	common.ApiSuccess(c, result)
 }
 
@@ -389,7 +394,7 @@ func ListRiskBanBatches(c *gin.Context) {
 
 // GetRiskOverview returns aggregate counters for the risk-control overview.
 func GetRiskOverview(c *gin.Context) {
-	overview, err := model.GetRiskOverview()
+	overview, err := service.GetRiskOverviewCached()
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -401,7 +406,7 @@ func GetRiskOverview(c *gin.Context) {
 func GetRiskSharedIPs(c *gin.Context) {
 	minUsers, _ := strconv.Atoi(c.Query("min_users"))
 	pageInfo := common.GetPageQuery(c)
-	items, total, err := model.GetRiskSharedIPs(
+	items, total, err := service.GetRiskSharedIPsCached(
 		c.Query("ip"),
 		c.Query("keyword"),
 		c.Query("ban_state"),
@@ -425,7 +430,7 @@ func GetRiskSharedIPs(c *gin.Context) {
 func GetRiskInviters(c *gin.Context) {
 	minInvites, _ := strconv.Atoi(c.Query("min_invites"))
 	pageInfo := common.GetPageQuery(c)
-	items, total, err := model.GetRiskInviters(
+	items, total, err := service.GetRiskInvitersCached(
 		c.Query("keyword"),
 		c.Query("ban_state"),
 		minInvites,
@@ -518,5 +523,6 @@ func BatchRiskInviterStatus(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	service.InvalidateRiskControlCache()
 	common.ApiSuccess(c, result)
 }

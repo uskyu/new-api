@@ -35,6 +35,7 @@ const QuickChip = ({ active, label, onClick }) => (
 
 const SharedIpFilters = ({
   formInitValues,
+  resetValues,
   setFormApi,
   onSearch,
   onReset,
@@ -192,7 +193,11 @@ const SharedIpFilters = ({
             className='flex-1 md:flex-initial'
             size='small'
             onClick={() => {
-              formApiRef.current?.reset();
+              if (resetValues) {
+                formApiRef.current?.setValues({ ...resetValues });
+              } else {
+                formApiRef.current?.reset();
+              }
               setActiveQuick('all');
               setTimeout(() => onReset(), 0);
             }}

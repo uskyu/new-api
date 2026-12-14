@@ -25,7 +25,7 @@ import {
   Tag,
   Typography,
 } from '@douyinfe/semi-ui';
-import { IconHistory } from '@douyinfe/semi-icons';
+import { IconHistory, IconRefresh } from '@douyinfe/semi-icons';
 import CardPro from '../../components/common/ui/CardPro';
 import { useRiskControlData } from '../../hooks/risk-control/useRiskControlData';
 import { useIsMobile } from '../../hooks/common/useIsMobile';
@@ -92,7 +92,7 @@ const EMPTY_GROUP_BATCH = {
 };
 
 const RiskControl = () => {
-  const riskData = useRiskControlData();
+  const riskData = useRiskControlData({ initialTab: 'shared_ips' });
   const isMobile = useIsMobile();
   const [activeTabKey, setActiveTabKey] = useState('shared_ips');
   const [formApi, setFormApi] = useState(null);
@@ -171,21 +171,12 @@ const RiskControl = () => {
 
   const handleTabChange = (key) => {
     setActiveTabKey(key);
-    if (key === 'shared_ips') {
-      riskData.fetchSharedIps(
-        1,
-        riskData.sharedIpPageSize,
-        riskData.sharedIpFilters,
-      );
-    } else if (key === 'inviters') {
-      riskData.fetchInviters(
-        1,
-        riskData.inviterPageSize,
-        riskData.inviterFilters,
-      );
-    } else {
-      riskData.fetchUsers(1, riskData.pageSize, riskData.activeFilters);
-    }
+    // 只在首次进入该 Tab 时请求；已有缓存时直接展示，刷新交给右上角按钮或筛选。
+    riskData.ensureTabLoaded(key, { revalidate: false });
+  };
+
+  const handleRefresh = () => {
+    riskData.refreshActiveTab(activeTabKey);
   };
 
   const openSharedIpBatch = (group, action) => {
@@ -255,15 +246,26 @@ const RiskControl = () => {
             )}
           </Typography.Text>
         </div>
-        <Button
-          type='primary'
-          theme='outline'
-          icon={<IconHistory />}
-          onClick={openBatches}
-          className='w-full sm:w-auto'
-        >
-          {riskData.t('批次记录')}
-        </Button>
+        <div className='flex w-full flex-col gap-2 sm:w-auto sm:flex-row'>
+          <Button
+            type='primary'
+            theme='outline'
+            icon={<IconHistory />}
+            onClick={openBatches}
+            className='w-full sm:w-auto'
+          >
+            {riskData.t('批次记录')}
+          </Button>
+          <Button
+            type='tertiary'
+            icon={<IconRefresh />}
+            onClick={handleRefresh}
+            loading={riskData.refreshing}
+            className='w-full sm:w-auto'
+          >
+            {riskData.t('刷新')}
+          </Button>
+        </div>
       </div>
 
       <RiskControlStats
@@ -291,7 +293,8 @@ const RiskControl = () => {
             type='type1'
             searchArea={
               <SharedIpFilters
-                formInitValues={SHARED_IP_FORM_INIT_VALUES}
+                formInitValues={riskData.sharedIpFormValues}
+                resetValues={SHARED_IP_FORM_INIT_VALUES}
                 onSearch={(values) =>
                   riskData.searchSharedIps(
                     values,
@@ -337,7 +340,8 @@ const RiskControl = () => {
             type='type1'
             searchArea={
               <InviterFilters
-                formInitValues={INVITER_FORM_INIT_VALUES}
+                formInitValues={riskData.inviterFormValues}
+                resetValues={INVITER_FORM_INIT_VALUES}
                 onSearch={(values) =>
                   riskData.searchInviters(
                     values,
@@ -393,7 +397,8 @@ const RiskControl = () => {
             }
             searchArea={
               <RiskControlFilters
-                formInitValues={USER_FORM_INIT_VALUES}
+                formInitValues={riskData.userFormValues}
+                resetValues={USER_FORM_INIT_VALUES}
                 setFormApi={setFormApi}
                 formApi={formApi}
                 groupOptions={riskData.groupOptions}

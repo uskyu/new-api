@@ -382,10 +382,15 @@ func PreviewRiskFilter(f RiskFilter) (*RiskFilterPreview, error) {
 		return nil, err
 	}
 
-	var neverRechargedCount int64
-	if err := applyNeverRechargedConditions(buildRiskFilterQuery(f, boundaryId, hasBoundary)).
-		Count(&neverRechargedCount).Error; err != nil {
-		return nil, err
+	// Never-recharged is computed from the same window and filter set as the
+	// match count. When the filter already selects never-recharged users the
+	// matched count is the answer, so the extra NOT EXISTS pass is skipped.
+	neverRechargedCount := matchedCount
+	if f.Recharge != "never" {
+		if err := applyNeverRechargedConditions(buildRiskFilterQuery(f, boundaryId, hasBoundary)).
+			Count(&neverRechargedCount).Error; err != nil {
+			return nil, err
+		}
 	}
 
 	order := "users.id ASC"

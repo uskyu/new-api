@@ -711,3 +711,34 @@ func PingDB() error {
 	common.SysLog("Database pinged successfully")
 	return nil
 }
+
+// dropLegacyRiskCompositeIndexes removes the composite index that an earlier
+// risk-control build created on top_ups(user_id, status). GORM maps that
+// untyped string column to longtext without an index and to varchar(191) with
+// one, so keeping the index would make AutoMigrate rewrite the column and fail
+// with MySQL error 1170 after a downgrade. Only top_ups is affected: integer
+// index keys such as redemptions(used_user_id, status) are safe either way.
+func dropLegacyRiskCompositeIndexes() error {
+	if !common.UsingMySQL {
+		return nil
+	}
+	legacyIndexes := []struct {
+		table string
+		name  string
+	}{
+		{table: "top_ups", name: "idx_top_ups_user_status"},
+	}
+	for _, legacy := range legacyIndexes {
+		if !DB.Migrator().HasTable(legacy.table) {
+			continue
+		}
+		if !DB.Migrator().HasIndex(legacy.table, legacy.name) {
+			continue
+		}
+		if err := DB.Migrator().DropIndex(legacy.table, legacy.name); err != nil {
+			return fmt.Errorf("drop legacy index %s.%s: %w", legacy.table, legacy.name, err)
+		}
+		common.SysLog(fmt.Sprintf("dropped legacy risk-control index %s.%s", legacy.table, legacy.name))
+	}
+	return nil
+}

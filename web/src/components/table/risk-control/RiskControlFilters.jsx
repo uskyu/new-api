@@ -23,6 +23,7 @@ import { IconSearch } from '@douyinfe/semi-icons';
 
 const RiskControlFilters = ({
   formInitValues,
+  resetValues,
   setFormApi,
   groupOptions,
   onSearch,
@@ -117,7 +118,11 @@ const RiskControlFilters = ({
             className='flex-1 md:flex-initial'
             size='small'
             onClick={() => {
-              formApiRef.current?.reset();
+              if (resetValues) {
+                formApiRef.current?.setValues({ ...resetValues });
+              } else {
+                formApiRef.current?.reset();
+              }
               setTimeout(() => onReset(), 0);
             }}
           >
