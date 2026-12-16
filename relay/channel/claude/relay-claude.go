@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -37,6 +38,14 @@ func stopReasonClaude2OpenAI(reason string) string {
 	return reasonmap.ClaudeStopReasonToOpenAIFinishReason(reason)
 }
 
+func isSupportedImageExtension(ext string) bool {
+	switch ext {
+	case ".jpg", ".jpeg", ".png", ".gif", ".webp":
+		return true
+	default:
+		return false
+	}
+}
 func isPlainTextAttachment(file *dto.MessageFile) bool {
 	if file == nil {
 		return false
@@ -403,26 +412,42 @@ func RequestOpenAI2ClaudeMessage(c *gin.Context, textRequest dto.GeneralOpenAIRe
 						if err != nil {
 							return nil, fmt.Errorf("get file data failed: %s", err.Error())
 						}
-						// Claude 没有通用的纯文本附件类型，text/* 或常见文本扩展名
-						// 应内联为 text 内容，而不是像图片一样走 base64 image block。
-						// ToFileSource 目前不会携带 FileName 对应的 MIME，因此这里
-						// 同时按扩展名兜底识别纯文本附件。
-						if strings.HasPrefix(mimeType, "text/") || isPlainTextAttachment(mediaMessage.GetFile()) {
-							decoded, decodeErr := base64.StdEncoding.DecodeString(base64Data)
-							if decodeErr == nil {
-								claudeMediaMessages = append(claudeMediaMessages, dto.ClaudeMediaMessage{
-									Type: "text",
-									Text: common.GetPointer[string](string(decoded)),
-								})
-								continue
-							}
-						}
+						// Claude 没有通用的文件附件类型：常见文本内联为 text，
+						// PDF 走 document，图片走 image，其余不支持的类型直接忽略。
+						// ToFileSource 不会携带 FileName 对应的 MIME，因此文件附件
+						// 需要同时按扩展名兜底识别。
+						file := mediaMessage.GetFile()
 						claudeMediaMessage := dto.ClaudeMediaMessage{
 							Source: &dto.ClaudeMessageSource{
 								Type: "base64",
 							},
 						}
-						if strings.HasPrefix(mimeType, "application/pdf") {
+						if file != nil {
+							ext := strings.ToLower(filepath.Ext(strings.TrimSpace(file.FileName)))
+							switch {
+							case ext == ".pdf" || strings.HasPrefix(mimeType, "application/pdf"):
+								claudeMediaMessage.Type = "document"
+								mimeType = "application/pdf"
+							case isPlainTextAttachment(file) || strings.HasPrefix(mimeType, "text/"):
+								decoded, decodeErr := base64.StdEncoding.DecodeString(base64Data)
+								if decodeErr == nil {
+									claudeMediaMessages = append(claudeMediaMessages, dto.ClaudeMediaMessage{
+										Type: "text",
+										Text: common.GetPointer[string](string(decoded)),
+									})
+									continue
+								}
+								continue
+							case isSupportedImageExtension(ext):
+								claudeMediaMessage.Type = "image"
+								if mimeType == "" {
+									mimeType = mime.TypeByExtension(ext)
+								}
+							default:
+								// 不支持的附件类型不传给 Claude，避免被当成图片。
+								continue
+							}
+						} else if strings.HasPrefix(mimeType, "application/pdf") {
 							claudeMediaMessage.Type = "document"
 						} else {
 							claudeMediaMessage.Type = "image"
