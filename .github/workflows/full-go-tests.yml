@@ -19,5 +19,13 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Prepare embedded frontend placeholders
+        run: |
+          # web/*/dist is gitignored. Go's embed only needs the files to exist
+          # so the main package compiles; real frontend builds run in GHCR workflow.
+          mkdir -p web/default/dist web/classic/dist
+          printf '<!doctype html><html><body>test</body></html>' > web/default/dist/index.html
+          cp web/default/dist/index.html web/classic/dist/index.html
+
       - name: Run full Go test suite
         run: go test ./... -count=1
