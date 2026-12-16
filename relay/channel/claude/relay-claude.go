@@ -1,10 +1,12 @@
 package claude
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -33,6 +35,18 @@ const (
 
 func stopReasonClaude2OpenAI(reason string) string {
 	return reasonmap.ClaudeStopReasonToOpenAIFinishReason(reason)
+}
+
+func isPlainTextAttachment(file *dto.MessageFile) bool {
+	if file == nil {
+		return false
+	}
+	switch strings.ToLower(filepath.Ext(strings.TrimSpace(file.FileName))) {
+	case ".txt", ".md", ".markdown", ".csv", ".json", ".xml", ".yaml", ".yml", ".log", ".ini", ".toml", ".conf":
+		return true
+	default:
+		return false
+	}
 }
 
 func maybeMarkClaudeRefusal(c *gin.Context, stopReason string) {
@@ -388,6 +402,20 @@ func RequestOpenAI2ClaudeMessage(c *gin.Context, textRequest dto.GeneralOpenAIRe
 						base64Data, mimeType, err := service.GetBase64Data(c, source, "formatting image for Claude")
 						if err != nil {
 							return nil, fmt.Errorf("get file data failed: %s", err.Error())
+						}
+						// Claude 没有通用的纯文本附件类型，text/* 或常见文本扩展名
+						// 应内联为 text 内容，而不是像图片一样走 base64 image block。
+						// ToFileSource 目前不会携带 FileName 对应的 MIME，因此这里
+						// 同时按扩展名兜底识别纯文本附件。
+						if strings.HasPrefix(mimeType, "text/") || isPlainTextAttachment(mediaMessage.GetFile()) {
+							decoded, decodeErr := base64.StdEncoding.DecodeString(base64Data)
+							if decodeErr == nil {
+								claudeMediaMessages = append(claudeMediaMessages, dto.ClaudeMediaMessage{
+									Type: "text",
+									Text: common.GetPointer[string](string(decoded)),
+								})
+								continue
+							}
 						}
 						claudeMediaMessage := dto.ClaudeMediaMessage{
 							Source: &dto.ClaudeMessageSource{
