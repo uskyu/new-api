@@ -11,6 +11,7 @@ on:
     branches:
       - feat/agent-rebate-system
       - feat/personal-ai-console-mvp
+      - feat/personal-ai-console-mvp-token-fix
 
 jobs:
   test:
