@@ -97,6 +97,7 @@ const RechargeCard = ({
   activeSubscriptions = [],
   allSubscriptions = [],
   reloadSubscriptionSelf,
+  reloadUserInfo,
   enableRedemption = true,
 }) => {
   const onlineFormApiRef = useRef(null);
@@ -689,6 +690,7 @@ const RechargeCard = ({
                 activeSubscriptions={activeSubscriptions}
                 allSubscriptions={allSubscriptions}
                 reloadSubscriptionSelf={reloadSubscriptionSelf}
+                reloadUserInfo={reloadUserInfo}
                 withCard={false}
               />
             </div>

@@ -361,21 +361,33 @@ const TopUp = () => {
           if (payWay === 'stripe') {
             // Stripe 支付回调处理
             window.open(data.pay_link, '_blank');
-          } else if (
-            data &&
-            data.mode === 'qrcode' &&
-            typeof data.qrcode === 'string' &&
-            data.qrcode
-          ) {
-            // 微信支付：后端已返回二维码链接，前端自行渲染扫码窗口。
-            if (isWeChatBrowser()) {
-              // 微信内无法扫描当前屏幕，直接打开支付链接。
-              window.location.assign(data.qrcode);
+          } else if (data && data.mode === 'qrcode') {
+            // 支付商已返回二维码链接，前端自行渲染扫码窗口。
+            const qrPaymentInfo = {
+              qrcode: data.qrcode || data.payurl || '',
+              payurl: data.payurl || '',
+              trade_no: data.trade_no,
+              paymentMethod: getPayMethodConfig(payWay) || {
+                type: payWay,
+                name: payWay,
+              },
+            };
+            if (payWay === 'wxpay' && isWeChatBrowser()) {
+              // 微信内无法扫描当前屏幕，直接打开支付链接；
+              // 优先使用二维码地址，其次回退支付跳转地址，仅允许安全 URL。
+              const redirectUrl = isSafeHttpCheckoutUrl(data.qrcode)
+                ? data.qrcode
+                : isSafeHttpCheckoutUrl(data.payurl)
+                  ? data.payurl
+                  : '';
+              if (!redirectUrl) {
+                showError(t('支付跳转地址无效，请联系管理员'));
+                return;
+              }
+              window.location.assign(redirectUrl);
             } else {
-              pendingQrRef.current = {
-                qrcode: data.qrcode,
-                trade_no: data.trade_no,
-              };
+              // 支付宝在微信内同样展示二维码弹窗；普通浏览器也走弹窗。
+              pendingQrRef.current = qrPaymentInfo;
             }
           } else {
             // 普通支付表单提交
@@ -1011,6 +1023,7 @@ const TopUp = () => {
         onClose={() => setQrPayment(null)}
         qrcode={qrPayment?.qrcode || ''}
         amountText={renderAmount()}
+        paymentMethod={qrPayment?.paymentMethod}
       />
 
       {/* 充值账单模态框 */}
@@ -1094,6 +1107,7 @@ const TopUp = () => {
           activeSubscriptions={activeSubscriptions}
           allSubscriptions={allSubscriptions}
           reloadSubscriptionSelf={getSubscriptionSelf}
+          reloadUserInfo={getUserQuota}
           enableRedemption={topupInfo.enable_redemption !== false}
         />
         <InvitationCard

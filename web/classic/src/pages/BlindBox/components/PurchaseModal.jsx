@@ -18,7 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import React from 'react';
-import { Modal, Radio, RadioGroup, Typography } from '@douyinfe/semi-ui';
+import {
+  Banner,
+  Modal,
+  Radio,
+  RadioGroup,
+  Typography,
+} from '@douyinfe/semi-ui';
 import { CreditCard } from 'lucide-react';
 import { SiAlipay, SiWechat } from 'react-icons/si';
 import { useTranslation } from 'react-i18next';
@@ -52,7 +58,7 @@ const renderMethodIcon = (method) => {
 const PurchaseModal = ({
   visible,
   box,
-  payMethods,
+  payMethods = [],
   payMethod,
   onPayMethodChange,
   onConfirm,
@@ -61,6 +67,7 @@ const PurchaseModal = ({
 }) => {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
+  const hasPayMethods = payMethods.length > 0;
 
   const handlePayMethodChange = (eventOrValue) => {
     const value = eventOrValue?.target?.value ?? eventOrValue;
@@ -83,7 +90,9 @@ const PurchaseModal = ({
       closeOnEsc={!confirmLoading}
       centered
       size={isMobile ? 'full-width' : 'small'}
-      okButtonProps={{ disabled: !payMethod }}
+      okButtonProps={{
+        disabled: !hasPayMethods || !payMethod,
+      }}
       bodyStyle={{ paddingTop: 8 }}
     >
       {box ? (
@@ -131,26 +140,34 @@ const PurchaseModal = ({
             >
               {t('支付方式')}
             </div>
-            <RadioGroup
-              type='card'
-              direction='vertical'
-              value={payMethod}
-              onChange={handlePayMethodChange}
-              style={{ width: '100%' }}
-            >
-              {payMethods.map((method) => (
-                <Radio
-                  key={method.type}
-                  value={method.type}
-                  style={{ width: '100%', marginBottom: 8 }}
-                >
-                  <span className='flex items-center gap-2'>
-                    {renderMethodIcon(method)}
-                    <span>{method.name}</span>
-                  </span>
-                </Radio>
-              ))}
-            </RadioGroup>
+            {hasPayMethods ? (
+              <RadioGroup
+                type='card'
+                direction='vertical'
+                value={payMethod}
+                onChange={handlePayMethodChange}
+                style={{ width: '100%' }}
+              >
+                {payMethods.map((method) => (
+                  <Radio
+                    key={method.type}
+                    value={method.type}
+                    style={{ width: '100%', marginBottom: 8 }}
+                  >
+                    <span className='flex items-center gap-2'>
+                      {renderMethodIcon(method)}
+                      <span>{method.name}</span>
+                    </span>
+                  </Radio>
+                ))}
+              </RadioGroup>
+            ) : (
+              <Banner
+                type='warning'
+                closeIcon={null}
+                description={t('暂无可用支付方式')}
+              />
+            )}
           </div>
 
           <Text type='tertiary' size='small'>

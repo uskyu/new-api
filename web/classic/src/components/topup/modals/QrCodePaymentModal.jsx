@@ -20,7 +20,7 @@ For commercial licensing, please contact support@quantumnous.com
 import React from 'react';
 import { Modal, Typography, Button } from '@douyinfe/semi-ui';
 import { QRCodeSVG } from 'qrcode.react';
-import { SiWechat } from 'react-icons/si';
+import { SiAlipay, SiWechat } from 'react-icons/si';
 import { useIsMobile } from '../../../hooks/common/useIsMobile';
 
 const { Text } = Typography;
@@ -31,15 +31,28 @@ const QrCodePaymentModal = ({
   onClose,
   qrcode,
   amountText,
+  paymentMethod,
 }) => {
   const isMobile = useIsMobile();
+  const isAlipay = paymentMethod?.type === 'alipay';
+  const title = isAlipay ? t('支付宝扫码支付') : t('微信扫码支付');
+  const mobileHint = isAlipay
+    ? t('手机端用户请截图此二维码保存到手机打开支付宝扫相册二维码支付')
+    : t('手机端用户请截图此二维码保存到手机打开微信扫相册二维码支付');
+  const desktopHint = isAlipay
+    ? t('请使用支付宝扫一扫完成支付')
+    : t('请使用微信扫一扫完成支付');
 
   return (
     <Modal
       title={
         <div className='flex items-center'>
-          <SiWechat className='mr-2' size={18} color='#07C160' />
-          {t('微信扫码支付')}
+          {isAlipay ? (
+            <SiAlipay className='mr-2' size={18} color='#1677FF' />
+          ) : (
+            <SiWechat className='mr-2' size={18} color='#07C160' />
+          )}
+          {title}
         </div>
       }
       visible={open}
@@ -55,11 +68,7 @@ const QrCodePaymentModal = ({
     >
       <div className='flex flex-col items-center gap-3'>
         <Text type='secondary' style={{ textAlign: 'center' }}>
-          {isMobile
-            ? t(
-                '手机端用户请截图此二维码保存到手机打开微信扫相册二维码支付',
-              )
-            : t('请使用微信扫一扫完成支付')}
+          {isMobile ? mobileHint : desktopHint}
         </Text>
         <div
           style={{
@@ -85,15 +94,12 @@ const QrCodePaymentModal = ({
         {amountText ? (
           <div className='flex items-center gap-2'>
             <Text strong>{t('实付金额')}：</Text>
-            <Text strong style={{ color: 'red' }}>
+            <Text strong style={{ color: 'var(--semi-color-danger)' }}>
               {amountText}
             </Text>
           </div>
         ) : null}
-        <Text
-          type='secondary'
-          style={{ textAlign: 'center', fontSize: 12 }}
-        >
+        <Text type='secondary' style={{ textAlign: 'center', fontSize: 12 }}>
           {t('支付成功后额度将自动到账，也可稍后在充值记录中查看。')}
         </Text>
       </div>

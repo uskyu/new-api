@@ -121,10 +121,10 @@ const BlindBox = () => {
 
   const [paymentMethods, setPaymentMethods] = useState([]);
   const [purchaseBox, setPurchaseBox] = useState(null);
-  const [payMethod, setPayMethod] = useState('alipay');
+  const [payMethod, setPayMethod] = useState('');
   const [purchasing, setPurchasing] = useState(false);
   const [reward, setReward] = useState(null);
-  // 微信扫码支付弹窗：{ qrcode, payurl, trade_no, amountText }
+  // 二维码支付弹窗：{ qrcode, payurl, trade_no, amountText, paymentMethod }
   const [qrPayment, setQrPayment] = useState(null);
 
   const [orders, setOrders] = useState([]);
@@ -188,7 +188,7 @@ const BlindBox = () => {
     loadBoxes();
   }, [loadBoxes]);
 
-  // 读取易支付可用的支付方式；失败时由页面回退到 alipay
+  // 读取易支付可用的支付方式；失败或为空时不再回退到 alipay。
   useEffect(() => {
     let cancelled = false;
     getEpayPaymentMethods()
@@ -207,18 +207,16 @@ const BlindBox = () => {
     };
   }, []);
 
-  const availablePayMethods = useMemo(() => {
-    if (paymentMethods.length > 0) {
-      return paymentMethods;
-    }
-    return [{ type: 'alipay', name: t('支付宝') }];
-  }, [paymentMethods, t]);
+  const availablePayMethods = useMemo(
+    () => paymentMethods || [],
+    [paymentMethods],
+  );
 
   // 支付方式异步加载后，保证当前选中项仍然有效
   useEffect(() => {
     if (!purchaseBox) return;
     if (!availablePayMethods.some((method) => method.type === payMethod)) {
-      setPayMethod(availablePayMethods[0]?.type || 'alipay');
+      setPayMethod(availablePayMethods[0]?.type || '');
     }
   }, [availablePayMethods, purchaseBox, payMethod]);
 
@@ -322,7 +320,11 @@ const BlindBox = () => {
 
   const openPurchase = (box) => {
     if (!box || !activity.enabled) return;
-    setPayMethod(availablePayMethods[0]?.type || 'alipay');
+    if (availablePayMethods.length === 0) {
+      showWarning(t('暂无可用支付方式'));
+      return;
+    }
+    setPayMethod(availablePayMethods[0]?.type || '');
     setPurchaseBox(box);
   };
 
@@ -333,8 +335,22 @@ const BlindBox = () => {
 
   const handlePurchase = async () => {
     if (!purchaseBox || purchasing) return;
+    if (availablePayMethods.length === 0) {
+      showError(t('暂无可用支付方式'));
+      return;
+    }
+    if (!payMethod) {
+      showError(t('请选择支付方式'));
+      return;
+    }
 
     const currentBox = purchaseBox;
+    const selectedPaymentMethod = availablePayMethods.find(
+      (method) => method.type === payMethod,
+    ) || {
+      type: payMethod,
+      name: payMethod,
+    };
     setPurchasing(true);
     try {
       const result = await purchaseBlindBox(currentBox.id, payMethod);
@@ -345,7 +361,7 @@ const BlindBox = () => {
       }
 
       if (result.mode === 'qrcode') {
-        if (isWeChatBrowser()) {
+        if (payMethod === 'wxpay' && isWeChatBrowser()) {
           // 微信内无法扫描当前屏幕上的二维码，直接打开支付地址；
           // qrcode 可能是 weixin:// 协议，不可用时回退到 payurl。
           const checkoutUrl =
@@ -360,13 +376,14 @@ const BlindBox = () => {
           return;
         }
 
-        // 普通浏览器渲染二维码，等待用户扫码支付。
+        // 普通浏览器渲染二维码（支付宝在微信内也展示弹窗），等待用户扫码支付。
         setPurchaseBox(null);
         setQrPayment({
-          qrcode: result.qrcode,
+          qrcode: result.qrcode || result.payurl,
           payurl: result.payurl,
           trade_no: result.tradeNo,
           amountText: formatPrice(currentBox.price),
+          paymentMethod: selectedPaymentMethod,
         });
         return;
       }
@@ -537,6 +554,7 @@ const BlindBox = () => {
           onClose={() => setQrPayment(null)}
           qrcode={qrPayment?.qrcode || ''}
           amountText={qrPayment?.amountText || ''}
+          paymentMethod={qrPayment?.paymentMethod}
         />
 
         <RewardModal

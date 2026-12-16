@@ -27,9 +27,9 @@ func GetTopUpInfo(c *gin.Context) {
 	complianceConfirmed := operation_setting.IsPaymentComplianceConfirmed()
 
 	// 获取支付方式
-	payMethods := operation_setting.PayMethods
-	if !complianceConfirmed {
-		payMethods = []map[string]string{}
+	payMethods := []map[string]string{}
+	if complianceConfirmed {
+		payMethods = filterEpayPayMethods(operation_setting.PayMethods)
 	}
 
 	// 如果启用了 Stripe 支付，添加到支付方法列表
@@ -134,18 +134,17 @@ type AmountRequest struct {
 	Amount int64 `json:"amount"`
 }
 
+// GetEpayClient 返回第一个凭据完整的易支付通道客户端。
+// 新下单链路应使用 resolveEpayRoute 按支付方式选择通道；此函数保留给
+// 旧调用点和回调兜底使用。
 func GetEpayClient() *epay.Client {
-	if operation_setting.PayAddress == "" || operation_setting.EpayId == "" || operation_setting.EpayKey == "" {
-		return nil
+	for _, channel := range operation_setting.GetEpayChannels() {
+		client, err := buildEpayClient(channel)
+		if err == nil {
+			return client
+		}
 	}
-	withUrl, err := epay.NewClient(&epay.Config{
-		PartnerID: operation_setting.EpayId,
-		Key:       operation_setting.EpayKey,
-	}, operation_setting.PayAddress)
-	if err != nil {
-		return nil
-	}
-	return withUrl
+	return nil
 }
 
 func getPayMoney(amount int64, group string) float64 {
@@ -212,21 +211,20 @@ func RequestEpay(c *gin.Context) {
 		return
 	}
 
-	if !operation_setting.ContainsPayMethod(req.PaymentMethod) {
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "支付方式不存在"})
-		return
-	}
+	// 支付方式以通道配置为准：即使旧 PayMethods 尚未登记，只要通道启用了
+	// 该方式并具备完整凭据，仍允许下单（展示列表会自动补默认条目）。
 
 	callBackAddress := service.GetCallbackAddress()
 	returnUrl, _ := url.Parse(paymentReturnPath("/console/log"))
 	notifyUrl, _ := url.Parse(callBackAddress + "/api/user/epay/notify")
 	tradeNo := fmt.Sprintf("%s%d", common.GetRandomString(6), time.Now().Unix())
 	tradeNo = fmt.Sprintf("USR%dNO%s", id, tradeNo)
-	client := GetEpayClient()
-	if client == nil {
+	route, err := resolveEpayRoute(req.PaymentMethod)
+	if err != nil {
 		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "当前管理员未配置支付信息"})
 		return
 	}
+	client := route.Client
 	purchaseArgs := &epay.PurchaseArgs{
 		Type:           req.PaymentMethod,
 		ServiceTradeNo: tradeNo,
@@ -241,15 +239,15 @@ func RequestEpay(c *gin.Context) {
 		params    map[string]string
 		mapiOrder *epayMapiOrder
 	)
-	if strings.EqualFold(req.PaymentMethod, "wxpay") {
-		// 微信支付走 mapi.php 统一下单，返回二维码链接供前端自行渲染扫码窗口，
-		// 避免把用户重定向到七相支付的收银台页面。
+	if route.Method.QRCodeWrap {
+		// 该支付方式开启了二维码包装：走 mapi.php 统一下单，返回二维码链接
+		// 供前端自行渲染扫码窗口，避免跳转到支付商收银台页面。
 		mapiOrder, err = requestEpayMapiOrder(c.Request.Context(), client, purchaseArgs, c.ClientIP())
 	} else {
 		uri, params, err = client.Purchase(purchaseArgs)
 	}
 	if err != nil {
-		logger.LogError(c.Request.Context(), fmt.Sprintf("易支付 拉起支付失败 user_id=%d trade_no=%s payment_method=%s amount=%d error=%q", id, tradeNo, req.PaymentMethod, req.Amount, err.Error()))
+		logger.LogError(c.Request.Context(), fmt.Sprintf("易支付 拉起支付失败 user_id=%d trade_no=%s payment_method=%s channel=%s amount=%d error=%q", id, tradeNo, req.PaymentMethod, route.ChannelID, req.Amount, err.Error()))
 		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "拉起支付失败"})
 		return
 	}
@@ -265,6 +263,7 @@ func RequestEpay(c *gin.Context) {
 		Money:           payMoney,
 		TradeNo:         tradeNo,
 		PaymentMethod:   req.PaymentMethod,
+		PaymentChannel:  route.ChannelID,
 		PaymentProvider: model.PaymentProviderEpay,
 		CreateTime:      time.Now().Unix(),
 		Status:          common.TopUpStatusPending,
@@ -276,7 +275,7 @@ func RequestEpay(c *gin.Context) {
 		return
 	}
 	if mapiOrder != nil {
-		logger.LogInfo(c.Request.Context(), fmt.Sprintf("易支付 二维码订单创建成功 user_id=%d trade_no=%s gateway_trade_no=%s payment_method=%s amount=%d money=%.2f", id, tradeNo, mapiOrder.TradeNo, req.PaymentMethod, req.Amount, payMoney))
+		logger.LogInfo(c.Request.Context(), fmt.Sprintf("易支付 二维码订单创建成功 user_id=%d trade_no=%s gateway_trade_no=%s payment_method=%s channel=%s amount=%d money=%.2f", id, tradeNo, mapiOrder.TradeNo, req.PaymentMethod, route.ChannelID, req.Amount, payMoney))
 		c.JSON(http.StatusOK, gin.H{
 			"message": "success",
 			"data": gin.H{
@@ -368,18 +367,15 @@ func EpayNotify(c *gin.Context) {
 		_, _ = c.Writer.Write([]byte("fail"))
 		return
 	}
-	client := GetEpayClient()
-	if client == nil {
-		logger.LogError(c.Request.Context(), fmt.Sprintf("易支付 client 未初始化 path=%q client_ip=%s", c.Request.RequestURI, c.ClientIP()))
-		_, err := c.Writer.Write([]byte("fail"))
-		if err != nil {
-			logger.LogError(c.Request.Context(), fmt.Sprintf("易支付 webhook 响应写入失败 path=%q client_ip=%s error=%q", c.Request.RequestURI, c.ClientIP(), err.Error()))
+	preferredChannelID := ""
+	if tradeNo := params["out_trade_no"]; tradeNo != "" {
+		if topUp := model.GetTopUpByTradeNo(tradeNo); topUp != nil {
+			preferredChannelID = topUp.PaymentChannel
 		}
-		return
 	}
-	verifyInfo, err := client.Verify(params)
+	verifyInfo, verifiedChannelID, err := verifyEpayCallback(params, preferredChannelID)
 	if err == nil && verifyInfo.VerifyStatus {
-		logger.LogInfo(c.Request.Context(), fmt.Sprintf("易支付 webhook 验签成功 trade_no=%s callback_type=%s trade_status=%s client_ip=%s verify_info=%q", verifyInfo.ServiceTradeNo, verifyInfo.Type, verifyInfo.TradeStatus, c.ClientIP(), common.GetJsonString(verifyInfo)))
+		logger.LogInfo(c.Request.Context(), fmt.Sprintf("易支付 webhook 验签成功 trade_no=%s callback_type=%s trade_status=%s channel=%s client_ip=%s verify_info=%q", verifyInfo.ServiceTradeNo, verifyInfo.Type, verifyInfo.TradeStatus, verifiedChannelID, c.ClientIP(), common.GetJsonString(verifyInfo)))
 		_, err := c.Writer.Write([]byte("success"))
 		if err != nil {
 			logger.LogError(c.Request.Context(), fmt.Sprintf("易支付 webhook 响应写入失败 trade_no=%s client_ip=%s error=%q", verifyInfo.ServiceTradeNo, c.ClientIP(), err.Error()))
@@ -410,6 +406,12 @@ func EpayNotify(c *gin.Context) {
 				}
 				if topUp.PaymentProvider != model.PaymentProviderEpay {
 					return model.ErrPaymentMethodMismatch
+				}
+				if topUp.PaymentChannel != "" && verifiedChannelID != "" && topUp.PaymentChannel != verifiedChannelID {
+					return fmt.Errorf("epay channel mismatch: trade_no=%s order_channel=%s callback_channel=%s", topUp.TradeNo, topUp.PaymentChannel, verifiedChannelID)
+				}
+				if topUp.PaymentChannel == "" && verifiedChannelID != "" {
+					topUp.PaymentChannel = verifiedChannelID
 				}
 				if topUp.Status == common.TopUpStatusSuccess {
 					return nil

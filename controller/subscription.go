@@ -73,6 +73,29 @@ func GetSubscriptionSelf(c *gin.Context) {
 	})
 }
 
+func GetSelfSubscriptionOrder(c *gin.Context) {
+	userId := c.GetInt("id")
+	tradeNo := strings.TrimSpace(c.Query("trade_no"))
+	if tradeNo == "" {
+		common.ApiErrorMsg(c, "缺少订单号")
+		return
+	}
+	order := model.GetSubscriptionOrderByTradeNo(tradeNo)
+	if order == nil || order.UserId != userId {
+		common.ApiErrorMsg(c, "订单不存在")
+		return
+	}
+	common.ApiSuccess(c, gin.H{
+		"trade_no":       order.TradeNo,
+		"plan_id":        order.PlanId,
+		"money":          order.Money,
+		"status":         order.Status,
+		"payment_method": order.PaymentMethod,
+		"create_time":    order.CreateTime,
+		"complete_time":  order.CompleteTime,
+	})
+}
+
 func UpdateSubscriptionPreference(c *gin.Context) {
 	userId := c.GetInt("id")
 	var req BillingPreferenceRequest

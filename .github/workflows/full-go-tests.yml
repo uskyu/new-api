@@ -1,0 +1,23 @@
+name: Full Go Tests
+
+on:
+  push:
+    branches:
+      - HelpSelf-latest
+  workflow_dispatch:
+
+jobs:
+  go-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run full Go test suite
+        run: go test ./... -count=1

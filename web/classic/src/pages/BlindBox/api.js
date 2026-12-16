@@ -133,13 +133,15 @@ export async function purchaseBlindBox(boxId, paymentMethod) {
     data.mode === 'qrcode'
   ) {
     const qrcode = readString(data.qrcode);
-    if (!qrcode) {
+    const payurl = readString(data.payurl);
+    // 允许 qrcode 为空但 payurl 非空：页面会用 payurl 兜底生成二维码。
+    if (!qrcode && !payurl) {
       invalidResponse();
     }
     return {
       mode: 'qrcode',
       qrcode,
-      payurl: readString(data.payurl),
+      payurl,
       tradeNo: topLevelTradeNo || readString(data.trade_no),
     };
   }
@@ -167,7 +169,7 @@ const EXCLUDED_EPAY_METHOD_TYPES = [
 /**
  * 读取充值的可用支付方式，仅保留易支付方式。
  * GET /api/user/topup/info
- * 请求失败或没有可用方式时返回空数组，由页面回退到 alipay。
+ * 请求失败或没有可用方式时返回空数组，由页面提示“暂无可用支付方式”。
  */
 export async function getEpayPaymentMethods() {
   try {
@@ -194,7 +196,8 @@ export async function getEpayPaymentMethods() {
           method &&
           typeof method.type === 'string' &&
           method.type.length > 0 &&
-          !EXCLUDED_EPAY_METHOD_TYPES.includes(method.type),
+          !EXCLUDED_EPAY_METHOD_TYPES.includes(method.type) &&
+          !method.type.startsWith('waffo:'),
       )
       .filter((method) => {
         if (seenTypes.has(method.type)) return false;

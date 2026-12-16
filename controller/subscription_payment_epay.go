@@ -1,17 +1,18 @@
 package controller
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Calcium-Ion/go-epay/epay"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/samber/lo"
 )
@@ -45,10 +46,6 @@ func SubscriptionRequestEpay(c *gin.Context) {
 		common.ApiErrorMsg(c, "套餐金额过低")
 		return
 	}
-	if !operation_setting.ContainsPayMethod(req.PaymentMethod) {
-		common.ApiErrorMsg(c, "支付方式不存在")
-		return
-	}
 
 	userId := c.GetInt("id")
 	if plan.MaxPurchasePerUser > 0 {
@@ -78,8 +75,8 @@ func SubscriptionRequestEpay(c *gin.Context) {
 	tradeNo := fmt.Sprintf("%s%d", common.GetRandomString(6), time.Now().Unix())
 	tradeNo = fmt.Sprintf("SUBUSR%dNO%s", userId, tradeNo)
 
-	client := GetEpayClient()
-	if client == nil {
+	route, err := resolveEpayRoute(req.PaymentMethod)
+	if err != nil {
 		common.ApiErrorMsg(c, "当前管理员未配置支付信息")
 		return
 	}
@@ -90,6 +87,7 @@ func SubscriptionRequestEpay(c *gin.Context) {
 		Money:           plan.PriceAmount,
 		TradeNo:         tradeNo,
 		PaymentMethod:   req.PaymentMethod,
+		PaymentChannel:  route.ChannelID,
 		PaymentProvider: model.PaymentProviderEpay,
 		CreateTime:      time.Now().Unix(),
 		Status:          common.TopUpStatusPending,
@@ -98,7 +96,7 @@ func SubscriptionRequestEpay(c *gin.Context) {
 		common.ApiErrorMsg(c, "创建订单失败")
 		return
 	}
-	uri, params, err := client.Purchase(&epay.PurchaseArgs{
+	purchaseArgs := &epay.PurchaseArgs{
 		Type:           req.PaymentMethod,
 		ServiceTradeNo: tradeNo,
 		Name:           fmt.Sprintf("SUB:%s", plan.Title),
@@ -106,13 +104,95 @@ func SubscriptionRequestEpay(c *gin.Context) {
 		Device:         epay.PC,
 		NotifyUrl:      notifyUrl,
 		ReturnUrl:      returnUrl,
-	})
+	}
+	var (
+		uri       string
+		params    map[string]string
+		mapiOrder *epayMapiOrder
+	)
+	if route.Method.QRCodeWrap {
+		// 该支付方式开启了二维码包装：走 mapi.php 统一下单，返回二维码链接
+		// 供前端自行渲染扫码窗口，避免跳转到支付商收银台页面。
+		mapiOrder, err = requestEpayMapiOrder(c.Request.Context(), route.Client, purchaseArgs, c.ClientIP())
+	} else {
+		uri, params, err = route.Client.Purchase(purchaseArgs)
+	}
 	if err != nil {
 		_ = model.ExpireSubscriptionOrder(tradeNo, model.PaymentProviderEpay)
 		common.ApiErrorMsg(c, "拉起支付失败")
 		return
 	}
+	if mapiOrder != nil {
+		c.JSON(http.StatusOK, gin.H{
+			"message": "success",
+			"data": gin.H{
+				"mode":     "qrcode",
+				"trade_no": tradeNo,
+				"qrcode":   mapiOrder.QRCode,
+				"payurl":   mapiOrder.PayURL,
+			},
+			"trade_no": tradeNo,
+		})
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"message": "success", "data": params, "url": uri})
+}
+
+// reconcileEpayChannel 校验回调验签通道与订单创建时记录的通道是否一致。
+// 旧订单通道为空时允许通过，并由调用方回填；其余冲突一律拒绝。
+func reconcileEpayChannel(orderChannel, verifiedChannel string) (string, error) {
+	orderChannel = strings.TrimSpace(orderChannel)
+	verifiedChannel = strings.TrimSpace(verifiedChannel)
+	if orderChannel == "" {
+		return verifiedChannel, nil
+	}
+	if verifiedChannel == "" {
+		return "", errors.New("易支付回调缺少验签通道")
+	}
+	if !strings.EqualFold(orderChannel, verifiedChannel) {
+		return "", fmt.Errorf("易支付回调通道不匹配 order_channel=%s callback_channel=%s", orderChannel, verifiedChannel)
+	}
+	return verifiedChannel, nil
+}
+
+// loadVerifiedSubscriptionOrder 按回调中的订单号读取订阅订单，并用订单通道优先验签。
+// 验签成功且通道一致后，旧订单（通道为空）会先回填通道再返回。
+func loadVerifiedSubscriptionOrder(params map[string]string) (*model.SubscriptionOrder, *epay.VerifyRes, error) {
+	tradeNo := strings.TrimSpace(params["out_trade_no"])
+	if tradeNo == "" {
+		return nil, nil, errors.New("易支付回调缺少订单号")
+	}
+	order := model.GetSubscriptionOrderByTradeNo(tradeNo)
+	if order == nil {
+		return nil, nil, errors.New("订阅订单不存在")
+	}
+	if order.PaymentProvider != model.PaymentProviderEpay {
+		return nil, nil, model.ErrPaymentMethodMismatch
+	}
+
+	verifyInfo, verifiedChannelID, err := verifyEpayCallback(params, order.PaymentChannel)
+	if err != nil {
+		return nil, nil, err
+	}
+	if verifyInfo == nil || !verifyInfo.VerifyStatus {
+		return nil, nil, errors.New("易支付回调验签失败")
+	}
+	if strings.TrimSpace(verifyInfo.ServiceTradeNo) != tradeNo {
+		return nil, nil, errors.New("易支付回调订单号不一致")
+	}
+	channelID, err := reconcileEpayChannel(order.PaymentChannel, verifiedChannelID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if order.PaymentChannel == "" && channelID != "" {
+		if err := model.DB.Model(&model.SubscriptionOrder{}).
+			Where("trade_no = ?", tradeNo).
+			Update("payment_channel", channelID).Error; err != nil {
+			return nil, nil, err
+		}
+		order.PaymentChannel = channelID
+	}
+	return order, verifyInfo, nil
 }
 
 func SubscriptionEpayNotify(c *gin.Context) {
@@ -141,13 +221,8 @@ func SubscriptionEpayNotify(c *gin.Context) {
 		return
 	}
 
-	client := GetEpayClient()
-	if client == nil {
-		_, _ = c.Writer.Write([]byte("fail"))
-		return
-	}
-	verifyInfo, err := client.Verify(params)
-	if err != nil || !verifyInfo.VerifyStatus {
+	_, verifyInfo, err := loadVerifiedSubscriptionOrder(params)
+	if err != nil {
 		_, _ = c.Writer.Write([]byte("fail"))
 		return
 	}
@@ -196,13 +271,8 @@ func SubscriptionEpayReturn(c *gin.Context) {
 		return
 	}
 
-	client := GetEpayClient()
-	if client == nil {
-		c.Redirect(http.StatusFound, paymentReturnPath("/console/topup?pay=fail"))
-		return
-	}
-	verifyInfo, err := client.Verify(params)
-	if err != nil || !verifyInfo.VerifyStatus {
+	_, verifyInfo, err := loadVerifiedSubscriptionOrder(params)
+	if err != nil {
 		c.Redirect(http.StatusFound, paymentReturnPath("/console/topup?pay=fail"))
 		return
 	}

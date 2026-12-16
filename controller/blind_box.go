@@ -114,10 +114,6 @@ func PurchaseBlindBox(c *gin.Context) {
 		blindBoxPurchaseError(c, "盲盒活动未开启")
 		return
 	}
-	if !operation_setting.ContainsPayMethod(paymentMethod) {
-		blindBoxPurchaseError(c, "支付方式不存在")
-		return
-	}
 
 	box, err := model.GetBlindBoxById(req.BoxId)
 	if err != nil {
@@ -157,8 +153,8 @@ func PurchaseBlindBox(c *gin.Context) {
 		return
 	}
 
-	client := GetEpayClient()
-	if client == nil {
+	route, err := resolveEpayRoute(paymentMethod)
+	if err != nil {
 		blindBoxPurchaseError(c, "当前管理员未配置支付信息")
 		return
 	}
@@ -175,6 +171,7 @@ func PurchaseBlindBox(c *gin.Context) {
 		TiersSnapshot:   box.Tiers,
 		Status:          common.TopUpStatusPending,
 		PaymentMethod:   paymentMethod,
+		PaymentChannel:  route.ChannelID,
 		PaymentProvider: model.PaymentProviderEpay,
 		CreateTime:      common.GetTimestamp(),
 	}
@@ -214,23 +211,23 @@ func PurchaseBlindBox(c *gin.Context) {
 		params    map[string]string
 		mapiOrder *epayMapiOrder
 	)
-	if strings.EqualFold(paymentMethod, "wxpay") {
-		// 微信支付走 mapi.php 统一下单，返回二维码链接供前端自行渲染扫码窗口，
-		// 与充值流程保持一致。
-		mapiOrder, err = requestEpayMapiOrder(c.Request.Context(), client, purchaseArgs, c.ClientIP())
+	if route.Method.QRCodeWrap {
+		// 该支付方式开启了二维码包装：走 mapi.php 统一下单，返回二维码链接供
+		// 前端自行渲染扫码窗口，与充值流程保持一致。
+		mapiOrder, err = requestEpayMapiOrder(c.Request.Context(), route.Client, purchaseArgs, c.ClientIP())
 	} else {
-		uri, params, err = client.Purchase(purchaseArgs)
+		uri, params, err = route.Client.Purchase(purchaseArgs)
 	}
 	if err != nil {
 		if updateErr := model.MarkBlindBoxOrderFailed(tradeNo); updateErr != nil {
 			logger.LogError(c.Request.Context(), fmt.Sprintf("盲盒订单置为失败失败 trade_no=%s error=%q", tradeNo, updateErr.Error()))
 		}
-		logger.LogError(c.Request.Context(), fmt.Sprintf("盲盒 拉起支付失败 user_id=%d box_id=%d trade_no=%s payment_method=%s error=%q", userId, box.Id, tradeNo, paymentMethod, err.Error()))
+		logger.LogError(c.Request.Context(), fmt.Sprintf("盲盒 拉起支付失败 user_id=%d box_id=%d trade_no=%s payment_method=%s channel=%s error=%q", userId, box.Id, tradeNo, paymentMethod, route.ChannelID, err.Error()))
 		blindBoxPurchaseError(c, "拉起支付失败")
 		return
 	}
 	if mapiOrder != nil {
-		logger.LogInfo(c.Request.Context(), fmt.Sprintf("盲盒二维码订单创建成功 user_id=%d box_id=%d trade_no=%s gateway_trade_no=%s payment_method=%s price=%.2f", userId, box.Id, tradeNo, mapiOrder.TradeNo, paymentMethod, box.Price))
+		logger.LogInfo(c.Request.Context(), fmt.Sprintf("盲盒二维码订单创建成功 user_id=%d box_id=%d trade_no=%s gateway_trade_no=%s payment_method=%s channel=%s price=%.2f", userId, box.Id, tradeNo, mapiOrder.TradeNo, paymentMethod, route.ChannelID, box.Price))
 		c.JSON(http.StatusOK, gin.H{
 			"message": "success",
 			"data": gin.H{
@@ -294,32 +291,14 @@ func BlindBoxEpayNotify(c *gin.Context) {
 		return
 	}
 
-	client := GetEpayClient()
-	if client == nil {
-		logger.LogError(c.Request.Context(), fmt.Sprintf("盲盒易支付 client 未初始化 path=%q client_ip=%s", c.Request.RequestURI, c.ClientIP()))
+	// 先按订单号定位订单，再用订单所属通道验签，并在结算前完成通道一致性校验，
+	// 避免跨通道回调把订单结算到错误通道。
+	tradeNo := strings.TrimSpace(params["out_trade_no"])
+	if tradeNo == "" {
+		logger.LogWarn(c.Request.Context(), fmt.Sprintf("盲盒易支付 webhook 缺少订单号 path=%q client_ip=%s", c.Request.RequestURI, c.ClientIP()))
 		writeBlindBoxEpayResult(c, "fail")
 		return
 	}
-	verifyInfo, err := client.Verify(params)
-	if err != nil || !verifyInfo.VerifyStatus {
-		if err != nil {
-			logger.LogWarn(c.Request.Context(), fmt.Sprintf("盲盒易支付 webhook 验签失败 path=%q client_ip=%s error=%q", c.Request.RequestURI, c.ClientIP(), err.Error()))
-		} else {
-			logger.LogWarn(c.Request.Context(), fmt.Sprintf("盲盒易支付 webhook 验签失败 path=%q client_ip=%s verify_status=false", c.Request.RequestURI, c.ClientIP()))
-		}
-		writeBlindBoxEpayResult(c, "fail")
-		return
-	}
-
-	if verifyInfo.TradeStatus != epay.StatusTradeSuccess {
-		logger.LogInfo(c.Request.Context(), fmt.Sprintf("盲盒易支付 webhook 忽略事件 trade_no=%s trade_status=%s client_ip=%s", verifyInfo.ServiceTradeNo, verifyInfo.TradeStatus, c.ClientIP()))
-		writeBlindBoxEpayResult(c, "success")
-		return
-	}
-
-	tradeNo := verifyInfo.ServiceTradeNo
-	logger.LogInfo(c.Request.Context(), fmt.Sprintf("盲盒易支付 webhook 验签成功 trade_no=%s trade_status=%s client_ip=%s params=%q", tradeNo, verifyInfo.TradeStatus, c.ClientIP(), common.GetJsonString(params)))
-
 	order, err := model.GetBlindBoxOrderByTradeNo(tradeNo)
 	if err != nil {
 		logger.LogError(c.Request.Context(), fmt.Sprintf("盲盒易支付 webhook 订单不存在 trade_no=%s client_ip=%s error=%q", tradeNo, c.ClientIP(), err.Error()))
@@ -331,6 +310,46 @@ func BlindBoxEpayNotify(c *gin.Context) {
 		writeBlindBoxEpayResult(c, "fail")
 		return
 	}
+
+	verifyInfo, verifiedChannelID, err := verifyEpayCallback(params, order.PaymentChannel)
+	if err != nil || verifyInfo == nil || !verifyInfo.VerifyStatus {
+		if err != nil {
+			logger.LogWarn(c.Request.Context(), fmt.Sprintf("盲盒易支付 webhook 验签失败 trade_no=%s path=%q client_ip=%s error=%q", tradeNo, c.Request.RequestURI, c.ClientIP(), err.Error()))
+		} else {
+			logger.LogWarn(c.Request.Context(), fmt.Sprintf("盲盒易支付 webhook 验签失败 trade_no=%s path=%q client_ip=%s verify_status=false", tradeNo, c.Request.RequestURI, c.ClientIP()))
+		}
+		writeBlindBoxEpayResult(c, "fail")
+		return
+	}
+	if strings.TrimSpace(verifyInfo.ServiceTradeNo) != tradeNo {
+		logger.LogError(c.Request.Context(), fmt.Sprintf("盲盒易支付 webhook 订单号不一致 callback_trade_no=%s order_trade_no=%s client_ip=%s", verifyInfo.ServiceTradeNo, tradeNo, c.ClientIP()))
+		writeBlindBoxEpayResult(c, "fail")
+		return
+	}
+	channelID, err := reconcileEpayChannel(order.PaymentChannel, verifiedChannelID)
+	if err != nil {
+		logger.LogError(c.Request.Context(), fmt.Sprintf("盲盒易支付 webhook 通道校验失败 trade_no=%s client_ip=%s error=%q", tradeNo, c.ClientIP(), err.Error()))
+		writeBlindBoxEpayResult(c, "fail")
+		return
+	}
+	if order.PaymentChannel == "" && channelID != "" {
+		if err := model.DB.Model(&model.BlindBoxOrder{}).
+			Where("trade_no = ?", tradeNo).
+			Update("payment_channel", channelID).Error; err != nil {
+			logger.LogError(c.Request.Context(), fmt.Sprintf("盲盒易支付 webhook 回填订单通道失败 trade_no=%s channel=%s client_ip=%s error=%q", tradeNo, channelID, c.ClientIP(), err.Error()))
+			writeBlindBoxEpayResult(c, "fail")
+			return
+		}
+		order.PaymentChannel = channelID
+	}
+
+	if verifyInfo.TradeStatus != epay.StatusTradeSuccess {
+		logger.LogInfo(c.Request.Context(), fmt.Sprintf("盲盒易支付 webhook 忽略事件 trade_no=%s trade_status=%s client_ip=%s", tradeNo, verifyInfo.TradeStatus, c.ClientIP()))
+		writeBlindBoxEpayResult(c, "success")
+		return
+	}
+
+	logger.LogInfo(c.Request.Context(), fmt.Sprintf("盲盒易支付 webhook 验签成功 trade_no=%s trade_status=%s channel=%s client_ip=%s", tradeNo, verifyInfo.TradeStatus, channelID, c.ClientIP()))
 
 	if money := strings.TrimSpace(verifyInfo.Money); money != "" {
 		actualMoney, parseErr := strconv.ParseFloat(money, 64)

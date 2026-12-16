@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
   Button,
@@ -30,10 +30,18 @@ import {
   Tooltip,
   Typography,
 } from '@douyinfe/semi-ui';
-import { API, showError, showSuccess, renderQuota } from '../../helpers';
+import {
+  API,
+  showError,
+  showSuccess,
+  showWarning,
+  renderQuota,
+} from '../../helpers';
+import { isWeChatBrowser } from '../../helpers/browser';
 import { getCurrencyConfig } from '../../helpers/render';
 import { RefreshCw, Sparkles } from 'lucide-react';
 import SubscriptionPurchaseModal from './modals/SubscriptionPurchaseModal';
+import QrCodePaymentModal from './modals/QrCodePaymentModal';
 import {
   formatSubscriptionDuration,
   formatSubscriptionResetPeriod,
@@ -41,11 +49,44 @@ import {
 
 const { Text } = Typography;
 
-// 过滤易支付方式
+const SUBSCRIPTION_ORDER_POLL_INTERVAL_MS = 3000;
+const SUBSCRIPTION_ORDER_POLL_MAX_ATTEMPTS = 100;
+
+// 过滤易支付方式：排除 Stripe/Creem 以及 Waffo 系列独立网关。
 function getEpayMethods(payMethods = []) {
-  return (payMethods || []).filter(
-    (m) => m?.type && m.type !== 'stripe' && m.type !== 'creem',
-  );
+  return (payMethods || []).filter((m) => {
+    if (!m?.type) {
+      return false;
+    }
+    if (
+      m.type === 'stripe' ||
+      m.type === 'creem' ||
+      m.type === 'waffo' ||
+      m.type === 'waffo_pancake'
+    ) {
+      return false;
+    }
+    if (m.type.startsWith('waffo:')) {
+      return false;
+    }
+    return true;
+  });
+}
+
+function resolveSafePaymentUrl(value) {
+  const trimmed = (value || '').trim();
+  if (!trimmed) {
+    return '';
+  }
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol === 'http:' || url.protocol === 'https:') {
+      return url.href;
+    }
+  } catch (error) {
+    return '';
+  }
+  return '';
 }
 
 // 提交易支付表单
@@ -82,6 +123,7 @@ const SubscriptionPlansCard = ({
   activeSubscriptions = [],
   allSubscriptions = [],
   reloadSubscriptionSelf,
+  reloadUserInfo,
   withCard = true,
 }) => {
   const [open, setOpen] = useState(false);
@@ -89,6 +131,87 @@ const SubscriptionPlansCard = ({
   const [paying, setPaying] = useState(false);
   const [selectedEpayMethod, setSelectedEpayMethod] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [qrPayment, setQrPayment] = useState(null);
+
+  const refreshCallbacksRef = useRef({
+    reloadSubscriptionSelf,
+    reloadUserInfo,
+  });
+  useEffect(() => {
+    refreshCallbacksRef.current = {
+      reloadSubscriptionSelf,
+      reloadUserInfo,
+    };
+  }, [reloadSubscriptionSelf, reloadUserInfo]);
+
+  // 二维码弹窗打开后按订单号轮询订阅订单状态，支付成功后刷新订阅与用户信息。
+  useEffect(() => {
+    const tradeNo = qrPayment?.trade_no;
+    if (!tradeNo) {
+      return undefined;
+    }
+    let cancelled = false;
+    let attempts = 0;
+    let consecutiveFailures = 0;
+    const timer = window.setInterval(async () => {
+      attempts += 1;
+      if (attempts > SUBSCRIPTION_ORDER_POLL_MAX_ATTEMPTS) {
+        window.clearInterval(timer);
+        if (!cancelled) {
+          setQrPayment(null);
+          showWarning(t('订单轮询超时，请稍后在订阅记录中确认支付结果'));
+        }
+        return;
+      }
+      try {
+        const res = await API.get('/api/subscription/orders/self', {
+          params: { trade_no: tradeNo },
+          skipErrorHandler: true,
+        });
+        if (cancelled) {
+          return;
+        }
+        if (!res.data?.success) {
+          throw new Error(res.data?.message || 'poll failed');
+        }
+        consecutiveFailures = 0;
+        const status = res.data?.data?.status;
+        if (status === 'success') {
+          window.clearInterval(timer);
+          setQrPayment(null);
+          showSuccess(t('支付成功'));
+          const { reloadSubscriptionSelf: refreshSelf, reloadUserInfo } =
+            refreshCallbacksRef.current;
+          await refreshSelf?.();
+          await reloadUserInfo?.();
+          return;
+        }
+        if (status === 'failed' || status === 'expired') {
+          window.clearInterval(timer);
+          setQrPayment(null);
+          showError(
+            status === 'failed'
+              ? t('订阅支付失败，请重新购买')
+              : t('订单已过期，请重新购买'),
+          );
+        }
+      } catch (error) {
+        if (cancelled) {
+          return;
+        }
+        consecutiveFailures += 1;
+        if (consecutiveFailures >= 5) {
+          window.clearInterval(timer);
+          setQrPayment(null);
+          showError(t('订单轮询失败'));
+        }
+      }
+    }, SUBSCRIPTION_ORDER_POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [qrPayment, t]);
 
   const epayMethods = useMemo(() => getEpayMethods(payMethods), [payMethods]);
 
@@ -181,7 +304,50 @@ const SubscriptionPlansCard = ({
         payment_method: selectedEpayMethod,
       });
       if (res.data?.message === 'success') {
-        submitEpayForm({ url: res.data.url, params: res.data.data });
+        const data = res.data?.data;
+        if (
+          data &&
+          typeof data === 'object' &&
+          !Array.isArray(data) &&
+          data.mode === 'qrcode'
+        ) {
+          const paymentMethod = epayMethods.find(
+            (m) => m.type === selectedEpayMethod,
+          ) || {
+            type: selectedEpayMethod,
+            name: selectedEpayMethod,
+          };
+          const { symbol, rate } = getCurrencyConfig();
+          const planPrice = Number(selectedPlan?.plan?.price_amount || 0);
+          const convertedPrice = planPrice * rate;
+          const amountText = `${symbol}${convertedPrice.toFixed(
+            Number.isInteger(convertedPrice) ? 0 : 2,
+          )}`;
+          const qrPayload = {
+            qrcode: data.qrcode || data.payurl || '',
+            payurl: data.payurl || '',
+            trade_no: data.trade_no,
+            paymentMethod,
+            amountText,
+          };
+          if (selectedEpayMethod === 'wxpay' && isWeChatBrowser()) {
+            // 微信内无法扫描当前屏幕上的二维码，直接打开安全支付地址。
+            const target =
+              resolveSafePaymentUrl(data.qrcode) ||
+              resolveSafePaymentUrl(data.payurl);
+            if (!target) {
+              showError(t('支付跳转地址无效，请联系管理员'));
+              return;
+            }
+            closeBuy();
+            window.location.assign(target);
+            return;
+          }
+          closeBuy();
+          setQrPayment(qrPayload);
+          return;
+        }
+        submitEpayForm({ url: res.data.url, params: data });
         showSuccess(t('已发起支付'));
         closeBuy();
       } else {
@@ -684,6 +850,16 @@ const SubscriptionPlansCard = ({
         onPayStripe={payStripe}
         onPayCreem={payCreem}
         onPayEpay={payEpay}
+      />
+
+      {/* 订阅易支付二维码弹窗（挂在购买弹窗之外，避免重复实现二维码） */}
+      <QrCodePaymentModal
+        t={t}
+        open={Boolean(qrPayment)}
+        onClose={() => setQrPayment(null)}
+        qrcode={qrPayment?.qrcode || ''}
+        amountText={qrPayment?.amountText || ''}
+        paymentMethod={qrPayment?.paymentMethod}
       />
     </>
   );

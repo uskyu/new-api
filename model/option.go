@@ -446,6 +446,12 @@ func updateOptionMap(key string, value string) (err error) {
 		operation_setting.EpayId = value
 	case "EpayKey":
 		operation_setting.EpayKey = value
+	case operation_setting.EpayChannelsOptionKey:
+		err = operation_setting.UpdateEpayChannelsByJsonString(value)
+	case operation_setting.EpayChannelAKeyOptionKey:
+		operation_setting.SetEpayChannelKey(operation_setting.EpayChannelIDA, value)
+	case operation_setting.EpayChannelBKeyOptionKey:
+		operation_setting.SetEpayChannelKey(operation_setting.EpayChannelIDB, value)
 	case "Price":
 		operation_setting.Price, _ = strconv.ParseFloat(value, 64)
 	case "USDExchangeRate":

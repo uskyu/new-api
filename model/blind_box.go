@@ -68,6 +68,7 @@ type BlindBoxOrder struct {
 	TiersSnapshot     string  `json:"-" gorm:"type:text"`
 	Status            string  `json:"status" gorm:"type:varchar(20)"`
 	PaymentMethod     string  `json:"payment_method" gorm:"type:varchar(50)"`
+	PaymentChannel    string  `json:"payment_channel" gorm:"type:varchar(16);default:''"`
 	PaymentProvider   string  `json:"payment_provider" gorm:"type:varchar(50)"`
 	CreateTime        int64   `json:"create_time"`
 	CompleteTime      int64   `json:"complete_time"`
