@@ -8,6 +8,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 
 	"github.com/bytedance/gopkg/util/gopool"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -41,44 +42,47 @@ func NormalizeIPAddress(raw string) string {
 	return ip.String()
 }
 
-// recordUserIPChange updates the user's last IP and records the new
-// (user, IP) pair. It returns false without writing when the current IP is
-// empty, invalid, or unchanged from the previous IP.
-func recordUserIPChange(userId int, previousIP, currentIP string) (bool, error) {
+// Check before scheduling a worker; the common case needs no parsing or SQL.
+func changedUserIP(previousIP, currentIP string) string {
+	if currentIP == previousIP {
+		return ""
+	}
 	current := NormalizeIPAddress(currentIP)
-	if current == "" {
-		return false, nil
+	if current == "" || current == NormalizeIPAddress(previousIP) {
+		return ""
 	}
-	if current == NormalizeIPAddress(previousIP) {
-		return false, nil
-	}
+	return current
+}
 
-	now := common.GetTimestamp()
-	result := DB.Model(&User{}).Where("id = ?", userId).Updates(map[string]any{
-		"last_ip":    current,
-		"last_ip_at": now,
+func recordUserIPChange(userId int, previousIP, currentIP string) (bool, error) {
+	return persistUserIPChange(userId, changedUserIP(previousIP, currentIP))
+}
+
+func persistUserIPChange(userId int, current string) (bool, error) {
+	if current == "" || userId <= 0 {
+		return false, nil
+	}
+	changed := false
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		// Concurrent requests can have the same stale cached IP. Only the
+		// first transition should update history and invalidate the cache.
+		now := common.GetTimestamp()
+		result := tx.Model(&User{}).Where("id = ? AND (last_ip IS NULL OR last_ip <> ?)", userId, current).
+			Updates(map[string]any{"last_ip": current, "last_ip_at": now})
+		if result.Error != nil || result.RowsAffected == 0 {
+			return result.Error
+		}
+		changed = true
+		return tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "user_id"}, {Name: "ip"}},
+			DoUpdates: clause.Assignments(map[string]any{"last_seen_at": now}),
+		}).Create(&UserIPRecord{
+			UserId: userId, Ip: current, FirstSeenAt: now, LastSeenAt: now,
+		}).Error
 	})
-	if result.Error != nil {
-		return false, result.Error
-	}
-	if result.RowsAffected == 0 {
-		return false, nil
-	}
-
-	if err := DB.Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "user_id"}, {Name: "ip"}},
-		DoUpdates: clause.Assignments(map[string]any{
-			"last_seen_at": now,
-		}),
-	}).Create(&UserIPRecord{
-		UserId:      userId,
-		Ip:          current,
-		FirstSeenAt: now,
-		LastSeenAt:  now,
-	}).Error; err != nil {
+	if err != nil || !changed {
 		return false, err
 	}
-
 	if err := invalidateUserCache(userId); err != nil {
 		common.SysError(fmt.Sprintf("failed to invalidate user cache for user %d: %v", userId, err))
 	}
@@ -87,8 +91,12 @@ func recordUserIPChange(userId int, previousIP, currentIP string) (bool, error) 
 
 // RecordUserIPChangeAsync records an IP change in the background.
 func RecordUserIPChangeAsync(userId int, previousIP, currentIP string) {
+	current := changedUserIP(previousIP, currentIP)
+	if current == "" || userId <= 0 {
+		return
+	}
 	gopool.Go(func() {
-		if _, err := recordUserIPChange(userId, previousIP, currentIP); err != nil {
+		if _, err := persistUserIPChange(userId, current); err != nil {
 			common.SysError(fmt.Sprintf("failed to record user IP change for user %d: %v", userId, err))
 		}
 	})

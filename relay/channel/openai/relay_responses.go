@@ -115,55 +115,75 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	var started bool
 	var responseFailed bool
 
-	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
-
-		// 检查当前数据是否包含 completed 状态和 usage 信息
-		var streamResponse dto.ResponsesStreamResponse
-		if err := common.UnmarshalJsonStr(data, &streamResponse); err != nil {
-			logger.LogError(c, "failed to unmarshal stream response: "+err.Error())
-			sr.Error(err)
-			return
-		}
-		started = true
-		data = string(normalizeResponsesPayload([]byte(data), streamResponse.Response, "response."))
-		if err := helper.ResponseChunkData(c, streamResponse, data); err != nil {
+	var responseID string
+	helper.StreamScannerHandlerWithOptions(c, resp, info, helper.StreamScannerOptions{Responses: true}, func(data string, sr *helper.StreamResult) {
+		event, err := decodeResponsesEvent(data, true)
+		if err != nil {
 			sr.Stop(err)
 			return
 		}
-		if streamResponse.Type == "response.failed" || streamResponse.Type == "response.error" {
-			responseFailed = true
+		progress := info.StreamStatus.Responses
+		progress.Observe(event.Type, len(data))
+		started = true
+		outcome := event.TerminalStatus()
+		responseFailed = outcome == "failed" || outcome == "cancelled"
+		if event.Response != nil {
+			if responseID == "" {
+				responseID = event.Response.ID
+			}
+			// Usage belongs to the upstream result, even if the client's last
+			// write fails or a later terminal frame omits the counters.
+			if event.Response.Usage != nil {
+				*usage = responsesUsageForAccounting(event.Response.Usage)
+			}
 		}
-		switch streamResponse.Type {
-		case "response.completed", "response.done", "response.incomplete", "response.failed":
-			if streamResponse.Response != nil {
-				if streamResponse.Response.Usage != nil {
-					*usage = responsesUsageForAccounting(streamResponse.Response.Usage)
+		if outcome == "failed" && event.Type != "response.failed" {
+			failure := responsesStreamError(data, outcome).ToOpenAIError()
+			err = helper.ResponsesFailure(c, responseID, fmt.Sprint(failure.Code), failure.Message)
+		} else {
+			// Codex expects response.completed rather than the older done
+			// alias. Translate only a verified protocol terminal, never EOF.
+			if outcome != "" && event.Type != "response."+outcome {
+				event.Type = "response." + outcome
+				data, err = sjson.Set(data, "type", event.Type)
+				if err != nil {
+					sr.Stop(err)
+					return
 				}
+			}
+			data = string(normalizeResponsesPayload([]byte(data), event.Response, "response."))
+			err = helper.ResponseChunkData(c, *event, data)
+		}
+		if err != nil {
+			progress.WriteFailed = true
+			sr.Stop(err)
+			return
+		}
+		if outcome != "" {
+			progress.Outcome = outcome
+			if event.Response != nil {
 				if responseTextBuilder.Len() == 0 {
-					// Some upstreams only carry the generated output on the terminal event.
-					responseTextBuilder.WriteString(service.ExtractOutputTextFromResponses(streamResponse.Response))
+					responseTextBuilder.WriteString(service.ExtractOutputTextFromResponses(event.Response))
 				}
-				if streamResponse.Type == "response.completed" || streamResponse.Type == "response.done" {
-					if streamResponse.Response.HasImageGenerationCall() {
-						c.Set("image_generation_call", true)
-						c.Set("image_generation_call_quality", streamResponse.Response.GetQuality())
-						c.Set("image_generation_call_size", streamResponse.Response.GetSize())
-					}
+				if outcome == "completed" && event.Response.HasImageGenerationCall() {
+					c.Set("image_generation_call", true)
+					c.Set("image_generation_call_quality", event.Response.GetQuality())
+					c.Set("image_generation_call_size", event.Response.GetSize())
 				}
 			}
-			if streamResponse.Type == "response.completed" || streamResponse.Type == "response.done" {
-				sr.Done()
-				return
-			}
+			sr.Done()
+			return
+		}
+		switch event.Type {
 		case "response.output_text.delta", "response.function_call_arguments.delta",
 			"response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.refusal.delta":
 			// Every delta kind here is generated output that upstream bills as
 			// output tokens, so all of them feed the missing-usage estimate.
-			responseTextBuilder.WriteString(streamResponse.Delta)
+			responseTextBuilder.WriteString(event.Delta)
 		case dto.ResponsesOutputTypeItemDone:
 			// 函数调用处理
-			if streamResponse.Item != nil {
-				switch streamResponse.Item.Type {
+			if event.Item != nil {
+				switch event.Item.Type {
 				case dto.BuildInCallWebSearchCall:
 					if info != nil && info.ResponsesUsageInfo != nil && info.ResponsesUsageInfo.BuiltInTools != nil {
 						if webSearchTool, exists := info.ResponsesUsageInfo.BuiltInTools[dto.BuildInToolWebSearchPreview]; exists && webSearchTool != nil {
@@ -197,11 +217,18 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 	}
 
-	// Emit the terminal sentinel only for streams that ended normally. Truncated
-	// streams (timeout, scanner error, ping failure, client disconnect) must not
-	// look like a clean completion to the client.
-	if info != nil && info.StreamStatus != nil && info.StreamStatus.IsNormalEnd() && !info.StreamStatus.HasErrors() {
-		helper.Done(c)
+	status := info.StreamStatus
+	if status.IsNormalEnd() && !status.HasErrors() {
+		if err := helper.StringData(c, "[DONE]"); err != nil {
+			status.Responses.WriteFailed = true
+			status.RecordError("could not write Responses end marker")
+		}
+	} else if status.Responses.Outcome == "terminal_missing" && !status.Responses.WriteFailed &&
+		status.EndReason != relaycommon.StreamEndReasonClientGone && status.EndReason != relaycommon.StreamEndReasonPingFail {
+		if err := helper.ResponsesFailure(c, responseID, "terminal_missing", "Stream ended before a Responses terminal event"); err != nil {
+			status.Responses.WriteFailed = true
+			status.RecordError("could not write Responses failure")
+		}
 	}
 	return usage, nil
 }

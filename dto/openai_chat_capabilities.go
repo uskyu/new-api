@@ -23,12 +23,17 @@ func GetOpenAIChatCapabilities(model, effort string) OpenAIChatCapabilities {
 		return c
 	}
 	gpt5 := model == "gpt-5" || strings.HasPrefix(model, "gpt-5-") || strings.HasPrefix(model, "gpt-5.")
-	if !gpt5 && !isOpenAIChatSnapshot(model, "gpt-6-astra") {
+	gpt6Sampling := isOpenAIChatSnapshot(model, "gpt-6-sol") || isOpenAIChatSnapshot(model, "gpt-6-luna")
+	terra := isOpenAIChatSnapshot(model, "gpt-6.1-terra")
+	if !gpt5 && !gpt6Sampling && !terra && !isOpenAIChatSnapshot(model, "gpt-6-astra") &&
+		!isOpenAIChatSnapshot(model, "gpt-6.1-sol") && !isOpenAIChatSnapshot(model, "gpt-6.2-sol") &&
+		!isOpenAIChatSnapshot(model, "gpt-6.2-astra") && !isOpenAIChatSnapshot(model, "gpt-6.3-astra") {
 		return c
 	}
 	c.UseMaxCompletionTokens = true
 	c.UseDeveloperRole = true
-	sampling := false
+	// Terra defaults to reasoning; only an explicit none enables sampling.
+	sampling := (gpt6Sampling && (effort == "" || effort == "none")) || (terra && effort == "none")
 	if gpt5 && (effort == "" || effort == "none") {
 		for _, base := range []string{"gpt-5.1", "gpt-5.2", "gpt-5.4"} {
 			if isOpenAIChatSnapshot(model, base) {

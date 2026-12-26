@@ -53,6 +53,15 @@ func TestResponsesResponseToChatPreservesTextAndToolCalls(t *testing.T) {
 	require.Equal(t, `{"query":"status"}`, toolCalls[0].Function.Arguments)
 }
 
+func TestResponsesResponseToChatDoesNotRecoverCancelledTools(t *testing.T) {
+	for _, status := range []string{`"failed"`, `"cancelled"`, `"canceled"`} {
+		resp := &dto.OpenAIResponsesResponse{Status: []byte(status), Output: []dto.ResponsesOutput{{Type: "function_call", Name: "write_file", CallId: "call_stop"}}}
+		got, _, err := ResponsesResponseToChatCompletionsResponse(resp, "chatcmpl-test")
+		require.Error(t, err)
+		require.Nil(t, got)
+	}
+}
+
 func TestResponsesResponseToChatMapsIncompleteStatus(t *testing.T) {
 	resp := &dto.OpenAIResponsesResponse{
 		Status:            []byte(`"incomplete"`),
@@ -89,6 +98,25 @@ func TestResponsesResponseToChatPreservesReasoningText(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, got.Choices[0].Message.ReasoningContent)
 	require.Equal(t, "hidden reasoning", *got.Choices[0].Message.ReasoningContent)
+	require.Empty(t, got.Choices[0].Message.StringContent())
+}
+
+func TestBufferedTerminalPreservesAllMessages(t *testing.T) {
+	state := newResponsesStreamTestState()
+	resp := &dto.OpenAIResponsesResponse{Output: []dto.ResponsesOutput{
+		{Type: "message", Content: []dto.ResponsesOutputContent{{Type: "output_text", Text: "first"}}},
+		{Type: "message", Content: []dto.ResponsesOutputContent{{Type: "output_text", Text: " second"}}},
+	}}
+	chunks := mustResponsesStreamChunks(t, state, &dto.ResponsesStreamResponse{Type: "response.completed", Response: resp})
+	var text string
+	for _, chunk := range chunks {
+		for _, choice := range chunk.Choices {
+			text += choice.Delta.GetContentString()
+		}
+	}
+	require.Equal(t, "first second", text)
+	require.Equal(t, 1, countFinishReasons(chunks))
+	require.Empty(t, FinalizeResponsesToChatStream(state))
 }
 
 func TestResponsesResponseCreatedAtAcceptsIntegerAndDecimal(t *testing.T) {

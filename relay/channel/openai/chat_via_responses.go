@@ -8,7 +8,6 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
-	"github.com/QuantumNous/new-api/logger"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
@@ -35,6 +34,10 @@ func OaiResponsesToChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
 
+	status := common.JsonRawMessageToString(responsesResp.Status)
+	if status == "cancelled" || status == "canceled" {
+		return nil, types.NewOpenAIError(fmt.Errorf("upstream response cancelled"), types.ErrorCodeBadResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+	}
 	if oaiError := responsesResp.GetOpenAIError(); oaiError != nil && oaiError.Type != "" {
 		return nil, types.WithOpenAIError(*oaiError, resp.StatusCode)
 	}
@@ -113,33 +116,25 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		return true
 	}
 
-	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
-		if streamErr != nil {
+	helper.StreamScannerHandlerWithOptions(c, resp, info, helper.StreamScannerOptions{Responses: true}, func(data string, sr *helper.StreamResult) {
+		streamResp, err := decodeResponsesEvent(data, false)
+		if err != nil {
+			streamErr = types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway)
 			sr.Stop(streamErr)
 			return
 		}
-
-		var streamResp dto.ResponsesStreamResponse
-		if err := common.UnmarshalJsonStr(data, &streamResp); err != nil {
-			logger.LogError(c, "failed to unmarshal responses stream event: "+err.Error())
-			sr.Error(err)
-			return
+		progress := info.StreamStatus.Responses
+		progress.Observe(streamResp.Type, len(data))
+		progress.Outcome = streamResp.TerminalStatus()
+		if streamResp.Response != nil && streamResp.Response.Usage != nil {
+			state.Usage = openaicompat.UsageFromResponsesUsage(streamResp.Response.Usage)
 		}
-
-		if streamResp.Type == "response.error" || streamResp.Type == "response.failed" {
-			if streamResp.Response != nil {
-				if oaiErr := streamResp.Response.GetOpenAIError(); oaiErr != nil && oaiErr.Type != "" {
-					streamErr = types.WithOpenAIError(*oaiErr, http.StatusInternalServerError)
-					sr.Stop(streamErr)
-					return
-				}
-			}
-			streamErr = types.NewOpenAIError(fmt.Errorf("responses stream error: %s", streamResp.Type), types.ErrorCodeBadResponse, http.StatusInternalServerError)
+		if progress.Outcome == "failed" || progress.Outcome == "cancelled" {
+			streamErr = responsesStreamError(data, progress.Outcome)
 			sr.Stop(streamErr)
 			return
 		}
-
-		chunks, err := openaicompat.ResponsesStreamEventToChatChunks(&streamResp, state)
+		chunks, err := openaicompat.ResponsesStreamEventToChatChunks(streamResp, state)
 		if err != nil {
 			streamErr = types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)
 			sr.Stop(streamErr)
@@ -147,14 +142,38 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		}
 		for _, chunk := range chunks {
 			if !sendChatChunk(chunk) {
+				progress.WriteFailed = true
 				sr.Stop(streamErr)
 				return
 			}
 		}
+		if progress.Outcome != "" {
+			sr.Done()
+		}
 	})
 
+	status := info.StreamStatus
+	if streamErr == nil && (status.Responses.Outcome == "terminal_missing" || status.Responses.Outcome == "" ||
+		(status.Responses.Outcome == "completed" && !status.IsNormalEnd())) {
+		streamErr = types.NewOpenAIError(fmt.Errorf("responses stream ended before its terminal event"), types.ErrorCodeBadResponse, http.StatusBadGateway)
+	}
 	if streamErr != nil {
-		return nil, streamErr
+		// A failed, cancelled or truncated tool stream must never be finalized
+		// into a successful tool_calls finish. Settle already delivered output.
+		usage := state.Usage
+		if status.Responses.Outcome == "cancelled" || status.DownstreamStarted || status.Responses.WriteFailed {
+			types.ErrOptionWithSkipRetry()(streamErr)
+		}
+		if usage.TotalTokens == 0 && state.UsageText() == "" {
+			return nil, streamErr
+		}
+		if usage.TotalTokens == 0 {
+			usage = service.ResponseText2Usage(c, state.UsageText(), info.UpstreamModelName, info.GetEstimatePromptTokens())
+		}
+		if !status.Responses.WriteFailed && c.Request.Context().Err() == nil {
+			helper.StreamErrorData(c, info.RelayFormat, streamErr, info)
+		}
+		return usage, nil
 	}
 
 	usage := state.Usage
@@ -173,7 +192,11 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 	}
 	if info.RelayFormat == types.RelayFormatOpenAI && info.ShouldIncludeUsage && usage != nil {
 		if err := helper.ObjectData(c, helper.GenerateFinalUsageResponse(responseId, state.Created, state.Model, *usage)); err != nil {
-			return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)
+			// The upstream has completed. A client disconnect during the last
+			// usage write is not grounds for a retry or a whole-request refund.
+			status.Responses.WriteFailed = true
+			status.RecordError("could not write final Chat usage")
+			return usage, nil
 		}
 	}
 

@@ -77,7 +77,7 @@ func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, m
 	appendBillingInfo(relayInfo, other)
 	appendGroupFallbackInfo(ctx, relayInfo, other)
 	appendParamOverrideInfo(relayInfo, other)
-	appendStreamStatus(relayInfo, other)
+	AppendStreamStatus(relayInfo, other)
 	return other
 }
 
@@ -112,7 +112,9 @@ func appendParamOverrideInfo(relayInfo *relaycommon.RelayInfo, other map[string]
 	other["po"] = relayInfo.ParamOverrideAudit
 }
 
-func appendStreamStatus(relayInfo *relaycommon.RelayInfo, other map[string]interface{}) {
+// AppendStreamStatus shares the same transport and protocol diagnostics across
+// consumption logs and failures that returned before settlement.
+func AppendStreamStatus(relayInfo *relaycommon.RelayInfo, other map[string]interface{}) {
 	if relayInfo == nil || other == nil || !relayInfo.IsStream || relayInfo.StreamStatus == nil {
 		return
 	}
@@ -125,14 +127,32 @@ func appendStreamStatus(relayInfo *relaycommon.RelayInfo, other map[string]inter
 		"status":     status,
 		"end_reason": string(ss.EndReason),
 	}
+	if progress := ss.Responses; progress != nil {
+		streamInfo["response_status"] = progress.Outcome
+		streamInfo["last_event"] = progress.LastEvent
+		streamInfo["last_event_gap_ms"] = progress.IdleAtEnd.Milliseconds()
+		streamInfo["max_event_gap_ms"] = progress.MaxGap.Milliseconds()
+		streamInfo["data_bytes"] = progress.DataBytes
+		streamInfo["sent_bytes"] = progress.DownstreamBytes
+		streamInfo["heartbeats"] = progress.Heartbeats
+		if status == "error" {
+			direction := "upstream"
+			if progress.WriteFailed || ss.EndReason == relaycommon.StreamEndReasonClientGone || ss.EndReason == relaycommon.StreamEndReasonPingFail {
+				direction = "downstream"
+			} else if ss.EndReason == relaycommon.StreamEndReasonPanic {
+				direction = "gateway"
+			}
+			streamInfo["direction"] = direction
+		}
+	}
 	if ss.EndError != nil {
-		streamInfo["end_error"] = ss.EndError.Error()
+		streamInfo["end_error"] = common.MaskSensitiveInfo(ss.EndError.Error())
 	}
 	if ss.ErrorCount > 0 {
 		streamInfo["error_count"] = ss.ErrorCount
 		messages := make([]string, 0, len(ss.Errors))
 		for _, e := range ss.Errors {
-			messages = append(messages, e.Message)
+			messages = append(messages, common.MaskSensitiveInfo(e.Message))
 		}
 		streamInfo["errors"] = messages
 	}

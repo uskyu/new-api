@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/cachex"
+	"github.com/go-redis/redis/v8"
 	"github.com/samber/hot"
 	"golang.org/x/sync/singleflight"
 )
@@ -45,6 +47,7 @@ var (
 
 	riskControlCacheMiss       singleflight.Group
 	riskControlCacheGeneration atomic.Uint64
+	riskRedisBypassUntil       atomic.Int64
 )
 
 // riskPageSnapshot is the cached shape of a paginated risk-control list.
@@ -148,12 +151,48 @@ func riskControlCacheKey(prefix string, query any) (string, error) {
 	return prefix + ":" + hex.EncodeToString(digest[:]), nil
 }
 
+const riskRedisGeneration = "new-api:risk_control:v2:generation"
+
+// A concurrent failed read must not shorten a failed invalidation's TTL.
+func bypassRiskRedis(duration time.Duration) {
+	until := time.Now().Add(duration).UnixNano()
+	for previous := riskRedisBypassUntil.Load(); previous < until; previous = riskRedisBypassUntil.Load() {
+		if riskRedisBypassUntil.CompareAndSwap(previous, until) {
+			return
+		}
+	}
+}
+
+// A single generation key replaces three scans over the entire Redis DB.
+// All older pages expire naturally in at most 20 seconds. A failed generation
+// read must bypass Redis, not return a possibly stale moderation snapshot.
+func riskVersionedKey(key string) (string, bool) {
+	if !common.RedisEnabled || common.RDB == nil {
+		return key, true
+	}
+	if time.Now().UnixNano() < riskRedisBypassUntil.Load() {
+		return "", false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	version, err := common.RDB.Get(ctx, riskRedisGeneration).Result()
+	if err != nil && err != redis.Nil {
+		bypassRiskRedis(time.Second)
+		common.SysError("risk cache generation unavailable: " + err.Error())
+		return "", false
+	}
+	return key + ":v2:" + version, true
+}
+
 // GetRiskOverviewCached returns the overview counters, reusing a short-lived
 // aggregate snapshot so repeated dashboard entries do not re-run the counts.
 func GetRiskOverviewCached() (*model.RiskOverview, error) {
 	cache := getRiskOverviewCache()
-	key := riskOverviewCacheKey
 	generation := riskControlCacheGeneration.Load()
+	key, cacheable := riskVersionedKey(riskOverviewCacheKey)
+	if !cacheable {
+		return model.GetRiskOverview()
+	}
 	if cached, found, err := cache.Get(key); err == nil && found && cached != nil {
 		return cached, nil
 	} else if err != nil {
@@ -189,6 +228,10 @@ func GetRiskOverviewCached() (*model.RiskOverview, error) {
 // cache misses so a burst of identical requests performs a single query.
 func getOrLoadRiskControlPage[T any](cache *cachex.HybridCache[riskPageSnapshot[T]], flightPrefix, key string, ttl time.Duration, loader func() ([]*T, int64, error)) ([]*T, int64, error) {
 	generation := riskControlCacheGeneration.Load()
+	key, cacheable := riskVersionedKey(key)
+	if !cacheable {
+		return loader()
+	}
 	if cached, found, err := cache.Get(key); err == nil && found {
 		return cached.Items, cached.Total, nil
 	} else if err != nil {
@@ -256,6 +299,17 @@ func GetRiskInvitersCached(keyword, banState string, minInvites int, sortBy, ord
 // before invalidation from repopulating stale entries.
 func InvalidateRiskControlCache() {
 	riskControlCacheGeneration.Add(1)
+	if common.RedisEnabled && common.RDB != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		defer cancel()
+		if err := common.RDB.Set(ctx, riskRedisGeneration, common.GetUUID(), 0).Err(); err != nil {
+			// A failed invalidation must never make this process trust the old
+			// Redis pages when the connection comes back.
+			bypassRiskRedis(max(riskSharedIPsCacheTTL, riskInvitersCacheTTL, riskOverviewCacheTTL))
+			common.SysError("risk cache invalidation failed: " + err.Error())
+		}
+		return
+	}
 	if _, err := getRiskOverviewCache().DeleteByPrefix(riskOverviewCachePrefix); err != nil {
 		common.SysError("risk overview cache invalidation failed: " + err.Error())
 	}

@@ -15,7 +15,6 @@ import (
 
 const (
 	riskBatchUserLimit     = 2000
-	riskBatchIPUserLimit   = 5000
 	riskBatchFilterLimit   = 30000
 	riskFilterCollectLimit = 1000
 )
@@ -56,6 +55,16 @@ func riskBadRequest(c *gin.Context, message string) {
 		"success": false,
 		"message": message,
 	})
+}
+
+func respondRiskBatch(c *gin.Context, result *model.BatchResult, err error) {
+	// Earlier chunks may have committed even if a later one failed.
+	service.InvalidateRiskControlCache()
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, result)
 }
 
 func requireRiskReason(c *gin.Context, reason string) (string, bool) {
@@ -188,12 +197,7 @@ func BatchRiskUserStatus(c *gin.Context) {
 		string(scopeJson),
 		0,
 	)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	service.InvalidateRiskControlCache()
-	common.ApiSuccess(c, result)
+	respondRiskBatch(c, result, err)
 }
 
 // BatchRiskIPStatus disables or enables all users observed with one IP.
@@ -215,17 +219,16 @@ func BatchRiskIPStatus(c *gin.Context) {
 	}
 
 	userIds, err := model.ResolveRiskUserIDsByIP(ip)
+	if err == model.ErrRiskGroupBatchTooLarge {
+		riskBadRequest(c, err.Error())
+		return
+	}
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	userIds = model.UniquePositiveUserIDs(userIds)
 	if len(userIds) == 0 {
 		riskBadRequest(c, "ip did not match any users")
-		return
-	}
-	if len(userIds) > riskBatchIPUserLimit {
-		riskBadRequest(c, fmt.Sprintf("ip matched %d users, exceeds the limit of %d", len(userIds), riskBatchIPUserLimit))
 		return
 	}
 
@@ -243,12 +246,7 @@ func BatchRiskIPStatus(c *gin.Context) {
 		string(scopeJson),
 		0,
 	)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	service.InvalidateRiskControlCache()
-	common.ApiSuccess(c, result)
+	respondRiskBatch(c, result, err)
 }
 
 // PreviewRiskFilter returns the candidate window, matched scope and sample.
@@ -355,12 +353,7 @@ func BatchRiskFilterStatus(c *gin.Context) {
 		string(scopeJson),
 		boundaryId,
 	)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	service.InvalidateRiskControlCache()
-	common.ApiSuccess(c, result)
+	respondRiskBatch(c, result, err)
 }
 
 // RevokeRiskBanBatch restores users disabled by a previous batch.
@@ -371,12 +364,7 @@ func RevokeRiskBanBatch(c *gin.Context) {
 		return
 	}
 	result, err := model.RevokeUserBanBatch(c.GetInt("id"), batchId)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	service.InvalidateRiskControlCache()
-	common.ApiSuccess(c, result)
+	respondRiskBatch(c, result, err)
 }
 
 // ListRiskBanBatches returns the batch audit trail.
@@ -489,16 +477,16 @@ func BatchRiskInviterStatus(c *gin.Context) {
 	}
 
 	userIds, err := model.ResolveRiskInviterBatchUserIDs(inviterId, req.IncludeInviter)
+	if err == model.ErrRiskGroupBatchTooLarge {
+		riskBadRequest(c, err.Error())
+		return
+	}
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
 	if len(userIds) == 0 {
 		riskBadRequest(c, "inviter has no invitees")
-		return
-	}
-	if len(userIds) > riskBatchIPUserLimit {
-		riskBadRequest(c, fmt.Sprintf("inviter matched %d users, exceeds the limit of %d", len(userIds), riskBatchIPUserLimit))
 		return
 	}
 
@@ -519,10 +507,5 @@ func BatchRiskInviterStatus(c *gin.Context) {
 		string(scopeJson),
 		0,
 	)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	service.InvalidateRiskControlCache()
-	common.ApiSuccess(c, result)
+	respondRiskBatch(c, result, err)
 }

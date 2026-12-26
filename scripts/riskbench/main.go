@@ -166,6 +166,12 @@ func seedBenchData(db *gorm.DB) (*datasetCounts, error) {
 		sharedRecords += 2 + g%19
 	}
 	sharedRecords += 20 * 50
+	// Model the original Docker proxy misconfiguration without changing the
+	// total row count, so database results remain comparable across runs.
+	largeGroups := []int{5000, 10000, 30000}
+	for _, n := range largeGroups {
+		sharedRecords += n
+	}
 	remainingRecords := ipRecordTarget - baseRecords - sharedRecords
 	if remainingRecords < 0 {
 		remainingRecords = 0
@@ -216,6 +222,14 @@ func seedBenchData(db *gorm.DB) (*datasetCounts, error) {
 			lastSeen := now - int64((p*97+k*29)%86400)
 			firstSeen := lastSeen - 7200 - int64(k)
 			if err := ipRecords.Add(1+(p*101+k*997)%userCount, ip, firstSeen, lastSeen); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for group, members := range largeGroups {
+		ip := fmt.Sprintf("203.0.113.%d", group+1)
+		for id := 1; id <= members; id++ {
+			if err := ipRecords.Add(id, ip, now-3600, now); err != nil {
 				return nil, err
 			}
 		}
@@ -559,6 +573,21 @@ func run() error {
 		{"model.GetRiskSharedIPs(min_users=50, active_24h=false, page=1/10)", func() error {
 			_, _, err := model.GetRiskSharedIPs("", "", "", 50, false, "user_count", "desc", 1, 10)
 			return err
+		}},
+		{"model.GetRiskSharedIPs(single IP groups: 30000/10000/5000)", func() error {
+			rows, total, err := model.GetRiskSharedIPs("", "", "", 5000, false, "user_count", "desc", 1, 10)
+			if err != nil {
+				return err
+			}
+			if total != 3 || len(rows) != 3 {
+				return fmt.Errorf("expected three concentrated IPs, got %d/%d", len(rows), total)
+			}
+			for i, size := range []int64{30000, 10000, 5000} {
+				if rows[i].UserCount != size || len(rows[i].Users) != 50 || rows[i].Users[49].Id != 50 {
+					return fmt.Errorf("incorrect group %d: total=%d preview=%d", i, rows[i].UserCount, len(rows[i].Users))
+				}
+			}
+			return nil
 		}},
 		{"model.GetRiskInviters(min_invites=1, page=1/10)", func() error {
 			_, _, err := model.GetRiskInviters("", "", 1, "invitee_count", "desc", 1, 10)

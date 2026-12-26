@@ -322,6 +322,11 @@ func DoApiRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 	if err != nil {
 		return nil, fmt.Errorf("new request failed: %w", err)
 	}
+	if info.IsStream && info.RelayMode == constant.RelayModeResponses {
+		// Cancel even while waiting for headers. Do not bind the Claude drain
+		// path, which still needs final usage after a client disconnect.
+		req = req.WithContext(c.Request.Context())
+	}
 	ApplyUpstreamBodyMetadata(req, info)
 	headers := req.Header
 	err = a.SetupRequestHeader(c, &headers, info)

@@ -58,7 +58,7 @@ func setupTopupControllerTestDB(t *testing.T) *gorm.DB {
 	require.NoError(t, db.AutoMigrate(
 		&model.User{},
 		&model.Token{},
-		&model.TopUp{},
+		model.TopUpSchemaModel(db),
 		&model.Log{},
 		&model.ErrorUserHandlingState{},
 		&model.ErrorUserHandlingHistory{},

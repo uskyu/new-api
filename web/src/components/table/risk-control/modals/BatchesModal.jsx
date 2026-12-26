@@ -94,7 +94,14 @@ const BatchesModal = ({
         title: t('状态'),
         dataIndex: 'status',
         width: 100,
-        render: (status) => {
+        render: (status, record) => {
+          if (status === 'applied' && record.revoked_at > 0) {
+            return (
+              <Tag color='orange' shape='circle' size='small'>
+                {t('处理中')}
+              </Tag>
+            );
+          }
           if (status === 'applied') {
             return (
               <Tag color='green' shape='circle' size='small'>
@@ -129,7 +136,7 @@ const BatchesModal = ({
         width: 100,
         fixed: 'right',
         render: (text, record) =>
-          record.status === 'applied' ? (
+          record.status === 'applied' && record.action === 'disable' ? (
             <Popconfirm
               title={t('确定撤销该批次？')}
               content={t('撤销将恢复本次操作影响的用户状态')}

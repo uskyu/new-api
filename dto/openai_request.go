@@ -247,8 +247,13 @@ const CustomType = "custom"
 type ToolCallRequest struct {
 	ID       string          `json:"id,omitempty"`
 	Type     string          `json:"type"`
-	Function FunctionRequest `json:"function,omitempty"`
+	Function FunctionRequest `json:"function,omitempty,omitzero"`
 	Custom   json.RawMessage `json:"custom,omitempty"`
+	// Responses-style custom tools can also arrive flat on the Chat endpoint.
+	Name        string          `json:"name,omitempty"`
+	Description string          `json:"description,omitempty"`
+	Format      json.RawMessage `json:"format,omitempty"`
+	Input       *string         `json:"input,omitempty"`
 }
 
 type FunctionRequest struct {

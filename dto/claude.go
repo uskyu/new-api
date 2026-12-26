@@ -454,6 +454,7 @@ func ProcessTools(tools []any) ([]*Tool, []*ClaudeWebSearchTool) {
 type Thinking struct {
 	Type         string `json:"type,omitempty"`
 	BudgetTokens *int   `json:"budget_tokens,omitempty"`
+	Display      string `json:"display,omitempty"`
 	// BlockBinding carries the client's preserved-thinking controls, such as
 	// {"prefix_mismatch_behavior":"drop_block"}. It is forwarded verbatim and
 	// never added by the gateway.

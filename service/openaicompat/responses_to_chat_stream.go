@@ -93,10 +93,15 @@ func (s *ResponsesToChatStreamState) UsageText() string {
 }
 
 func ResponsesStreamEventToChatChunks(event *dto.ResponsesStreamResponse, state *ResponsesToChatStreamState) ([]dto.ChatCompletionsStreamResponse, error) {
-	if event == nil || state == nil {
+	if event == nil || state == nil || state.finalized {
 		return nil, nil
 	}
 
+	switch status := event.TerminalStatus(); status {
+	case "failed", "cancelled":
+		state.finalized = true
+		return nil, fmt.Errorf("responses stream ended with %s", status)
+	}
 	switch event.Type {
 	case responsesEventCreated:
 		state.applyResponseMetadata(event.Response)
@@ -120,11 +125,8 @@ func ResponsesStreamEventToChatChunks(event *dto.ResponsesStreamResponse, state 
 	case responsesEventFunctionArgsDone, responsesEventCustomToolInputDone:
 		return state.flushPendingTool(event), nil
 	case responsesEventCompleted, responsesEventDone, responsesEventIncomplete:
-		if state.finalized {
-			return nil, nil
-		}
 		response := event.Response
-		if event.Type == responsesEventIncomplete {
+		if event.Type == responsesEventIncomplete || event.TerminalStatus() == "incomplete" {
 			response = ensureIncompleteResponse(response)
 		}
 		state.applyResponseMetadata(response)
@@ -193,10 +195,13 @@ func (s *ResponsesToChatStreamState) terminalOutputChunks(response *dto.OpenAIRe
 	}
 
 	var chunks []dto.ChatCompletionsStreamResponse
+	// Decide once per terminal, not once per item: multiple buffered messages
+	// can be present without any preceding delta.
+	sendText, sendReasoning := !s.hasSentText, !s.hasSentReasoning
 	for i := range response.Output {
 		out := &response.Output[i]
 		switch {
-		case out.Type == responsesOutputTypeMessage && !s.hasSentText:
+		case out.Type == responsesOutputTypeMessage && sendText:
 			var text strings.Builder
 			for _, c := range out.Content {
 				if c.Type == "output_text" && c.Text != "" {
@@ -204,7 +209,7 @@ func (s *ResponsesToChatStreamState) terminalOutputChunks(response *dto.OpenAIRe
 				}
 			}
 			chunks = append(chunks, s.textDelta(text.String())...)
-		case out.Type == responsesOutputTypeReasoning && !s.hasSentReasoning:
+		case out.Type == responsesOutputTypeReasoning && sendReasoning:
 			var reasoning strings.Builder
 			for _, c := range out.Content {
 				if c.Text != "" {

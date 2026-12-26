@@ -80,6 +80,10 @@ func ResponsesResponseToChatCompletionsResponse(resp *dto.OpenAIResponsesRespons
 		return nil, nil, errors.New("response is nil")
 	}
 
+	switch responseStatusString(resp) {
+	case "failed", "cancelled", "canceled":
+		return nil, nil, errors.New("cannot convert a failed or cancelled response into a Chat completion")
+	}
 	text := ExtractOutputTextFromResponses(resp)
 	reasoning := ExtractReasoningTextFromResponses(resp)
 
@@ -173,6 +177,11 @@ func ExtractOutputTextFromResponses(resp *dto.OpenAIResponsesResponse) string {
 		return sb.String()
 	}
 	for _, out := range resp.Output {
+		// A reasoning-only response has no assistant text. Do not copy private
+		// reasoning into both content and reasoning_content on the fallback path.
+		if out.Type == responsesOutputTypeReasoning || isResponsesToolOutputType(out.Type) {
+			continue
+		}
 		for _, c := range out.Content {
 			if c.Text != "" {
 				sb.WriteString(c.Text)

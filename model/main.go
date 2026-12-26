@@ -337,10 +337,14 @@ func ensureUserCreatedAtColumn() error {
 	if !DB.Migrator().HasTable(&User{}) {
 		return nil
 	}
-	if !DB.Migrator().HasColumn(&User{}, "created_at") {
-		if err := DB.Migrator().AddColumn(&User{}, "CreatedAt"); err != nil {
+	if DB.Migrator().HasColumn(&User{}, "created_at") {
+		// Use the existing index to skip a locking UPDATE on every normal boot.
+		var ids []int
+		if err := DB.Model(&User{}).Where("created_at IS NULL OR created_at = 0").Limit(1).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
 			return err
 		}
+	} else if err := DB.Migrator().AddColumn(&User{}, "CreatedAt"); err != nil {
+		return err
 	}
 	return DB.Model(&User{}).Where("created_at IS NULL OR created_at = 0").Update("created_at", common.GetTimestamp()).Error
 }
@@ -712,33 +716,29 @@ func PingDB() error {
 	return nil
 }
 
-// dropLegacyRiskCompositeIndexes removes the composite index that an earlier
-// risk-control build created on top_ups(user_id, status). GORM maps that
-// untyped string column to longtext without an index and to varchar(191) with
-// one, so keeping the index would make AutoMigrate rewrite the column and fail
-// with MySQL error 1170 after a downgrade. Only top_ups is affected: integer
-// index keys such as redemptions(used_user_id, status) are safe either way.
-func dropLegacyRiskCompositeIndexes() error {
-	if !common.UsingMySQL {
+// Check before any other compatibility DDL. Missing or nonstandard status
+// columns are not a supported upgrade; never guess a conversion in a billing
+// table. Index presence is immaterial: this release neither adds nor drops it.
+func checkTopUpStatusSchema(db *gorm.DB) error {
+	if db.Dialector.Name() != "mysql" {
 		return nil
 	}
-	legacyIndexes := []struct {
-		table string
-		name  string
-	}{
-		{table: "top_ups", name: "idx_top_ups_user_status"},
+	table := db.NamingStrategy.TableName("TopUp")
+	var columnType string
+	result := db.Raw(`SELECT COALESCE(c.column_type, '') FROM information_schema.tables t
+		LEFT JOIN information_schema.columns c ON c.table_schema = t.table_schema
+		AND c.table_name = t.table_name AND c.column_name = 'status'
+		WHERE t.table_schema = DATABASE() AND t.table_name = ?`, table).Scan(&columnType)
+	if result.Error != nil {
+		return fmt.Errorf("inspect %s.status: %w", table, result.Error)
 	}
-	for _, legacy := range legacyIndexes {
-		if !DB.Migrator().HasTable(legacy.table) {
-			continue
-		}
-		if !DB.Migrator().HasIndex(legacy.table, legacy.name) {
-			continue
-		}
-		if err := DB.Migrator().DropIndex(legacy.table, legacy.name); err != nil {
-			return fmt.Errorf("drop legacy index %s.%s: %w", legacy.table, legacy.name, err)
-		}
-		common.SysLog(fmt.Sprintf("dropped legacy risk-control index %s.%s", legacy.table, legacy.name))
+	if result.RowsAffected == 0 { // new table
+		return nil
 	}
-	return nil
+	switch strings.ToLower(columnType) {
+	case "longtext", "varchar(191)":
+		return nil
+	default:
+		return fmt.Errorf("unsupported %s.status type %q: expected longtext or varchar(191); refusing automatic conversion", table, columnType)
+	}
 }

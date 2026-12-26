@@ -206,69 +206,75 @@ func RequestOpenAI2ClaudeMessage(c *gin.Context, textRequest dto.GeneralOpenAIRe
 		claudeRequest.MaxTokens = &defaultMaxTokens
 	}
 
-	if baseModel, effortLevel, ok := reasoning.TrimEffortSuffix(textRequest.Model); ok && effortLevel != "" &&
-		strings.HasPrefix(textRequest.Model, "claude-opus-4-6") {
-		claudeRequest.Model = baseModel
-		claudeRequest.Thinking = &dto.Thinking{
-			Type: "adaptive",
-		}
-		claudeRequest.OutputConfig = json.RawMessage(fmt.Sprintf(`{"effort":"%s"}`, effortLevel))
-		claudeRequest.TopP = common.GetPointer[float64](0)
-		claudeRequest.Temperature = common.GetPointer[float64](1.0)
-	} else if model_setting.GetClaudeSettings().ThinkingAdapterEnabled &&
-		strings.HasSuffix(textRequest.Model, "-thinking") {
-
-		// 因为BudgetTokens 必须大于1024
-		if claudeRequest.MaxTokens == nil || *claudeRequest.MaxTokens < 1280 {
-			claudeRequest.MaxTokens = common.GetPointer[uint](1280)
-		}
-
-		// BudgetTokens 为 max_tokens 的 80%
-		claudeRequest.Thinking = &dto.Thinking{
-			Type:         "enabled",
-			BudgetTokens: common.GetPointer[int](int(float64(*claudeRequest.MaxTokens) * model_setting.GetClaudeSettings().ThinkingAdapterBudgetTokensPercentage)),
-		}
-		// TODO: 临时处理
-		// https://docs.anthropic.com/en/docs/build-with-claude/extended-thinking#important-considerations-when-using-extended-thinking
-		claudeRequest.TopP = common.GetPointer[float64](0)
-		claudeRequest.Temperature = common.GetPointer[float64](1.0)
-		if !model_setting.ShouldPreserveThinkingSuffix(textRequest.Model) {
-			claudeRequest.Model = strings.TrimSuffix(textRequest.Model, "-thinking")
-		}
+	adaptive, err := reasoning.ApplyClaude56(&claudeRequest, textRequest.ReasoningEffort)
+	if err != nil {
+		return nil, err
 	}
+	if !adaptive {
+		if baseModel, effortLevel, ok := reasoning.TrimEffortSuffix(textRequest.Model); ok && effortLevel != "" &&
+			strings.HasPrefix(textRequest.Model, "claude-opus-4-6") {
+			claudeRequest.Model = baseModel
+			claudeRequest.Thinking = &dto.Thinking{
+				Type: "adaptive",
+			}
+			claudeRequest.OutputConfig = json.RawMessage(fmt.Sprintf(`{"effort":"%s"}`, effortLevel))
+			claudeRequest.TopP = common.GetPointer[float64](0)
+			claudeRequest.Temperature = common.GetPointer[float64](1.0)
+		} else if model_setting.GetClaudeSettings().ThinkingAdapterEnabled &&
+			strings.HasSuffix(textRequest.Model, "-thinking") {
 
-	if textRequest.ReasoningEffort != "" {
-		switch textRequest.ReasoningEffort {
-		case "low":
-			claudeRequest.Thinking = &dto.Thinking{
-				Type:         "enabled",
-				BudgetTokens: common.GetPointer[int](1280),
+			// 因为BudgetTokens 必须大于1024
+			if claudeRequest.MaxTokens == nil || *claudeRequest.MaxTokens < 1280 {
+				claudeRequest.MaxTokens = common.GetPointer[uint](1280)
 			}
-		case "medium":
+
+			// BudgetTokens 为 max_tokens 的 80%
 			claudeRequest.Thinking = &dto.Thinking{
 				Type:         "enabled",
-				BudgetTokens: common.GetPointer[int](2048),
+				BudgetTokens: common.GetPointer[int](int(float64(*claudeRequest.MaxTokens) * model_setting.GetClaudeSettings().ThinkingAdapterBudgetTokensPercentage)),
 			}
-		case "high":
-			claudeRequest.Thinking = &dto.Thinking{
-				Type:         "enabled",
-				BudgetTokens: common.GetPointer[int](4096),
+			// TODO: 临时处理
+			// https://docs.anthropic.com/en/docs/build-with-claude/extended-thinking#important-considerations-when-using-extended-thinking
+			claudeRequest.TopP = common.GetPointer[float64](0)
+			claudeRequest.Temperature = common.GetPointer[float64](1.0)
+			if !model_setting.ShouldPreserveThinkingSuffix(textRequest.Model) {
+				claudeRequest.Model = strings.TrimSuffix(textRequest.Model, "-thinking")
 			}
 		}
-	}
 
-	// 指定了 reasoning 参数,覆盖 budgetTokens
-	if textRequest.Reasoning != nil {
-		var reasoning openrouter.RequestReasoning
-		if err := common.Unmarshal(textRequest.Reasoning, &reasoning); err != nil {
-			return nil, err
+		if textRequest.ReasoningEffort != "" {
+			switch textRequest.ReasoningEffort {
+			case "low":
+				claudeRequest.Thinking = &dto.Thinking{
+					Type:         "enabled",
+					BudgetTokens: common.GetPointer[int](1280),
+				}
+			case "medium":
+				claudeRequest.Thinking = &dto.Thinking{
+					Type:         "enabled",
+					BudgetTokens: common.GetPointer[int](2048),
+				}
+			case "high":
+				claudeRequest.Thinking = &dto.Thinking{
+					Type:         "enabled",
+					BudgetTokens: common.GetPointer[int](4096),
+				}
+			}
 		}
 
-		budgetTokens := reasoning.MaxTokens
-		if budgetTokens > 0 {
-			claudeRequest.Thinking = &dto.Thinking{
-				Type:         "enabled",
-				BudgetTokens: &budgetTokens,
+		// 指定了 reasoning 参数,覆盖 budgetTokens
+		if textRequest.Reasoning != nil {
+			var reasoning openrouter.RequestReasoning
+			if err := common.Unmarshal(textRequest.Reasoning, &reasoning); err != nil {
+				return nil, err
+			}
+
+			budgetTokens := reasoning.MaxTokens
+			if budgetTokens > 0 {
+				claudeRequest.Thinking = &dto.Thinking{
+					Type:         "enabled",
+					BudgetTokens: &budgetTokens,
+				}
 			}
 		}
 	}
@@ -689,6 +695,12 @@ func StreamResponseClaude2OpenAI(claudeResponse *dto.ClaudeResponse) *dto.ChatCo
 			if claudeResponse.ContentBlock.Type == "text" && claudeResponse.ContentBlock.Text != nil {
 				choice.Delta.SetContentString(*claudeResponse.ContentBlock.Text)
 			}
+			if claudeResponse.ContentBlock.Type == "thinking" {
+				if claudeResponse.ContentBlock.Thinking == nil || *claudeResponse.ContentBlock.Thinking == "" {
+					return nil
+				}
+				choice.Delta.ReasoningContent = claudeResponse.ContentBlock.Thinking
+			}
 			if claudeResponse.ContentBlock.Type == "tool_use" {
 				tools = append(tools, dto.ToolCallResponse{
 					Index: common.GetPointer(fcIdx),
@@ -708,6 +720,9 @@ func StreamResponseClaude2OpenAI(claudeResponse *dto.ClaudeResponse) *dto.ChatCo
 			choice.Delta.Content = claudeResponse.Delta.Text
 			switch claudeResponse.Delta.Type {
 			case "input_json_delta":
+				if claudeResponse.Delta.PartialJson == nil {
+					return nil
+				}
 				tools = append(tools, dto.ToolCallResponse{
 					Type:  "function",
 					Index: common.GetPointer(fcIdx),
@@ -716,21 +731,20 @@ func StreamResponseClaude2OpenAI(claudeResponse *dto.ClaudeResponse) *dto.ChatCo
 					},
 				})
 			case "signature_delta":
-				// 加密的不处理
-				signatureContent := "\n"
-				choice.Delta.ReasoningContent = &signatureContent
+				return nil // not a visible thinking delta
 			case "thinking_delta":
 				choice.Delta.ReasoningContent = claudeResponse.Delta.Thinking
 			}
 		}
 	} else if claudeResponse.Type == "message_delta" {
-		if claudeResponse.Delta != nil && claudeResponse.Delta.StopReason != nil {
-			finishReason := stopReasonClaude2OpenAI(*claudeResponse.Delta.StopReason)
-			if finishReason != "null" {
-				choice.FinishReason = &finishReason
-			}
+		if claudeResponse.Delta == nil || claudeResponse.Delta.StopReason == nil {
+			return nil
 		}
-		//claudeUsage = &claudeResponse.Usage
+		finishReason := stopReasonClaude2OpenAI(*claudeResponse.Delta.StopReason)
+		if finishReason == "" || finishReason == "null" {
+			return nil
+		}
+		choice.FinishReason = &finishReason
 	} else if claudeResponse.Type == "message_stop" {
 		return nil
 	} else {
@@ -752,16 +766,8 @@ func ResponseClaude2OpenAI(claudeResponse *dto.ClaudeResponse) *dto.OpenAITextRe
 		Object:  "chat.completion",
 		Created: common.GetTimestamp(),
 	}
-	var responseText string
-	var responseThinking string
-	if len(claudeResponse.Content) > 0 {
-		responseText = claudeResponse.Content[0].GetText()
-		if claudeResponse.Content[0].Thinking != nil {
-			responseThinking = *claudeResponse.Content[0].Thinking
-		}
-	}
+	var responseText, thinkingContent strings.Builder
 	tools := make([]dto.ToolCallResponse, 0)
-	thinkingContent := ""
 
 	fullTextResponse.Id = claudeResponse.Id
 	for _, message := range claudeResponse.Content {
@@ -777,12 +783,11 @@ func ResponseClaude2OpenAI(claudeResponse *dto.ClaudeResponse) *dto.OpenAITextRe
 				},
 			})
 		case "thinking":
-			// 加密的不管， 只输出明文的推理过程
 			if message.Thinking != nil {
-				thinkingContent = *message.Thinking
+				thinkingContent.WriteString(*message.Thinking)
 			}
 		case "text":
-			responseText = message.GetText()
+			responseText.WriteString(message.GetText())
 		}
 	}
 	choice := dto.OpenAITextResponseChoice{
@@ -792,15 +797,12 @@ func ResponseClaude2OpenAI(claudeResponse *dto.ClaudeResponse) *dto.OpenAITextRe
 		},
 		FinishReason: stopReasonClaude2OpenAI(claudeResponse.StopReason),
 	}
-	choice.SetStringContent(responseText)
-	if len(responseThinking) > 0 {
-		choice.ReasoningContent = &responseThinking
-	}
+	choice.SetStringContent(responseText.String())
 	if len(tools) > 0 {
 		choice.Message.SetToolCalls(tools)
 	}
-	if thinkingContent != "" {
-		choice.Message.ReasoningContent = &thinkingContent
+	if thinkingContent.Len() > 0 {
+		choice.Message.ReasoningContent = common.GetPointer(thinkingContent.String())
 	}
 	fullTextResponse.Model = claudeResponse.Model
 	choices = append(choices, choice)
@@ -815,6 +817,7 @@ type ClaudeResponseInfo struct {
 	ResponseText strings.Builder
 	Usage        *dto.Usage
 	Done         bool
+	chat         claudeChatStream
 }
 
 func cacheCreationTokensForOpenAIUsage(usage *dto.Usage) int {
@@ -985,9 +988,20 @@ func FormatClaudeResponseInfo(claudeResponse *dto.ClaudeResponse, oaiResponse *d
 			claudeInfo.Usage.TotalTokens = claudeInfo.Usage.PromptTokens + claudeInfo.Usage.CompletionTokens
 		}
 
-		// 判断是否完整
+		// Done signals a final usage update. A usage-only delta must not
+		// finish the Chat protocol: that is tracked by chat.finished.
+		claudeInfo.Done = true
+	} else if claudeResponse.Type == "message_stop" {
 		claudeInfo.Done = true
 	} else if claudeResponse.Type == "content_block_start" {
+		if block := claudeResponse.ContentBlock; block != nil {
+			if block.Text != nil {
+				claudeInfo.ResponseText.WriteString(*block.Text)
+			}
+			if block.Thinking != nil {
+				claudeInfo.ResponseText.WriteString(*block.Thinking)
+			}
+		}
 	} else {
 		return false
 	}
@@ -1030,17 +1044,21 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 				data = patchClaudeMessageDeltaUsageData(data, buildMessageDeltaPatchUsage(&claudeResponse, claudeInfo))
 			}
 		}
-		helper.ClaudeChunkData(c, claudeResponse, data)
+		if err := helper.ClaudeChunkData(c, claudeResponse, data); err != nil {
+			return types.NewError(err, types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
+		}
 	} else if info.RelayFormat == types.RelayFormatOpenAI {
-		response := StreamResponseClaude2OpenAI(&claudeResponse)
-
-		if !FormatClaudeResponseInfo(&claudeResponse, response, claudeInfo) {
+		response, convertErr := claudeInfo.chat.convert(&claudeResponse)
+		if convertErr != nil {
+			return types.NewError(convertErr, types.ErrorCodeBadResponseBody, types.ErrOptionWithSkipRetry())
+		}
+		FormatClaudeResponseInfo(&claudeResponse, response, claudeInfo)
+		if response == nil || c.Request.Context().Err() != nil {
 			return nil
 		}
-
-		err = helper.ObjectData(c, response)
-		if err != nil {
-			logger.LogError(c, "send_stream_response_failed: "+err.Error())
+		response.Id, response.Created, response.Model = claudeInfo.ResponseId, claudeInfo.Created, claudeInfo.Model
+		if err = helper.ObjectData(c, response); err != nil {
+			return types.NewError(err, types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
 		}
 	}
 	return nil
@@ -1108,7 +1126,7 @@ func HandleStartedStreamError(c *gin.Context, info *relaycommon.RelayInfo, claud
 	if !started {
 		return nil, streamErr
 	}
-	if claudeInfo == nil || claudeInfo.ResponseText.Len() == 0 {
+	if claudeInfo == nil || (claudeInfo.ResponseText.Len() == 0 && !claudeInfo.chat.hasOutput) {
 		types.ErrOptionWithSkipRetry()(streamErr)
 		return nil, streamErr
 	}
@@ -1138,6 +1156,10 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 		}
 		started = true
 	})
+	if err == nil && info.RelayFormat == types.RelayFormatOpenAI && claudeInfo.chat.hasOutput && !claudeInfo.chat.finished && c.Request.Context().Err() == nil {
+		// EOF alone cannot authorize an unfinished tool call or a clean Chat finish.
+		err = types.NewOpenAIError(fmt.Errorf("Claude stream ended before the stop event"), types.ErrorCodeBadResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+	}
 	if err != nil {
 		return HandleStartedStreamError(c, info, claudeInfo, started, err)
 	}

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -24,6 +25,22 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestStreamRetryBarrier(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	info := &relaycommon.RelayInfo{IsStream: true, StreamStatus: relaycommon.NewStreamStatus()}
+	helper.SetEventStreamHeaders(c)
+	require.NoError(t, helper.PingData(c))
+	require.False(t, streamRetryBlocked(c, info), "a keepalive does not replay a tool")
+	info.StreamStatus.DownstreamStarted = true
+	require.True(t, streamRetryBlocked(c, info))
+	info.StreamStatus.DownstreamStarted = false
+	ctx, cancel := context.WithCancel(c.Request.Context())
+	c.Request = c.Request.WithContext(ctx)
+	cancel()
+	require.True(t, streamRetryBlocked(c, info))
+}
 
 func TestRelayKeepAliveDuringPreparation(t *testing.T) {
 	settings := operation_setting.GetGeneralSetting()

@@ -70,7 +70,7 @@ func CoreSchemaModels() []interface{} {
 		&Ability{},
 		&Log{},
 		&Midjourney{},
-		&TopUp{},
+		TopUpSchemaModel(DB),
 		&QuotaData{},
 		&Task{},
 		&ImageTask{},
@@ -104,6 +104,10 @@ func runCompatMigrations(migrations ...Migration) error {
 func preSchemaCompatMigrations() []Migration {
 	return []Migration{
 		namedMigration{
+			name: "top_up_status_schema",
+			run:  func() error { return checkTopUpStatusSchema(DB) },
+		},
+		namedMigration{
 			name: "subscription_plan_price_amount",
 			run: func() error {
 				migrateSubscriptionPlanPriceAmount()
@@ -121,10 +125,6 @@ func preSchemaCompatMigrations() []Migration {
 		namedMigration{
 			name: "users_last_api_activity_at_column",
 			run:  ensureUserLastAPIActivityAtColumn,
-		},
-		namedMigration{
-			name: "drop_legacy_risk_composite_indexes",
-			run:  dropLegacyRiskCompositeIndexes,
 		},
 	}
 }

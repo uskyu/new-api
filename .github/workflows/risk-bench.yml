@@ -2,24 +2,31 @@ name: Risk Control MySQL Bench
 
 on:
   workflow_dispatch:
-  # workflow_dispatch only resolves on the default branch, so this branch needs
-  # a narrow push trigger that fires only when the benchmark itself changes.
+  workflow_call:
+  # The stability branch calls this workflow from its image build.
   push:
     branches:
       - feat/personal-ai-console-mvp
     paths:
+      - model/risk_groups.go
+      - model/user_risk.go
+      - model/topup.go
+      - model/main.go
+      - model/migration_registry.go
+      - model/user_ban_batch.go
+      - service/risk_control_cache.go
       - .github/workflows/risk-bench.yml
       - scripts/riskbench/**
 
 jobs:
   bench:
-    name: Risk control queries (50k users, MySQL 5.7)
+    name: Risk control queries and upgrade (50k users, MySQL 8.2)
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
     services:
       mysql:
-        image: mysql:5.7
+        image: mysql:8.2
         env:
           MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
           MYSQL_ROOT_HOST: "%"
@@ -55,6 +62,18 @@ jobs:
           echo "MySQL did not become ready" >&2
           exit 1
 
+      - name: Check out first risk build for rollback
+        uses: actions/checkout@v4
+        with:
+          ref: 6b622f7e3111435377f35cfdba83ddf4ab3d248e
+          path: _first-risk
+          persist-credentials: false
+
+      - name: Start first risk build, upgrade, restart and roll back
+        env:
+          MYSQL_SERVICE_ID: ${{ job.services.mysql.id }}
+        run: bash scripts/riskbench/check-upgrade.sh
+
       - name: Run risk control bench
         env:
           BENCH_DSN: "root:@tcp(127.0.0.1:3306)/riskbench?charset=utf8mb4&parseTime=True&loc=Local"
@@ -64,6 +83,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: risk-bench-result
+          name: risk-bench-result-mysql-8.2
           path: bench-result.md
           if-no-files-found: warn

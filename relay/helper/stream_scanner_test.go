@@ -1149,5 +1149,6 @@ func TestSetEventStreamHeadersBoundsStreamWritesByBudget(t *testing.T) {
 
 	require.NotEmpty(t, recorder.deadlines)
 	assert.False(t, recorder.deadlines[0].Before(before.Add(streamWriteTimeout+450*time.Second)))
+	assert.True(t, recorder.deadlines[len(recorder.deadlines)-1].IsZero(), "flush must disarm the last write deadline while waiting on upstream")
 	assert.Contains(t, recorder.Body.String(), "data: AAAA")
 }

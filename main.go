@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -74,12 +76,11 @@ func main() {
 		common.SysLog("running in debug mode")
 	}
 
-	defer func() {
-		err := model.CloseDB()
-		if err != nil {
-			common.FatalLog("failed to close database: " + err.Error())
-		}
-	}()
+	if os.Getenv("BATCH_UPDATE_ENABLED") == "true" {
+		common.BatchUpdateEnabled = true
+		common.SysLog("batch update enabled with interval " + strconv.Itoa(common.BatchUpdateInterval) + "s")
+		model.InitBatchUpdater()
+	}
 
 	if common.RedisEnabled {
 		// for compatibility with old versions
@@ -157,12 +158,6 @@ func main() {
 			controller.UpdateTaskBulk()
 		})
 	}
-	if os.Getenv("BATCH_UPDATE_ENABLED") == "true" {
-		common.BatchUpdateEnabled = true
-		common.SysLog("batch update enabled with interval " + strconv.Itoa(common.BatchUpdateInterval) + "s")
-		model.InitBatchUpdater()
-	}
-
 	if os.Getenv("ENABLE_PPROF") == "true" {
 		gopool.Go(func() {
 			log.Println(http.ListenAndServe("0.0.0.0:8005", nil))
@@ -226,10 +221,26 @@ func main() {
 	// Log startup success message
 	common.LogStartupSuccess(startTime, port)
 
-	err = server.Run(":" + port)
-	if err != nil {
-		common.FatalLog("failed to start HTTP server: " + err.Error())
+	if err := runHTTPServer(":"+port, server.Handler(), finishShutdown); err != nil {
+		common.FatalLog("server stopped with error: " + err.Error())
 	}
+	common.SysLog("shutdown complete")
+}
+
+func finishShutdown(ctx context.Context) error {
+	// Leave at least half the remaining budget for the final quota writes.
+	deadline, _ := ctx.Deadline()
+	refunds, cancel := context.WithTimeout(ctx, time.Until(deadline)/2)
+	refundErr := service.WaitBillingRefunds(refunds)
+	cancel()
+	if refundErr != nil {
+		common.SysError(refundErr.Error())
+	}
+	batchErr := model.StopBatchUpdater(ctx)
+	if ctx.Err() != nil {
+		return errors.Join(refundErr, batchErr, ctx.Err())
+	}
+	return errors.Join(refundErr, batchErr, model.CloseDB())
 }
 
 func InjectUmamiAnalytics() {

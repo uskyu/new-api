@@ -11,16 +11,18 @@ on:
     branches:
       - feat/agent-rebate-system
       - feat/personal-ai-console-mvp
+      - feat/personal-ai-console-mvp-stability
 
 jobs:
   test:
+    name: Full tests (MySQL 8.2, PostgreSQL, SQLite)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       contents: read
     services:
       mysql:
-        image: mysql:5.7
+        image: mysql:8.2
         env:
           MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
           MYSQL_ROOT_HOST: "%"
@@ -66,15 +68,44 @@ jobs:
           bun install --frozen-lockfile
           bun run build
 
+      - name: Check legacy top-up shapes and rollback before the full suite
+        env:
+          TEST_MYSQL_DSN: "root:@tcp(127.0.0.1:3306)/new_api_test?charset=utf8mb4&parseTime=True&loc=Local"
+          TEST_POSTGRES_DSN: "host=127.0.0.1 port=5432 user=postgres password=postgres dbname=new_api_test sslmode=disable"
+        run: go test -p 1 -v -count=1 -run '^TestTopUpStatusSchema' ./model
+
       - name: Run full Go test matrix
         env:
           TEST_MYSQL_DSN: "root:@tcp(127.0.0.1:3306)/new_api_test?charset=utf8mb4&parseTime=True&loc=Local"
           TEST_POSTGRES_DSN: "host=127.0.0.1 port=5432 user=postgres password=postgres dbname=new_api_test sslmode=disable"
         run: go test -p 1 -count=1 ./...
 
+  risk-upgrade:
+    if: github.ref_name == 'feat/personal-ai-console-mvp-stability'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/risk-bench.yml
+
   build-and-push:
-    needs: test
+    needs: [test, risk-upgrade]
+    if: >-
+      ${{ !cancelled() && needs.test.result == 'success' &&
+      (github.ref_name != 'feat/personal-ai-console-mvp-stability' || needs.risk-upgrade.result == 'success') }}
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.2
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+          MYSQL_ROOT_HOST: "%"
+          MYSQL_DATABASE: image_smoke
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
     permissions:
       contents: read
       packages: write
@@ -95,24 +126,26 @@ jobs:
 
       - name: Compute tags
         id: tags
+        env:
+          CUSTOM_TAG: ${{ inputs.tag }}
         run: |
           SHORT_SHA=$(git rev-parse --short HEAD)
-          if [ -n "${{ github.event.inputs.tag }}" ]; then
-            CUSTOM_TAG="${{ github.event.inputs.tag }}"
-          else
+          if [ -z "$CUSTOM_TAG" ]; then
             BRANCH_NAME="${GITHUB_REF_NAME}"
             CUSTOM_TAG="${BRANCH_NAME#feat/}"
             CUSTOM_TAG="$(echo "$CUSTOM_TAG" | tr '/_' '--' | tr '[:upper:]' '[:lower:]')"
           fi
-          echo "short_sha=$SHORT_SHA" >> $GITHUB_OUTPUT
-          echo "custom_tag=$CUSTOM_TAG" >> $GITHUB_OUTPUT
+          [[ "$CUSTOM_TAG" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,110}$ ]]
+          echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
+          echo "custom_tag=$CUSTOM_TAG" >> "$GITHUB_OUTPUT"
 
-      - name: Build and push image
+      - name: Build candidate image
         uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64
-          push: true
+          load: true
+          labels: org.opencontainers.image.revision=${{ github.sha }}
           tags: |
             ghcr.io/${{ github.repository_owner }}/new-api:${{ steps.tags.outputs.custom_tag }}
             ghcr.io/${{ github.repository_owner }}/new-api:${{ steps.tags.outputs.custom_tag }}-${{ steps.tags.outputs.short_sha }}
@@ -120,3 +153,32 @@ jobs:
           cache-to: type=gha,mode=max
           provenance: false
           sbom: false
+
+      - name: Smoke-test and push the verified image
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/new-api:${{ steps.tags.outputs.custom_tag }}
+          SHORT_SHA: ${{ steps.tags.outputs.short_sha }}
+        run: |
+          set -euo pipefail
+          image_id=$(docker image inspect --format '{{.Id}}' "$IMAGE-$SHORT_SHA")
+          docker run -d --name smoke --network host -e PORT=33792 \
+            -e 'SQL_DSN=root:@tcp(127.0.0.1:3306)/image_smoke?charset=utf8mb4&parseTime=true&loc=Local' \
+            -e BATCH_UPDATE_ENABLED=true "$image_id"
+          for attempt in {1..60}; do
+            if curl -fs --max-time 2 http://127.0.0.1:33792/api/status | jq -e '.success == true' >/dev/null; then
+              break
+            fi
+            if [[ $(docker inspect --format '{{.State.Running}}' smoke) != true || $attempt == 60 ]]; then
+              docker logs --tail 50 smoke
+              exit 1
+            fi
+            sleep 1
+          done
+          curl -fs --max-time 3 http://127.0.0.1:33792/ | grep '<script' >/dev/null
+          docker stop -t 10 smoke
+          [[ $(docker inspect --format '{{.State.ExitCode}}' smoke) == 0 ]]
+          docker logs smoke 2>&1 | grep -E 'using MySQL|shutdown complete'
+          printf 'Image ID: %s\n' "$image_id"
+          docker push "$IMAGE-$SHORT_SHA"
+          docker push "$IMAGE"
+          printf 'Verified revision `%s`\n\n`%s-%s`\n' "$GITHUB_SHA" "$IMAGE" "$SHORT_SHA" >> "$GITHUB_STEP_SUMMARY"

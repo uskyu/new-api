@@ -111,6 +111,7 @@ func (w *streamResponseWriter) Unwrap() http.ResponseWriter {
 type StreamScannerOptions struct {
 	FlushHeaders           bool
 	ClientGoneDrainTimeout time.Duration
+	Responses              bool // upstream uses Responses SSE, even when converting to Chat
 }
 
 func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo, dataHandler func(data string, sr *StreamResult)) {
@@ -156,6 +157,15 @@ func StreamScannerHandlerWithOptions(c *gin.Context, resp *http.Response, info *
 		pingInterval = DefaultPingInterval
 	}
 
+	if options.Responses {
+		info.StreamStatus.Responses = &relaycommon.ResponsesProgress{LastEventAt: time.Now()}
+		// An upstream comment is not model progress. Keep the downstream alive
+		// independently, without changing global Ping for other protocols.
+		idle := time.Duration(constant.ResponsesIdlePingSeconds) * time.Second
+		if !info.DisablePing && idle > 0 && (!pingEnabled || idle < pingInterval) {
+			pingEnabled, pingInterval = true, idle
+		}
+	}
 	if pingEnabled {
 		pingTicker = time.NewTicker(pingInterval)
 	}
@@ -178,13 +188,13 @@ func StreamScannerHandlerWithOptions(c *gin.Context, resp *http.Response, info *
 			if resp.Body != nil {
 				_ = resp.Body.Close()
 			}
+			// A handler may still have queued data and reset the idle clock.
+			// Stop the timers after the final callback rather than racing Reset.
+			wg.Wait()
 			ticker.Stop()
 			if pingTicker != nil {
 				pingTicker.Stop()
 			}
-			// Wait for all writer goroutines before returning: their callbacks can own
-			// the request usage/error state consumed immediately after the handler.
-			wg.Wait()
 		})
 	}
 	// Do not return the Gin context to its pool while any stream goroutine can use it.
@@ -207,6 +217,8 @@ func StreamScannerHandlerWithOptions(c *gin.Context, resp *http.Response, info *
 		}
 	}
 
+	lastWrite := time.Now() // guarded by writeMutex; do not interleave event and ping
+	initialSize := max(0, c.Writer.Size())
 	ctx = context.WithValue(ctx, "stop_chan", stopChan)
 
 	// Handle ping data sending with improved error handling
@@ -225,10 +237,14 @@ func StreamScannerHandlerWithOptions(c *gin.Context, resp *http.Response, info *
 				wg.Done()
 			}()
 
-			// 添加超时保护，防止 goroutine 无限运行
-			maxPingDuration := 30 * time.Minute // 最大 ping 持续时间
-			pingTimeout := time.NewTimer(maxPingDuration)
-			defer pingTimeout.Stop()
+			// Responses already have a business-progress timeout, including
+			// streams that contain only heartbeat comments.
+			var maxPing <-chan time.Time
+			if !options.Responses {
+				pingTimeout := time.NewTimer(30 * time.Minute)
+				defer pingTimeout.Stop()
+				maxPing = pingTimeout.C
+			}
 
 			for {
 				select {
@@ -240,7 +256,16 @@ func StreamScannerHandlerWithOptions(c *gin.Context, resp *http.Response, info *
 						if ctx.Err() != nil || requestContextDone(c) {
 							return
 						}
+						if options.Responses && time.Since(lastWrite) < pingInterval {
+							pingTicker.Reset(max(time.Millisecond, pingInterval-time.Since(lastWrite)))
+							return
+						}
 						err = PingData(c)
+						if err == nil && options.Responses {
+							info.StreamStatus.Responses.Heartbeats++
+							lastWrite = time.Now()
+							pingTicker.Reset(pingInterval)
+						}
 					}()
 					if ctx.Err() != nil || requestContextDone(c) {
 						return
@@ -248,6 +273,7 @@ func StreamScannerHandlerWithOptions(c *gin.Context, resp *http.Response, info *
 					if err != nil {
 						logger.LogError(c, "ping data error: "+err.Error())
 						info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonPingFail, err)
+						stop()
 						return
 					}
 					if common.DebugEnabled {
@@ -260,7 +286,7 @@ func StreamScannerHandlerWithOptions(c *gin.Context, resp *http.Response, info *
 				case <-c.Request.Context().Done():
 					// 监听客户端断开连接
 					return
-				case <-pingTimeout.C:
+				case <-maxPing:
 					logger.LogError(c, "ping goroutine max duration reached")
 					return
 				}
@@ -294,7 +320,17 @@ func StreamScannerHandlerWithOptions(c *gin.Context, resp *http.Response, info *
 					info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, c.Request.Context().Err())
 					return
 				}
+				before := max(0, c.Writer.Size())
 				dataHandler(data, sr)
+				if c.Writer.Size() > before {
+					info.StreamStatus.DownstreamStarted = true
+					if options.Responses {
+						lastWrite = time.Now()
+						if pingTicker != nil {
+							pingTicker.Reset(pingInterval)
+						}
+					}
+				}
 			}()
 			if sr.IsStopped() {
 				return
@@ -318,6 +354,7 @@ func StreamScannerHandlerWithOptions(c *gin.Context, resp *http.Response, info *
 			wg.Done()
 		}()
 
+		var documents responsesSSE
 		for scanner.Scan() {
 			// 检查是否需要停止
 			select {
@@ -333,19 +370,26 @@ func StreamScannerHandlerWithOptions(c *gin.Context, resp *http.Response, info *
 			default:
 			}
 
-			ticker.Reset(streamingTimeout)
 			data := scanner.Text()
-			if common.DebugEnabled {
-				println(data)
-			}
-
-			data, hasDataPrefix := strings.CutPrefix(data, "data:")
-			data = strings.TrimSpace(data)
-			if !hasDataPrefix && data != "[DONE]" {
-				continue
-			}
-			if data == "" {
-				continue
+			if options.Responses {
+				var err error
+				data, err = documents.line(data)
+				if err != nil {
+					info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonScannerErr, err)
+					return
+				}
+				if data == "" {
+					continue
+				}
+				ticker.Reset(streamingTimeout)
+			} else {
+				ticker.Reset(streamingTimeout)
+				var hasDataPrefix bool
+				data, hasDataPrefix = strings.CutPrefix(data, "data:")
+				data = strings.TrimSpace(data)
+				if (!hasDataPrefix && data != "[DONE]") || data == "" {
+					continue
+				}
 			}
 			if data != "[DONE]" {
 				info.SetFirstResponseTime()
@@ -367,6 +411,13 @@ func StreamScannerHandlerWithOptions(c *gin.Context, resp *http.Response, info *
 			}
 		}
 
+		if ctx.Err() != nil {
+			return // cleanup closed the body after the consumer had stopped
+		}
+		if options.Responses && documents.pending.Len() != 0 && scanner.Err() == nil {
+			info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonScannerErr, fmt.Errorf("truncated Responses SSE document"))
+			return
+		}
 		if err := scanner.Err(); err != nil {
 			if err != io.EOF {
 				logger.LogError(c, "scanner error: "+err.Error())
@@ -409,6 +460,14 @@ mainLoop:
 	}
 
 	cleanup()
+	if p := info.StreamStatus.Responses; p != nil {
+		p.DownstreamBytes = max(0, c.Writer.Size()-initialSize)
+		p.IdleAtEnd = time.Since(p.LastEventAt)
+		p.MaxGap = max(p.MaxGap, p.IdleAtEnd)
+		if p.Outcome == "" {
+			p.Outcome = "terminal_missing"
+		}
+	}
 	if info.StreamStatus.IsNormalEnd() && !info.StreamStatus.HasErrors() {
 		logger.LogInfo(c, fmt.Sprintf("stream ended: %s", info.StreamStatus.Summary()))
 	} else {

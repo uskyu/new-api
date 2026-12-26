@@ -131,6 +131,7 @@ func InitEnv() {
 
 func initConstantEnv() {
 	constant.StreamingTimeout = GetEnvOrDefault("STREAMING_TIMEOUT", 300)
+	constant.ResponsesIdlePingSeconds = GetEnvOrDefault("RESPONSES_IDLE_PING_SECONDS", 12)
 	constant.ClaudeClientGoneDrainTimeout = GetEnvOrDefault("CLAUDE_CLIENT_GONE_DRAIN_TIMEOUT", 60)
 	constant.DifyDebug = GetEnvOrDefaultBool("DIFY_DEBUG", true)
 	constant.MaxFileDownloadMB = GetEnvOrDefault("MAX_FILE_DOWNLOAD_MB", 64)

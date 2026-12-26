@@ -1,6 +1,7 @@
 package constant
 
 var StreamingTimeout int
+var ResponsesIdlePingSeconds int
 var ClaudeClientGoneDrainTimeout int
 var DifyDebug bool
 var MaxFileDownloadMB int

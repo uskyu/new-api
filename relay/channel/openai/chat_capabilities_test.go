@@ -23,6 +23,12 @@ func TestOpenAIChatModelCapabilities(t *testing.T) {
 		{"gpt-50", "", true, false, false}, {"gpt-5custom", "", true, false, false},
 		{"gpt-7", "", true, false, false}, {"qwen-max", "", true, false, false},
 		{"gpt-6-astra-custom", "", true, false, false},
+		{"gpt-6-sol", "", true, true, true}, {"gpt-6-luna", "none", true, true, true},
+		{"gpt-6-luna", "high", false, true, true}, {"gpt-6.1-sol", "none", false, true, true},
+		{"gpt-6.1-terra", "", false, true, true}, {"gpt-6.1-terra", "none", true, true, true},
+		{"gpt-6.2-astra", "", false, true, true}, {"gpt-6.2-sol", "none", false, true, true},
+		{"gpt-6.3-astra", "max", false, true, true}, {"gpt-6.3-astra-2026-12-10", "", false, true, true},
+		{"gpt-6.3-astra-custom", "max", true, false, false},
 	} {
 		t.Run(tc.model+tc.effort, func(t *testing.T) {
 			req := &dto.GeneralOpenAIRequest{Model: tc.model, ReasoningEffort: tc.effort, MaxTokens: common.GetPointer(uint(100)), Temperature: common.GetPointer(0.0), TopP: common.GetPointer(0.0), LogProbs: common.GetPointer(false), TopLogProbs: common.GetPointer(0), Messages: []dto.Message{{Role: "system", Content: "first"}, {Role: "system", Content: "second"}}}

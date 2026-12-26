@@ -384,7 +384,7 @@
 ### 11.1 后端启动
 
 ```powershell
-go run main.go
+go run .
 ```
 
 ### 11.2 前端启动

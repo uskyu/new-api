@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -161,6 +162,11 @@ func FlushWriter(c *gin.Context) (err error) {
 		return errors.New("streaming error: flusher not found")
 	}
 
+	// Keep the write deadline through Flush, then disarm it. In HTTP/2 a
+	// deadline left armed resets the stream even while waiting for upstream.
+	if _, ok := c.Get("event_stream_headers_set"); ok {
+		defer http.NewResponseController(c.Writer).SetWriteDeadline(time.Time{})
+	}
 	flusher.Flush()
 	// Gin's http.Flusher wrapper discards the underlying FlushError result.
 	// Flush wrappers first so their buffers are preserved, then surface any
@@ -207,31 +213,30 @@ func ClaudeData(c *gin.Context, resp dto.ClaudeResponse) error {
 
 	jsonData, err := common.Marshal(resp)
 	if err != nil {
-		common.SysError("error marshalling stream response: " + err.Error())
-	} else {
-		c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("event: %s\n", resp.Type)})
-		c.Render(-1, common.CustomEvent{Data: "data: " + string(jsonData)})
+		return err
 	}
-	_ = FlushWriter(c)
-	return nil
+	return ClaudeChunkData(c, resp, string(jsonData))
 }
 
-func ClaudeChunkData(c *gin.Context, resp dto.ClaudeResponse, data string) {
+func ClaudeChunkData(c *gin.Context, resp dto.ClaudeResponse, data string) error {
 	if requestContextDone(c) {
-		return
+		return nil // May be draining usage after a disconnect.
 	}
-
-	c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("event: %s\n", resp.Type)})
-	c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("data: %s", data)})
-	_ = FlushWriter(c)
+	return writeSSEEvent(c, resp.Type, data)
 }
 
 func ResponseChunkData(c *gin.Context, resp dto.ResponsesStreamResponse, data string) error {
 	if requestContextDone(c) {
 		return fmt.Errorf("request context done: %w", c.Request.Context().Err())
 	}
+	return writeSSEEvent(c, resp.Type, data)
+}
 
-	event := common.CustomEvent{Data: fmt.Sprintf("event: %s\n", resp.Type)}
+func writeSSEEvent(c *gin.Context, eventType, data string) error {
+	if eventType == "" || len(eventType) > 160 || strings.ContainsAny(eventType, "\r\n\x00") {
+		return errors.New("invalid SSE event type")
+	}
+	event := common.CustomEvent{Data: fmt.Sprintf("event: %s\n", eventType)}
 	if err := event.Render(c.Writer); err != nil {
 		return err
 	}
@@ -251,7 +256,10 @@ func StringData(c *gin.Context, str string) error {
 		return fmt.Errorf("request context done: %w", c.Request.Context().Err())
 	}
 
-	c.Render(-1, common.CustomEvent{Data: "data: " + str})
+	event := common.CustomEvent{Data: "data: " + str}
+	if err := event.Render(c.Writer); err != nil {
+		return err
+	}
 	return FlushWriter(c)
 }
 
@@ -300,6 +308,13 @@ func StreamErrorData(c *gin.Context, format types.RelayFormat, apiError *types.N
 		}
 		info.StreamStatus.RecordError(apiError.Error())
 		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonHandlerStop, apiError)
+	}
+	if format == types.RelayFormatOpenAIResponses {
+		if info != nil && info.StreamStatus.Responses == nil {
+			info.StreamStatus.Responses = &relaycommon.ResponsesProgress{Outcome: "failed"}
+		}
+		_ = ResponsesFailure(c, "", "upstream_error", apiError.ToOpenAIError().Message)
+		return
 	}
 	if format == types.RelayFormatClaude {
 		_ = ClaudeData(c, dto.ClaudeResponse{Type: "error", Error: apiError.ToClaudeError()})

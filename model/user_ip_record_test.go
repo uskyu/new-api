@@ -16,6 +16,60 @@ func TestUserIPRecordSQLite(t *testing.T) {
 	runUserIPRecordTest(t, TestDBDialectSQLite)
 }
 
+func TestUserIPChangeHistoryFailureSQLite(t *testing.T) {
+	db := openRiskFixtureDB(t, TestDBDialectSQLite)
+	require.NoError(t, db.AutoMigrate(&User{}))
+	user := createRiskTestUser(t, "ip_retry", common.RoleCommonUser, common.UserStatusEnabled)
+	const ip = "198.51.100.10"
+	changed, err := recordUserIPChange(user.Id, "", ip) // history table unavailable
+	require.Error(t, err)
+	require.False(t, changed)
+	require.NoError(t, db.First(user, user.Id).Error)
+	require.Empty(t, user.LastIp)
+	require.NoError(t, db.AutoMigrate(&UserIPRecord{}))
+	changed, err = recordUserIPChange(user.Id, "", ip)
+	require.NoError(t, err)
+	require.True(t, changed)
+}
+
+func TestUserIPChangeConcurrentSQLite(t *testing.T) {
+	db := openRiskFixtureDB(t, TestDBDialectSQLite)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(1) // SQLite has one writer; workers share the stale cache snapshot.
+	require.NoError(t, db.AutoMigrate(&User{}, &UserIPRecord{}))
+	user := createRiskTestUser(t, "ip_concurrent", common.RoleCommonUser, common.UserStatusEnabled)
+	type outcome struct {
+		changed bool
+		err     error
+	}
+	const workers = 8
+	results := make(chan outcome, workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			changed, err := recordUserIPChange(user.Id, "", "::ffff:192.0.2.1")
+			results <- outcome{changed, err}
+		}()
+	}
+	writes := 0
+	var firstErr error
+	for i := 0; i < workers; i++ {
+		result := <-results
+		if result.changed {
+			writes++
+		}
+		if firstErr == nil {
+			firstErr = result.err
+		}
+	}
+	require.NoError(t, firstErr)
+	require.Equal(t, 1, writes)
+	var records []UserIPRecord
+	require.NoError(t, db.Find(&records).Error)
+	require.Len(t, records, 1)
+	require.Equal(t, "192.0.2.1", records[0].Ip)
+}
+
 func TestUserIPRecordMySQL(t *testing.T) {
 	if os.Getenv("TEST_MYSQL_DSN") == "" {
 		t.Skip("TEST_MYSQL_DSN is not set")
@@ -82,6 +136,20 @@ func runUserIPRecordTest(t *testing.T, dialect TestDBDialect) {
 	require.NoError(t, db.First(&updatedUser, user.Id).Error)
 	require.Equal(t, "203.0.113.10", updatedUser.LastIp)
 	require.NotZero(t, updatedUser.LastIpAt)
+
+	// Another request started with the same stale cache entry. Neither the
+	// last-IP timestamp nor the history row may be refreshed a second time.
+	require.NoError(t, db.Model(user).Update("last_ip_at", 123).Error)
+	require.NoError(t, db.Model(&UserIPRecord{}).Where("user_id = ?", user.Id).Update("last_seen_at", 123).Error)
+	changed, err = recordUserIPChange(user.Id, "", "::ffff:203.0.113.10")
+	require.NoError(t, err)
+	require.False(t, changed)
+	require.NoError(t, db.First(&updatedUser, user.Id).Error)
+	require.EqualValues(t, 123, updatedUser.LastIpAt)
+	require.EqualValues(t, 123, loadRecord("203.0.113.10").LastSeenAt)
+	require.Empty(t, changedUserIP("203.0.113.10", "::ffff:203.0.113.10"))
+	require.Empty(t, changedUserIP("203.0.113.10", "203.0.113.10"))
+	require.Empty(t, changedUserIP("203.0.113.10", "invalid"))
 
 	changed, err = recordUserIPChange(user.Id, "203.0.113.10", "203.0.113.10")
 	require.NoError(t, err)

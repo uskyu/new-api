@@ -20,12 +20,8 @@ func ensureAgentTestTables(t *testing.T) {
 	if commonGroupCol == "" {
 		commonGroupCol = riskGroupColumn()
 	}
-	// Mirror the production migration order: legacy incompatible indexes are
-	// dropped before AutoMigrate rewrites column types. Running AutoMigrate
-	// alone against a database left over from the risk build would fail with
-	// MySQL error 1170 on top_ups.status.
-	require.NoError(t, dropLegacyRiskCompositeIndexes())
-	require.NoError(t, db.AutoMigrate(&User{}, &UserIPRecord{}, &UserBanBatch{}, &TopUp{}, &AgentRebateGroup{}, &AgentProfile{}, &AgentPromoLink{}, &AgentRebateRecord{}, &AgentRedemptionRebateRecord{}, &Redemption{}))
+	require.NoError(t, checkTopUpStatusSchema(db))
+	require.NoError(t, db.AutoMigrate(&User{}, &UserIPRecord{}, &UserBanBatch{}, TopUpSchemaModel(db), &AgentRebateGroup{}, &AgentProfile{}, &AgentPromoLink{}, &AgentRebateRecord{}, &AgentRedemptionRebateRecord{}, &Redemption{}))
 	require.NoError(t, db.AutoMigrate(&AgentRebateAdjustment{}, &AgentRelationship{}, &AgentUpgradeRequest{}, &AgentWithdrawAccount{}, &AgentWithdrawRequest{}, &AgentBalanceLedger{}, &Log{}))
 	require.NoError(t, db.AutoMigrate(&ErrorUserHandlingState{}, &ErrorUserHandlingHistory{}))
 	// The per-test cleanup below runs after the shared DB connection is closed,

@@ -10,6 +10,7 @@ import (
 
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
 )
 
 type TopUp struct {
@@ -21,13 +22,58 @@ type TopUp struct {
 	PaymentMethod string  `json:"payment_method" gorm:"type:varchar(50)"`
 	CreateTime    int64   `json:"create_time"`
 	CompleteTime  int64   `json:"complete_time"`
-	// Status intentionally keeps the historical declaration: no explicit type
-	// and no index. GORM maps an untyped indexed string to varchar(191) and an
-	// untyped non-indexed one to longtext, so adding an index here made older
-	// releases (which still map it to longtext) fail with MySQL error 1170 on
-	// downgrade. The legacy (user_id, status) index is dropped by a pre-schema
-	// migration so both directions stay migration-safe.
-	Status string `json:"status"`
+	Status        string  `json:"status"`
+}
+
+// The first risk build (6b622f7) indexed status, making it varchar(191) on
+// MySQL. Other builds created longtext. Never convert either shape on startup:
+// an indexed TEXT conversion fails with 1170, and narrowing may lose data.
+// Shadow only the migration field; all runtime reads/writes still use TopUp.
+// Rolling back to a build that changes the other shape is NOT DDL-safe.
+type existingTopUpSchema struct {
+	TopUp
+	Status string `gorm:"-:migration"`
+}
+
+func (existingTopUpSchema) TableName(namer schema.Namer) string {
+	return namer.TableName("TopUp")
+}
+
+// glebarez/sqlite v1.9 can mistake the separate non-unique trade_no index
+// for a missing UNIQUE constraint, rebuilding top_ups on every restart.
+// Shield this field only when an unconditional single-column UNIQUE exists.
+type sqliteTopUpSchema struct {
+	TopUp
+	TradeNo string `gorm:"-:migration"`
+}
+
+func (sqliteTopUpSchema) TableName(namer schema.Namer) string {
+	return namer.TableName("TopUp")
+}
+
+// TopUpSchemaModel is the shared AutoMigrate input for startup and standalone
+// schema initializers. Do not pass an unguarded TopUp to AutoMigrate on MySQL.
+func TopUpSchemaModel(db *gorm.DB) any {
+	if db == nil {
+		return &TopUp{}
+	}
+	switch db.Dialector.Name() {
+	case "mysql":
+		if db.Migrator().HasColumn(&TopUp{}, "status") {
+			return &existingTopUpSchema{}
+		}
+	case "sqlite":
+		var unique bool
+		if err := db.Raw(`SELECT EXISTS (
+			SELECT 1 FROM pragma_index_list(?) i JOIN pragma_index_info(i.name) c
+			WHERE i.[unique] = 1 AND i.partial = 0 GROUP BY i.name
+			HAVING COUNT(*) = 1 AND MAX(c.name) = 'trade_no'
+		)`, db.NamingStrategy.TableName("TopUp")).Scan(&unique).Error; err == nil && unique {
+			return &sqliteTopUpSchema{}
+		}
+	}
+	// New tables need all actual columns, not migration-only shadows.
+	return &TopUp{}
 }
 
 var ErrPaymentMethodMismatch = errors.New("payment method mismatch")

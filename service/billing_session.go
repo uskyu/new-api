@@ -1,10 +1,13 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -76,6 +79,26 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	return tokenErr
 }
 
+var pendingBillingRefunds atomic.Int64
+
+// WaitBillingRefunds waits only for refunds already dispatched by HTTP handlers.
+// Poll only during shutdown; a stuck refund must not leave a waiter behind.
+func WaitBillingRefunds(ctx context.Context) error {
+	if pendingBillingRefunds.Load() == 0 {
+		return nil
+	}
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for pendingBillingRefunds.Load() > 0 {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%d billing refunds still pending: %w", pendingBillingRefunds.Load(), ctx.Err())
+		case <-ticker.C:
+		}
+	}
+	return nil
+}
+
 // Refund 退还所有预扣费，幂等安全，异步执行。
 func (s *BillingSession) Refund(c *gin.Context) {
 	s.mu.Lock()
@@ -99,7 +122,9 @@ func (s *BillingSession) Refund(c *gin.Context) {
 	tokenConsumed := s.tokenConsumed
 	funding := s.funding
 
+	pendingBillingRefunds.Add(1)
 	gopool.Go(func() {
+		defer pendingBillingRefunds.Add(-1)
 		// 1) 退还资金来源
 		if err := funding.Refund(); err != nil {
 			common.SysLog("error refunding billing source: " + err.Error())

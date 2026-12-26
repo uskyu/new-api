@@ -262,11 +262,11 @@ const FilterBatchModal = ({
             <Tag color='white' shape='circle'>
               {t('跳过')}: {result.skipped ?? '-'}
             </Tag>
-            {result.batch_id ? (
-              <Tag color='blue' shape='circle'>
-                {t('批次ID')}: #{result.batch_id}
+            {(result.batch_ids || [result.batch_id]).filter(Boolean).map((id) => (
+              <Tag key={id} color='blue' shape='circle'>
+                {t('批次ID')}: #{id}
               </Tag>
-            ) : null}
+            ))}
           </div>
           {Array.isArray(result.skipped_users) &&
           result.skipped_users.length > 0 ? (

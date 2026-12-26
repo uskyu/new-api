@@ -1,17 +1,50 @@
 package model
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"gorm.io/gorm"
 )
 
 const (
-	riskSharedIPMinUsers  = 2
-	riskSharedIPUserLimit = 50
+	riskSharedIPMinUsers    = 2
+	riskSharedIPUserLimit   = 50
+	riskInviterPreviewLimit = 3
+	riskPreviewUserColumns  = "u.id, u.username, u.display_name, u.email, u.status, u.quota"
 )
+
+// Singleflight merges identical pages. Bound distinct cold filters as well,
+// so a burst in the workbench cannot occupy the relay's whole DB pool.
+var riskAggregateSlots = make(chan struct{}, 3)
+
+func riskAggregateDB() (*gorm.DB, func(), error) {
+	select {
+	case riskAggregateSlots <- struct{}{}:
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		return DB.WithContext(ctx), func() {
+			cancel()
+			<-riskAggregateSlots
+		}, nil
+	default:
+		return nil, nil, errors.New("risk queries busy; retry shortly")
+	}
+}
+
+// A page has at most 100 groups. Each branch has its own ORDER BY/LIMIT,
+// wrapped in a derived table for SQLite and MySQL 5.7 (no window functions).
+// Join only the bounded IDs, not every user in a large group.
+func riskPreviewQuery(db *gorm.DB, branches []any) *gorm.DB {
+	const part = "SELECT * FROM (?) AS sample"
+	union := part + strings.Repeat(" UNION ALL "+part, len(branches)-1)
+	return db.Table("("+union+") AS r", branches...).
+		Joins("JOIN users AS u ON u.id = r.user_id AND u.deleted_at IS NULL")
+}
 
 // RiskOverview aggregates risk-control counters without scanning logs.
 type RiskOverview struct {
@@ -98,13 +131,18 @@ func normalizeRiskPage(page, pageSize int) (int, int) {
 
 // GetRiskOverview returns the aggregate counters shown on the risk overview.
 func GetRiskOverview() (*RiskOverview, error) {
+	db, release, dbErr := riskAggregateDB()
+	if dbErr != nil {
+		return nil, dbErr
+	}
+	defer release()
 	overview := &RiskOverview{}
 
 	var ipAggregate struct {
 		TrackedUsers int64 `gorm:"column:tracked_users"`
 		TrackedIPs   int64 `gorm:"column:tracked_ips"`
 	}
-	if err := DB.Table("user_ip_records").
+	if err := db.Table("user_ip_records").
 		Select("COUNT(DISTINCT user_id) AS tracked_users, COUNT(DISTINCT ip) AS tracked_ips").
 		Scan(&ipAggregate).Error; err != nil {
 		return nil, err
@@ -112,21 +150,21 @@ func GetRiskOverview() (*RiskOverview, error) {
 	overview.TrackedUsers = ipAggregate.TrackedUsers
 	overview.TrackedIPs = ipAggregate.TrackedIPs
 
-	sharedIPQuery := DB.Table("user_ip_records").
+	sharedIPQuery := db.Table("user_ip_records").
 		Select("ip").
 		Group("ip").
 		Having("COUNT(DISTINCT user_id) >= ?", riskSharedIPMinUsers)
 	var sharedAggregate struct {
 		Count int64 `gorm:"column:count"`
 	}
-	if err := DB.Table("(?) AS t", sharedIPQuery).
+	if err := db.Table("(?) AS t", sharedIPQuery).
 		Select("COUNT(*) AS count").
 		Scan(&sharedAggregate).Error; err != nil {
 		return nil, err
 	}
 	overview.SharedIPGroups = sharedAggregate.Count
 
-	if err := DB.Model(&User{}).
+	if err := db.Model(&User{}).
 		Where("inviter_id > 0").
 		Distinct("inviter_id").
 		Count(&overview.InviterCount).Error; err != nil {
@@ -136,7 +174,7 @@ func GetRiskOverview() (*RiskOverview, error) {
 	var activeAggregate struct {
 		Count int64 `gorm:"column:count"`
 	}
-	if err := DB.Table("user_ip_records").
+	if err := db.Table("user_ip_records").
 		Where("last_seen_at >= ?", common.GetTimestamp()-86400).
 		Select("COUNT(*) AS count").
 		Scan(&activeAggregate).Error; err != nil {
@@ -148,13 +186,18 @@ func GetRiskOverview() (*RiskOverview, error) {
 
 // GetRiskSharedIPs lists IPs used by at least minUsers distinct users.
 func GetRiskSharedIPs(ip, keyword, banState string, minUsers int, active24h bool, sortBy, order string, page, pageSize int) ([]*RiskSharedIPItem, int64, error) {
+	db, release, dbErr := riskAggregateDB()
+	if dbErr != nil {
+		return nil, 0, dbErr
+	}
+	defer release()
 	if minUsers < riskSharedIPMinUsers {
 		minUsers = riskSharedIPMinUsers
 	}
 	page, pageSize = normalizeRiskPage(page, pageSize)
 	items := make([]*RiskSharedIPItem, 0)
 
-	base := DB.Table("user_ip_records").
+	base := db.Table("user_ip_records").
 		Select("ip, COUNT(DISTINCT user_id) AS user_count, COUNT(*) AS record_count, MIN(first_seen_at) AS first_seen_at, MAX(last_seen_at) AS last_seen_at").
 		Group("ip").
 		Having("COUNT(DISTINCT user_id) >= ?", minUsers)
@@ -170,7 +213,7 @@ func GetRiskSharedIPs(ip, keyword, banState string, minUsers int, active24h bool
 		base = base.Having("MAX(last_seen_at) >= ?", common.GetTimestamp()-86400)
 	}
 
-	outer := DB.Table("(?) AS t", base)
+	outer := db.Table("(?) AS t", base)
 	if ip != "" {
 		outer = outer.Where("t.ip LIKE ?", "%"+ip+"%")
 	}
@@ -231,7 +274,7 @@ func GetRiskSharedIPs(ip, keyword, banState string, minUsers int, active24h bool
 		Ip          string `gorm:"column:ip"`
 		BannedCount int64  `gorm:"column:banned_count"`
 	}
-	if err := DB.Table("user_ip_records AS r").
+	if err := db.Table("user_ip_records AS r").
 		Select("r.ip AS ip, COUNT(DISTINCT CASE WHEN u.status = ? THEN u.id END) AS banned_count", common.UserStatusDisabled).
 		Joins("JOIN users u ON u.id = r.user_id").
 		Where("r.ip IN ?", ips).
@@ -241,22 +284,21 @@ func GetRiskSharedIPs(ip, keyword, banState string, minUsers int, active24h bool
 		return nil, 0, err
 	}
 
-	var userRows []struct {
-		Ip          string `gorm:"column:ip"`
-		Id          int    `gorm:"column:id"`
-		Username    string `gorm:"column:username"`
-		DisplayName string `gorm:"column:display_name"`
-		Email       string `gorm:"column:email"`
-		Status      int    `gorm:"column:status"`
-		Quota       int    `gorm:"column:quota"`
+	// Keep the original ranking: even deleted or missing users consume a slot
+	// in the first 50 records. The (ip, user_id) index serves each range.
+	branches := make([]any, 0, len(ips))
+	for _, ip := range ips {
+		branches = append(branches, db.Table("user_ip_records").
+			Select("ip, user_id").Where("ip = ?", ip).
+			Order("user_id ASC").Limit(riskSharedIPUserLimit))
 	}
-	if err := DB.Table("user_ip_records AS r").
-		Select("r.ip AS ip, u.id AS id, u.username AS username, u.display_name AS display_name, u.email AS email, u.status AS status, u.quota AS quota").
-		Joins("JOIN users u ON u.id = r.user_id").
-		Where("r.ip IN ?", ips).
-		Where("u.deleted_at IS NULL").
-		Where("(SELECT COUNT(*) FROM user_ip_records r4 WHERE r4.ip = r.ip AND r4.user_id < r.user_id) < ?", riskSharedIPUserLimit).
-		Order("r.ip ASC, u.id ASC").
+	var userRows []struct {
+		Ip               string
+		RiskSharedIPUser `gorm:"embedded"`
+	}
+	if err := riskPreviewQuery(db, branches).
+		Select("r.ip, " + riskPreviewUserColumns).
+		Order("r.ip ASC, r.user_id ASC").
 		Scan(&userRows).Error; err != nil {
 		return nil, 0, err
 	}
@@ -267,14 +309,7 @@ func GetRiskSharedIPs(ip, keyword, banState string, minUsers int, active24h bool
 	}
 	userMap := make(map[string][]RiskSharedIPUser, len(items))
 	for _, row := range userRows {
-		userMap[row.Ip] = append(userMap[row.Ip], RiskSharedIPUser{
-			Id:          row.Id,
-			Username:    row.Username,
-			DisplayName: row.DisplayName,
-			Email:       row.Email,
-			Status:      row.Status,
-			Quota:       row.Quota,
-		})
+		userMap[row.Ip] = append(userMap[row.Ip], row.RiskSharedIPUser)
 	}
 	for _, item := range items {
 		item.BannedCount = bannedMap[item.Ip]
@@ -288,13 +323,18 @@ func GetRiskSharedIPs(ip, keyword, banState string, minUsers int, active24h bool
 
 // GetRiskInviters lists inviters with aggregated invitee counters.
 func GetRiskInviters(keyword, banState string, minInvites int, sortBy, order string, page, pageSize int) ([]*RiskInviterItem, int64, error) {
+	db, release, dbErr := riskAggregateDB()
+	if dbErr != nil {
+		return nil, 0, dbErr
+	}
+	defer release()
 	if minInvites < 1 {
 		minInvites = 1
 	}
 	page, pageSize = normalizeRiskPage(page, pageSize)
 	items := make([]*RiskInviterItem, 0)
 
-	base := DB.Table("users AS invitee").
+	base := db.Table("users AS invitee").
 		Select("inviter.id AS inviter_id, inviter.username AS username, inviter.display_name AS display_name, inviter.email AS email, inviter.status AS status, inviter.quota AS quota, inviter.created_at AS created_at, COUNT(*) AS invitee_count, COALESCE(SUM(CASE WHEN invitee.status = ? THEN 1 ELSE 0 END), 0) AS banned_invitee_count, MAX(invitee.created_at) AS last_invite_at", common.UserStatusDisabled).
 		Joins("JOIN users AS inviter ON inviter.id = invitee.inviter_id").
 		Where("invitee.inviter_id > 0").
@@ -312,7 +352,7 @@ func GetRiskInviters(keyword, banState string, minInvites int, sortBy, order str
 		base = base.Where("inviter.status = ?", common.UserStatusDisabled)
 	}
 
-	outer := DB.Table("(?) AS t", base)
+	outer := db.Table("(?) AS t", base)
 	var total int64
 	if err := outer.Count(&total).Error; err != nil {
 		return nil, 0, err
@@ -346,18 +386,32 @@ func GetRiskInviters(keyword, banState string, minInvites int, sortBy, order str
 	if err != nil {
 		return nil, 0, err
 	}
+	if len(items) == 0 {
+		return items, total, nil
+	}
+	branches := make([]any, 0, len(items))
+	byInviter := make(map[int]*RiskInviterItem, len(items))
 	for _, item := range items {
-		if err := DB.Model(&User{}).
-			Select("id, username, display_name, email, status, quota").
+		item.Invitees = make([]RiskSharedIPUser, 0, riskInviterPreviewLimit)
+		byInviter[item.InviterId] = item
+		// Unlike IP ranking, only non-deleted ordinary invitees take a slot.
+		branches = append(branches, db.Model(&User{}).
+			Select("inviter_id, id AS user_id").
 			Where("inviter_id = ? AND role = ?", item.InviterId, common.RoleCommonUser).
-			Order("id DESC").
-			Limit(3).
-			Find(&item.Invitees).Error; err != nil {
-			return nil, 0, err
-		}
-		if item.Invitees == nil {
-			item.Invitees = make([]RiskSharedIPUser, 0)
-		}
+			Order("id DESC").Limit(riskInviterPreviewLimit))
+	}
+	var rows []struct {
+		InviterId        int
+		RiskSharedIPUser `gorm:"embedded"`
+	}
+	if err := riskPreviewQuery(db, branches).
+		Select("r.inviter_id, " + riskPreviewUserColumns).
+		Order("r.inviter_id ASC, r.user_id DESC").Scan(&rows).Error; err != nil {
+		return nil, 0, err
+	}
+	for _, row := range rows {
+		item := byInviter[row.InviterId]
+		item.Invitees = append(item.Invitees, row.RiskSharedIPUser)
 	}
 	return items, total, nil
 }
@@ -405,13 +459,16 @@ func ResolveRiskInviterBatchUserIDs(inviterId int, includeInviter bool) ([]int, 
 	}
 	ids := make([]int, 0)
 	if err := DB.Model(&User{}).
-		Where("inviter_id = ? AND role = ?", inviterId, common.RoleCommonUser).
-		Order("id ASC").
+		Where("inviter_id = ? AND role = ? AND id > 0", inviterId, common.RoleCommonUser).
+		Order("id ASC").Limit(riskGroupBatchUserLimit+1).
 		Pluck("id", &ids).Error; err != nil {
 		return nil, err
 	}
 	if includeInviter {
-		ids = append([]int{inviterId}, ids...)
+		ids = UniquePositiveUserIDs(append([]int{inviterId}, ids...))
 	}
-	return UniquePositiveUserIDs(ids), nil
+	if len(ids) > riskGroupBatchUserLimit {
+		return nil, ErrRiskGroupBatchTooLarge
+	}
+	return ids, nil
 }

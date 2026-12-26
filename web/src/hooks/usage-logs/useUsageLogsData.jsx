@@ -606,6 +606,10 @@ export const useLogsData = () => {
         const isOk = ss.status === 'ok';
         const statusLabel = isOk ? '✓ ' + t('正常') : '✗ ' + t('异常');
         let streamValue = statusLabel + ' (' + (ss.end_reason || 'unknown') + ')';
+        if (ss.response_status) {
+          streamValue += ` · ${ss.response_status}`;
+          if (ss.direction) streamValue += ` · ${ss.direction}`;
+        }
         if (ss.error_count > 0) {
           streamValue += ` [${t('软错误')}: ${ss.error_count}]`;
         }
@@ -616,6 +620,18 @@ export const useLogsData = () => {
           key: t('流状态'),
           value: streamValue,
         });
+        if (!isOk && ss.response_status && ss.last_event_gap_ms != null) {
+          expandDataLocal.push({
+            key: t('SSE 事件'),
+            value: [
+              ss.last_event || '—',
+              `idle ${ss.last_event_gap_ms} ms`,
+              `max ${ss.max_event_gap_ms} ms`,
+              `↓ ${ss.data_bytes} B / ↑ ${ss.sent_bytes} B`,
+              `PING × ${ss.heartbeats}`,
+            ].join(' · '),
+          });
+        }
         if (Array.isArray(ss.errors) && ss.errors.length > 0) {
           expandDataLocal.push({
             key: t('流错误详情'),

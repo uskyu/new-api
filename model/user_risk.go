@@ -244,18 +244,26 @@ func GetRiskIPSummary(ip string) (*RiskIPSummary, error) {
 	return summary, nil
 }
 
-// ResolveRiskUserIDsByIP returns all distinct users seen with the given IP.
+const riskGroupBatchUserLimit = 5000
+
+var ErrRiskGroupBatchTooLarge = fmt.Errorf("matched user count exceeds the limit of %d", riskGroupBatchUserLimit)
+
+// ResolveRiskUserIDsByIP returns the entire batch or an error, never a prefix.
 func ResolveRiskUserIDsByIP(ip string) ([]int, error) {
 	ids := make([]int, 0)
 	if ip == "" {
 		return ids, nil
 	}
-	err := DB.Table("user_ip_records").
-		Where("ip = ?", ip).
-		Distinct().
-		Order("user_id ASC").
-		Pluck("user_id", &ids).Error
-	return ids, err
+	if err := DB.Table("user_ip_records").
+		Where("ip = ? AND user_id > 0", ip).
+		Distinct().Order("user_id ASC").Limit(riskGroupBatchUserLimit+1).
+		Pluck("user_id", &ids).Error; err != nil {
+		return nil, err
+	}
+	if len(ids) > riskGroupBatchUserLimit {
+		return nil, ErrRiskGroupBatchTooLarge
+	}
+	return ids, nil
 }
 
 // normalizeRiskFilter validates a filter and applies the documented status default.
