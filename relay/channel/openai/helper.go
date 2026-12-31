@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -36,6 +37,25 @@ func HandleStreamFormat(c *gin.Context, info *relaycommon.RelayInfo, data string
 	return nil
 }
 
+// Provider usage frames are cumulative, not deltas. Merge only the fields
+// exposed to Claude and never mutate the request's billing snapshot.
+func claudeUsageSnapshot(prior, incoming *dto.Usage) *dto.Usage {
+	if prior == nil {
+		return incoming
+	}
+	if incoming == nil {
+		return prior
+	}
+	merged := *incoming
+	merged.PromptTokens = cmp.Or(incoming.PromptTokens, prior.PromptTokens)
+	merged.CompletionTokens = cmp.Or(incoming.CompletionTokens, prior.CompletionTokens)
+	merged.PromptTokensDetails.CachedTokens = cmp.Or(incoming.PromptTokensDetails.CachedTokens, prior.PromptTokensDetails.CachedTokens)
+	merged.PromptTokensDetails.CachedCreationTokens = cmp.Or(incoming.PromptTokensDetails.CachedCreationTokens, prior.PromptTokensDetails.CachedCreationTokens)
+	merged.ClaudeCacheCreation5mTokens = cmp.Or(incoming.ClaudeCacheCreation5mTokens, prior.ClaudeCacheCreation5mTokens)
+	merged.ClaudeCacheCreation1hTokens = cmp.Or(incoming.ClaudeCacheCreation1hTokens, prior.ClaudeCacheCreation1hTokens)
+	return &merged
+}
+
 func handleClaudeFormat(c *gin.Context, data string, info *relaycommon.RelayInfo, finalUsage *dto.Usage) error {
 	var streamResponse dto.ChatCompletionsStreamResponse
 	if err := common.Unmarshal(common.StringToByteSlice(data), &streamResponse); err != nil {
@@ -47,10 +67,33 @@ func handleClaudeFormat(c *gin.Context, data string, info *relaycommon.RelayInfo
 	if info.ClaudeConvertInfo == nil {
 		info.ClaudeConvertInfo = &relaycommon.ClaudeConvertInfo{LastMessagesType: relaycommon.LastMessageTypeNone}
 	}
+	state := info.ClaudeConvertInfo
+	if state.Done {
+		return nil
+	}
+	// Chat can send a finish reason before its usage-only chunk. Forward
+	// content now, but keep the Claude message open for the trailing counters.
+	// A converted Responses terminal already has the authoritative outcome.
+	fromResponses := info.StreamStatus != nil && info.StreamStatus.Responses != nil
+	if !fromResponses && streamResponse.IsFinished() && streamResponse.Usage == nil && finalUsage == nil {
+		state.FinishReason = *streamResponse.Choices[0].FinishReason
+		streamResponse.Choices[0].FinishReason = nil
+	}
+	if streamResponse.Usage != nil {
+		state.Usage = claudeUsageSnapshot(state.Usage, streamResponse.Usage)
+	}
 	if finalUsage != nil {
-		info.ClaudeConvertInfo.Usage = finalUsage
-	} else if streamResponse.Usage != nil {
-		info.ClaudeConvertInfo.Usage = streamResponse.Usage
+		// Fill missing fields only; never replace observed usage with an estimate.
+		state.Usage = claudeUsageSnapshot(finalUsage, state.Usage)
+	}
+	if state.FinishReason != "" && (streamResponse.Usage != nil || finalUsage != nil) {
+		if len(streamResponse.Choices) == 0 {
+			streamResponse.Choices = []dto.ChatCompletionsStreamResponseChoice{{}}
+		}
+		streamResponse.Choices[0].FinishReason = common.GetPointer(state.FinishReason)
+	}
+	if streamResponse.IsFinished() {
+		streamResponse.Usage = state.Usage
 	}
 	// The buffered last chunk may also be the only chunk.
 	info.SendResponseCount++
