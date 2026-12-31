@@ -111,7 +111,8 @@ func (w *streamResponseWriter) Unwrap() http.ResponseWriter {
 type StreamScannerOptions struct {
 	FlushHeaders           bool
 	ClientGoneDrainTimeout time.Duration
-	Responses              bool // upstream uses Responses SSE, even when converting to Chat
+	Responses              bool   // parse JSON SSE documents and track Responses protocol status
+	BeforeSummary          func() // after workers join; allow converters to write the verified terminal event
 }
 
 func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo, dataHandler func(data string, sr *StreamResult)) {
@@ -460,6 +461,9 @@ mainLoop:
 	}
 
 	cleanup()
+	if options.BeforeSummary != nil {
+		options.BeforeSummary()
+	}
 	if p := info.StreamStatus.Responses; p != nil {
 		p.DownstreamBytes = max(0, c.Writer.Size()-initialSize)
 		p.IdleAtEnd = time.Since(p.LastEventAt)

@@ -2,6 +2,8 @@ package openai
 
 import (
 	"encoding/json"
+	"errors"
+	"net/http"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -14,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/types"
 
 	"github.com/samber/lo"
+	"github.com/tidwall/gjson"
 
 	"github.com/gin-gonic/gin"
 )
@@ -38,6 +41,9 @@ func handleClaudeFormat(c *gin.Context, data string, info *relaycommon.RelayInfo
 	if err := common.Unmarshal(common.StringToByteSlice(data), &streamResponse); err != nil {
 		return err
 	}
+	if issue := gjson.Get(data, "error"); issue.IsObject() || issue.Str != "" {
+		return errors.New("Chat stream returned an error")
+	}
 	if info.ClaudeConvertInfo == nil {
 		info.ClaudeConvertInfo = &relaycommon.ClaudeConvertInfo{LastMessagesType: relaycommon.LastMessageTypeNone}
 	}
@@ -48,7 +54,11 @@ func handleClaudeFormat(c *gin.Context, data string, info *relaycommon.RelayInfo
 	}
 	// The buffered last chunk may also be the only chunk.
 	info.SendResponseCount++
-	for _, resp := range service.StreamResponseOpenAI2Claude(&streamResponse, info) {
+	events, err := service.StreamResponseOpenAI2Claude(&streamResponse, info)
+	if err != nil {
+		return err
+	}
+	for _, resp := range events {
 		if err := helper.ClaudeData(c, *resp); err != nil {
 			return err
 		}
@@ -215,11 +225,27 @@ func HandleFinalResponse(c *gin.Context, info *relaycommon.RelayInfo, lastStream
 		helper.Done(c)
 
 	case types.RelayFormatClaude:
-		if err := handleClaudeFormat(c, lastStreamData, info, usage); err != nil {
-			logger.LogError(c, "error converting final Claude event: "+err.Error())
-			return
+		err := handleClaudeFormat(c, lastStreamData, info, usage)
+		if err == nil && !info.ClaudeConvertInfo.Done {
+			if info.StreamStatus != nil && info.StreamStatus.EndReason == relaycommon.StreamEndReasonDone {
+				reason := "stop"
+				if len(info.ClaudeConvertInfo.Tools) > 0 {
+					reason = "tool_calls"
+				}
+				stop := helper.GenerateStopResponse(responseId, createAt, model, reason)
+				var raw []byte
+				raw, err = common.Marshal(stop)
+				if err == nil {
+					err = handleClaudeFormat(c, string(raw), info, usage)
+				}
+			} else {
+				err = errors.New("Chat stream missing finish reason")
+			}
 		}
-		info.ClaudeConvertInfo.Done = true
+		if err != nil {
+			apiErr := types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+			helper.StreamErrorData(c, info.RelayFormat, apiErr, info)
+		}
 
 	case types.RelayFormatGemini:
 		var streamResponse dto.ChatCompletionsStreamResponse

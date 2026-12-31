@@ -11,30 +11,6 @@ import (
 	"github.com/samber/lo"
 )
 
-func normalizeChatImageURLToString(v any) any {
-	switch vv := v.(type) {
-	case string:
-		return vv
-	case map[string]any:
-		if url := common.Interface2String(vv["url"]); url != "" {
-			return url
-		}
-		return v
-	case dto.MessageImageUrl:
-		if vv.Url != "" {
-			return vv.Url
-		}
-		return v
-	case *dto.MessageImageUrl:
-		if vv != nil && vv.Url != "" {
-			return vv.Url
-		}
-		return v
-	default:
-		return v
-	}
-}
-
 func convertChatResponseFormatToResponsesText(reqFormat *dto.ResponseFormat) json.RawMessage {
 	if reqFormat == nil || strings.TrimSpace(reqFormat.Type) == "" {
 		return nil
@@ -80,6 +56,9 @@ func ChatCompletionsRequestToResponsesRequest(req *dto.GeneralOpenAIRequest) (*d
 	if req.Model == "" {
 		return nil, errors.New("model is required")
 	}
+	if req.RequiresChatAudio() {
+		return nil, errors.New("audio output and audio message history require a Chat Completions endpoint")
+	}
 	if lo.FromPtrOr(req.N, 1) > 1 {
 		return nil, fmt.Errorf("n>1 is not supported in responses compatibility mode")
 	}
@@ -102,12 +81,16 @@ func ChatCompletionsRequestToResponsesRequest(req *dto.GeneralOpenAIRequest) (*d
 				output = ""
 			} else if msg.IsStringContent() {
 				output = msg.StringContent()
+			} else if parts, found, err := responsesToolMedia(&msg); err != nil {
+				return nil, err
+			} else if found {
+				output = parts
 			} else {
-				if b, err := common.Marshal(msg.Content); err == nil {
-					output = string(b)
-				} else {
-					output = fmt.Sprintf("%v", msg.Content)
+				b, err := common.Marshal(msg.Content)
+				if err != nil {
+					return nil, err
 				}
+				output = string(b)
 			}
 
 			if callID == "" {
@@ -144,6 +127,9 @@ func ChatCompletionsRequestToResponsesRequest(req *dto.GeneralOpenAIRequest) (*d
 			parts := msg.ParseContent()
 			var sb strings.Builder
 			for _, part := range parts {
+				if part.Type == dto.ContentTypeInputAudio {
+					return nil, errors.New("audio is not supported in system instructions")
+				}
 				if part.Type == dto.ContentTypeText && strings.TrimSpace(part.Text) != "" {
 					if sb.Len() > 0 {
 						sb.WriteString("\n")
@@ -177,21 +163,15 @@ func ChatCompletionsRequestToResponsesRequest(req *dto.GeneralOpenAIRequest) (*d
 						"type": textType,
 						"text": part.Text,
 					})
-				case dto.ContentTypeImageURL:
-					contentParts = append(contentParts, map[string]any{
-						"type":      "input_image",
-						"image_url": normalizeChatImageURLToString(part.ImageUrl),
-					})
-				case dto.ContentTypeInputAudio:
-					contentParts = append(contentParts, map[string]any{
-						"type":        "input_audio",
-						"input_audio": part.InputAudio,
-					})
-				case dto.ContentTypeFile:
-					contentParts = append(contentParts, map[string]any{
-						"type": "input_file",
-						"file": part.File,
-					})
+				case dto.ContentTypeImageURL, dto.ContentTypeInputAudio, dto.ContentTypeFile:
+					if role != "user" && part.Type == dto.ContentTypeInputAudio {
+						return nil, errors.New("input_audio requires a user message or tool result")
+					}
+					converted, err := responsesMediaPart(part)
+					if err != nil {
+						return nil, err
+					}
+					contentParts = append(contentParts, converted)
 				case dto.ContentTypeVideoUrl:
 					contentParts = append(contentParts, map[string]any{
 						"type":      "input_video",
@@ -341,22 +321,24 @@ func ChatCompletionsRequestToResponsesRequest(req *dto.GeneralOpenAIRequest) (*d
 	}
 
 	out := &dto.OpenAIResponsesRequest{
-		Model:             req.Model,
-		Input:             inputRaw,
-		Instructions:      instructionsRaw,
-		Stream:            req.Stream,
-		Temperature:       req.Temperature,
-		FrequencyPenalty:  req.FrequencyPenalty,
-		PresencePenalty:   req.PresencePenalty,
-		Text:              textRaw,
-		ToolChoice:        toolChoiceRaw,
-		Tools:             toolsRaw,
-		TopP:              topP,
-		User:              req.User,
-		ParallelToolCalls: parallelToolCallsRaw,
-		Store:             req.Store,
-		Metadata:          req.Metadata,
-		PromptCacheKey:    promptCacheKeyRaw,
+		Model:                req.Model,
+		Input:                inputRaw,
+		Instructions:         instructionsRaw,
+		Stream:               req.Stream,
+		Temperature:          req.Temperature,
+		FrequencyPenalty:     req.FrequencyPenalty,
+		PresencePenalty:      req.PresencePenalty,
+		Text:                 textRaw,
+		ToolChoice:           toolChoiceRaw,
+		Tools:                toolsRaw,
+		TopP:                 topP,
+		User:                 req.User,
+		ParallelToolCalls:    parallelToolCallsRaw,
+		Store:                req.Store,
+		Metadata:             req.Metadata,
+		PromptCacheKey:       promptCacheKeyRaw,
+		PromptCacheRetention: req.PromptCacheRetention,
+		PromptCacheOptions:   req.PromptCacheOptions,
 	}
 	if req.MaxTokens != nil || req.MaxCompletionTokens != nil {
 		out.MaxOutputTokens = lo.ToPtr(maxOutputTokens)

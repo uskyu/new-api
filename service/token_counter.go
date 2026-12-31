@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"os"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
@@ -198,7 +199,11 @@ func EstimateRequestToken(c *gin.Context, meta *types.TokenCountMeta, info *rela
 		if err != nil {
 			return 0, fmt.Errorf("error parsing multipart form: %v", err)
 		}
+		defer multiForm.RemoveAll()
 		fileHeaders := multiForm.File["file"]
+		if len(fileHeaders) != 1 {
+			return 0, types.InputError("one audio file is required")
+		}
 		totalAudioToken := 0
 		for _, fileHeader := range fileHeaders {
 			file, err := fileHeader.Open()
@@ -210,7 +215,14 @@ func EstimateRequestToken(c *gin.Context, meta *types.TokenCountMeta, info *rela
 			ext := filepath.Ext(fileHeader.Filename)
 			duration, err := common.GetAudioDuration(c.Request.Context(), file, ext)
 			if err != nil {
-				return 0, fmt.Errorf("error getting audio duration: %v", err)
+				var storageErr *os.PathError
+				if errors.As(err, &storageErr) || errors.Is(err, os.ErrClosed) {
+					return 0, fmt.Errorf("error reading audio file: %w", err)
+				}
+				return 0, types.InputError("error getting audio duration: unsupported or invalid audio file")
+			}
+			if math.IsNaN(duration) || math.IsInf(duration, 0) || duration <= 0 || duration > 24*60*60 {
+				return 0, types.InputError("invalid audio duration")
 			}
 			audioTokens := common.QuotaFromFloat(math.Round(math.Ceil(duration) / 60.0 * 1000))
 			if audioTokens < 0 {
@@ -267,7 +279,7 @@ func EstimateRequestToken(c *gin.Context, meta *types.TokenCountMeta, info *rela
 			cachedData, err := LoadFileSource(c, file.Source, "token_counter")
 			if err != nil {
 				if shouldFetchFiles {
-					return 0, fmt.Errorf("error getting file type: %v", err)
+					return 0, fmt.Errorf("error getting file type: %w", err)
 				}
 				continue
 			}
@@ -282,14 +294,14 @@ func EstimateRequestToken(c *gin.Context, meta *types.TokenCountMeta, info *rela
 			if common.IsOpenAITextModel(model) {
 				token, err := getImageToken(c, file, model, info.IsStream)
 				if err != nil {
-					return 0, fmt.Errorf("error counting image token, media index[%d], identifier[%s], err: %v", i, file.GetIdentifier(), err)
+					return 0, fmt.Errorf("error counting image token, media index[%d]: %w", i, err)
 				}
 				tkm += token
 			} else {
 				tkm += 520
 			}
 		case types.FileTypeAudio:
-			tkm += 256
+			tkm += estimateInlineAudioTokens(file)
 		case types.FileTypeVideo:
 			tkm += 4096 * 2
 		case types.FileTypeFile:

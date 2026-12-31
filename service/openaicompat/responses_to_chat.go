@@ -71,6 +71,10 @@ func UsageFromResponsesUsage(src *dto.Usage) *dto.Usage {
 		usage.PromptTokensDetails.TextTokens = src.InputTokensDetails.TextTokens
 		usage.PromptTokensDetails.AudioTokens = src.InputTokensDetails.AudioTokens
 	}
+	if src.OutputTokensDetails != nil {
+		usage.CompletionTokenDetails.AudioTokens = src.OutputTokensDetails.AudioTokens
+		usage.CompletionTokenDetails.TextTokens = src.OutputTokensDetails.TextTokens
+	}
 	usage.CompletionTokenDetails.ReasoningTokens = src.ResponsesReasoningTokens()
 	return usage
 }

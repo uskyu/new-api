@@ -41,8 +41,18 @@ type ClaudeConvertInfo struct {
 	FinishReason     string
 	Done             bool
 
-	ToolCallBaseIndex      int
-	ToolCallMaxIndexOffset int
+	Started           bool
+	ToolCallBaseIndex int
+	ToolBytes         int
+	Tools             map[int]*ClaudeToolBlock
+	ToolIDs           map[string]int
+}
+
+type ClaudeToolBlock struct {
+	ID, Name string
+	Block    int
+	Started  bool
+	Args     strings.Builder
 }
 
 type RerankerInfo struct {
@@ -190,6 +200,9 @@ func (info *RelayInfo) InitChannelMeta(c *gin.Context) {
 	// Per-request state (stream errors, conversion diagnostics, billing
 	// accumulators) is deliberately left untouched.
 	info.SendResponseCount = 0
+	if info.RelayFormat == types.RelayFormatClaude {
+		info.ClaudeConvertInfo = &ClaudeConvertInfo{LastMessagesType: LastMessageTypeNone}
+	}
 
 	channelType := common.GetContextKeyInt(c, constant.ContextKeyChannelType)
 	paramOverride := common.GetContextKeyStringMap(c, constant.ContextKeyChannelParamOverride)

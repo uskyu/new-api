@@ -37,8 +37,12 @@ func decodeResponsesEvent(data string, native bool) (*dto.ResponsesStreamRespons
 			}
 		}
 	}
-	if event.Type == "" && gjson.Get(data, "error").IsObject() {
-		event.Type = "error"
+	for _, key := range []string{"error", "response.error"} {
+		value := gjson.Get(data, key)
+		if event.Type != "response.failed" && ((value.IsObject() && value.Raw != "{}") || strings.TrimSpace(value.Str) != "") {
+			event.Type = "error"
+			break
+		}
 	}
 	if event.Type == "" || len(event.Type) > 160 || strings.IndexFunc(event.Type, func(r rune) bool {
 		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-')
@@ -51,6 +55,21 @@ func decodeResponsesEvent(data string, native bool) (*dto.ResponsesStreamRespons
 	return &event, nil
 }
 
+// A JSON error in a successful upstream HTTP envelope is not a 200 completion.
+func responsesJSONError(response *dto.OpenAIResponsesResponse) *types.NewAPIError {
+	status := common.JsonRawMessageToString(response.Status)
+	if upstream := response.GetOpenAIError(); upstream != nil && (upstream.Message != "" || upstream.Type != "" || upstream.Code != nil) {
+		if upstream.Type == "" {
+			upstream.Type = "server_error"
+		}
+		return types.WithOpenAIError(*upstream, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+	}
+	if status == "failed" || status == "cancelled" || status == "canceled" {
+		return types.NewOpenAIError(errors.New("upstream response "+status), types.ErrorCodeBadResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+	}
+	return nil
+}
+
 // Standard errors use top-level fields, legacy ones use error or response.error.
 func responsesStreamError(data, outcome string) *types.NewAPIError {
 	obj := gjson.Parse(data)
@@ -61,6 +80,14 @@ func responsesStreamError(data, outcome string) *types.NewAPIError {
 		}
 	}
 	code, message := obj.Get("code").Str, obj.Get("message").Str
+	if message == "" {
+		for _, key := range []string{"response.error", "error"} {
+			if text := obj.Get(key).Str; text != "" {
+				message = text
+				break
+			}
+		}
+	}
 	if code == "" {
 		code = "upstream_" + outcome
 	}

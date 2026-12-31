@@ -48,6 +48,23 @@ func GetOpenAIChatCapabilities(model, effort string) OpenAIChatCapabilities {
 	return c
 }
 
+// Unknown aliases are not evidence that an explicit cache marker is unsupported.
+func RejectsOpenAIPromptCacheBreakpoints(model string) bool {
+	for _, base := range []string{
+		"gpt-3.5-turbo", "gpt-3.5-turbo-16k", "gpt-4", "gpt-4-32k", "gpt-4-turbo", "gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano", "gpt-4.5-preview",
+		"gpt-3.5-turbo-0613", "gpt-3.5-turbo-1106", "gpt-3.5-turbo-0125", "gpt-3.5-turbo-16k-0613", "gpt-4-0613", "gpt-4-32k-0613", "gpt-4-1106-preview", "gpt-4-0125-preview",
+		"o1", "o1-mini", "o1-preview", "o1-pro", "o3", "o3-mini", "o3-pro", "o3-deep-research", "o4-mini", "o4-mini-deep-research",
+		"gpt-5", "gpt-5-mini", "gpt-5-nano", "gpt-5-pro", "gpt-5-codex", "gpt-5-search-api", "gpt-5-chat-latest", "gpt-5.1-chat-latest", "gpt-5.2-chat-latest", "gpt-5.3-chat-latest",
+		"gpt-5.1", "gpt-5.1-codex", "gpt-5.1-codex-mini", "gpt-5.1-codex-max", "gpt-5.2", "gpt-5.2-pro", "gpt-5.2-codex", "gpt-5.3-codex",
+		"gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-5.4-pro", "gpt-5.5", "gpt-5.5-pro",
+	} {
+		if isOpenAIChatSnapshot(model, base) {
+			return true
+		}
+	}
+	return false
+}
+
 func isOpenAIChatSnapshot(model, base string) bool {
 	if model == base {
 		return true

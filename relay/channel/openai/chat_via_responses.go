@@ -34,12 +34,8 @@ func OaiResponsesToChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
 
-	status := common.JsonRawMessageToString(responsesResp.Status)
-	if status == "cancelled" || status == "canceled" {
-		return nil, types.NewOpenAIError(fmt.Errorf("upstream response cancelled"), types.ErrorCodeBadResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
-	}
-	if oaiError := responsesResp.GetOpenAIError(); oaiError != nil && oaiError.Type != "" {
-		return nil, types.WithOpenAIError(*oaiError, resp.StatusCode)
+	if apiErr := responsesJSONError(&responsesResp); apiErr != nil {
+		return nil, apiErr
 	}
 
 	chatId := helper.GetResponseID(c)
@@ -110,7 +106,7 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			return false
 		}
 		if err := HandleStreamFormat(c, info, string(chunkData), false, false); err != nil {
-			streamErr = types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)
+			streamErr = types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
 			return false
 		}
 		return true
@@ -140,9 +136,16 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			sr.Stop(streamErr)
 			return
 		}
+		if progress.Outcome != "" && info.RelayFormat == types.RelayFormatClaude && info.ClaudeConvertInfo != nil && state.Usage != nil {
+			info.ClaudeConvertInfo.Usage = state.Usage
+		}
 		for _, chunk := range chunks {
 			if !sendChatChunk(chunk) {
-				progress.WriteFailed = true
+				if info.RelayFormat == types.RelayFormatClaude && info.ClaudeConvertInfo != nil && !info.ClaudeConvertInfo.Done && c.Request.Context().Err() == nil {
+					progress.Outcome = "failed"
+				} else {
+					progress.WriteFailed = true
+				}
 				sr.Stop(streamErr)
 				return
 			}

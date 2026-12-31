@@ -72,7 +72,11 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 	adaptor.Init(info)
 
 	passThroughGlobal := model_setting.GetGlobalSettings().PassThroughRequestEnabled
-	if info.RelayMode == relayconstant.RelayModeChatCompletions &&
+	if info.ApiType == constant.APITypeCodex && request.RequiresChatAudio() {
+		return types.NewError(types.InputError("audio output and history require a native Chat Completions endpoint"), types.ErrorCodeConvertRequestFailed)
+	}
+	if info.RelayMode == relayconstant.RelayModeChatCompletions && !request.RequiresChatAudio() &&
+		info.ApiType != constant.APITypeAnthropic && info.ApiType != constant.APITypeGemini &&
 		!passThroughGlobal &&
 		!info.ChannelSetting.PassThroughBodyEnabled &&
 		service.ShouldChatCompletionsUseResponsesGlobal(info.ChannelId, info.ChannelType, info.OriginModelName) {
@@ -101,9 +105,7 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 			return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 		}
 		if common.DebugEnabled {
-			if debugBytes, bErr := storage.Bytes(); bErr == nil {
-				println("requestBody: ", string(debugBytes))
-			}
+			println("passthrough body bytes:", storage.Size())
 		}
 		info.UpstreamRequestBodySize = storage.Size()
 		info.UpstreamRequestGetBody = storage.NewReader
@@ -176,7 +178,7 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 			}
 		}
 
-		logger.LogDebug(c, fmt.Sprintf("text request body: %s", string(jsonData)))
+		logger.LogDebug(c, fmt.Sprintf("text request body: %d bytes", len(jsonData)))
 
 		requestBody = bytes.NewBuffer(jsonData)
 	}

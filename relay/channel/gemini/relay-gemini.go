@@ -618,7 +618,7 @@ func CovertOpenAI2Gemini(c *gin.Context, textRequest dto.GeneralOpenAIRequest, i
 				fileSource := types.NewBase64FileSource(part.GetFile().FileData, "")
 				base64Data, mimeType, err := service.GetBase64Data(c, fileSource, "formatting file for Gemini")
 				if err != nil {
-					return nil, fmt.Errorf("decode base64 file data failed: %s", err.Error())
+					return nil, fmt.Errorf("decode base64 file data failed: %w", err)
 				}
 				parts = append(parts, dto.GeminiPart{
 					InlineData: &dto.GeminiInlineData{
@@ -627,13 +627,14 @@ func CovertOpenAI2Gemini(c *gin.Context, textRequest dto.GeneralOpenAIRequest, i
 					},
 				})
 			} else if part.Type == dto.ContentTypeInputAudio {
-				if part.GetInputAudio().Data == "" {
-					return nil, fmt.Errorf("only base64 audio is supported in gemini")
+				audio := part.GetInputAudio()
+				if audio == nil || audio.Data == "" || dto.InputAudioMimeType(audio.Format) == "" {
+					return nil, types.InputError("Gemini requires inline audio data and format")
 				}
-				audioSource := types.NewBase64FileSource(part.GetInputAudio().Data, "audio/"+part.GetInputAudio().Format)
+				audioSource := types.NewBase64FileSource(audio.Data, dto.InputAudioMimeType(audio.Format))
 				base64Data, mimeType, err := service.GetBase64Data(c, audioSource, "formatting audio for Gemini")
 				if err != nil {
-					return nil, fmt.Errorf("decode base64 audio data failed: %s", err.Error())
+					return nil, fmt.Errorf("decode base64 audio data failed: %w", err)
 				}
 				parts = append(parts, dto.GeminiPart{
 					InlineData: &dto.GeminiInlineData{

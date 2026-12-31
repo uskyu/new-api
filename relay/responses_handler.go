@@ -80,6 +80,9 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 	adaptor.Init(info)
 	var requestBody io.Reader
 	if model_setting.GetGlobalSettings().PassThroughRequestEnabled || info.ChannelSetting.PassThroughBodyEnabled {
+		if info.ApiType == appconstant.APITypeAnthropic || info.ApiType == appconstant.APITypeGemini {
+			return types.NewError(types.InputError("Responses requires protocol conversion on native Claude and Gemini channels; request body passthrough is incompatible"), types.ErrorCodeConvertRequestFailed)
+		}
 		storage, err := common.GetBodyStorage(c)
 		if err != nil {
 			return types.NewError(err, types.ErrorCodeReadRequestBodyFailed, types.ErrOptionWithSkipRetry())
@@ -88,6 +91,9 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 		info.UpstreamRequestGetBody = storage.NewReader
 		requestBody = common.ReaderOnly(storage)
 	} else {
+		if err := request.NormalizeInputAudio(); err != nil {
+			return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+		}
 		convertedRequest, err := adaptor.ConvertOpenAIResponsesRequest(c, info, *request)
 		if err != nil {
 			return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
@@ -113,7 +119,7 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 		}
 
 		if common.DebugEnabled {
-			println("requestBody: ", string(jsonData))
+			println("request body bytes:", len(jsonData))
 		}
 		requestBody = bytes.NewBuffer(jsonData)
 	}

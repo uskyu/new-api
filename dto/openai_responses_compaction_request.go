@@ -1,6 +1,7 @@
 package dto
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 
@@ -28,6 +29,9 @@ type OpenAIResponsesCompactionRequest struct {
 }
 
 func (r *OpenAIResponsesCompactionRequest) GetTokenCountMeta() *types.TokenCountMeta {
+	if bytes.Contains(r.Input, []byte(`"input_audio"`)) || bytes.Contains(r.Input, []byte(`"input_image"`)) {
+		return (&OpenAIResponsesRequest{Input: r.Input, Instructions: r.Instructions, Tools: r.Tools}).GetTokenCountMeta()
+	}
 	var parts []string
 	if len(r.Instructions) > 0 {
 		parts = append(parts, string(r.Instructions))

@@ -90,6 +90,7 @@ type ChatCompletionsStreamResponseChoiceDelta struct {
 	ReasoningContent *string            `json:"reasoning_content,omitempty"`
 	Reasoning        *string            `json:"reasoning,omitempty"`
 	Role             string             `json:"role,omitempty"`
+	Audio            json.RawMessage    `json:"audio,omitempty"`
 	ToolCalls        []ToolCallResponse `json:"tool_calls,omitempty"`
 }
 
@@ -123,7 +124,7 @@ type ToolCallResponse struct {
 	// Index is not nil only in chat completion chunk object
 	Index    *int             `json:"index,omitempty"`
 	ID       string           `json:"id,omitempty"`
-	Type     any              `json:"type"`
+	Type     any              `json:"type,omitempty"`
 	Function FunctionResponse `json:"function"`
 }
 
@@ -335,6 +336,10 @@ func (u *Usage) NormalizeResponsesUsage() {
 		u.PromptTokensDetails.TextTokens = u.InputTokensDetails.TextTokens
 		u.PromptTokensDetails.AudioTokens = u.InputTokensDetails.AudioTokens
 		u.PromptTokensDetails.ImageTokens = u.InputTokensDetails.ImageTokens
+	}
+	if u.OutputTokensDetails != nil {
+		u.CompletionTokenDetails.AudioTokens = u.OutputTokensDetails.AudioTokens
+		u.CompletionTokenDetails.TextTokens = u.OutputTokensDetails.TextTokens
 	}
 	reasoningTokens := u.ResponsesReasoningTokens()
 	if reasoningTokens != 0 {

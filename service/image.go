@@ -13,6 +13,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/types"
 
 	"golang.org/x/image/webp"
 )
@@ -24,21 +25,15 @@ func DecodeBase64ImageData(base64String string) (image.Config, string, string, e
 		base64String = base64String[idx+1:]
 	}
 
-	if len(base64String) == 0 {
-		return image.Config{}, "", "", errors.New("base64 string is empty")
-	}
-
-	// 将base64字符串解码为字节切片
-	decodedData, err := base64.StdEncoding.DecodeString(base64String)
+	decodedData, normalized, err := common.DecodeMediaBase64(base64String)
 	if err != nil {
-		fmt.Println("Error: Failed to decode base64 string")
-		return image.Config{}, "", "", fmt.Errorf("failed to decode base64 string: %s", err.Error())
+		return image.Config{}, "", "", types.InputError("failed to decode base64 image")
 	}
-
-	// 创建一个bytes.Buffer用于存储解码后的数据
-	reader := bytes.NewReader(decodedData)
-	config, format, err := getImageConfig(reader)
-	return config, format, base64String, err
+	config, format, err := getImageConfig(bytes.NewReader(decodedData))
+	if err != nil {
+		return image.Config{}, "", "", types.InputError("unsupported image format")
+	}
+	return config, format, normalized, nil
 }
 
 func DecodeBase64FileData(base64String string) (string, string, error) {

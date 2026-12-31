@@ -1,13 +1,14 @@
 package service
 
 import (
-	"encoding/base64"
 	"fmt"
 	"strings"
+
+	"github.com/QuantumNous/new-api/common"
 )
 
 func parseAudio(audioBase64 string, format string) (duration float64, err error) {
-	audioData, err := base64.StdEncoding.DecodeString(audioBase64)
+	audioData, _, err := common.DecodeMediaBase64(audioBase64)
 	if err != nil {
 		return 0, fmt.Errorf("base64 decode error: %v", err)
 	}
@@ -38,11 +39,5 @@ func DecodeBase64AudioData(audioBase64 string) (string, error) {
 		audioBase64 = audioBase64[idx+1:]
 	}
 
-	// 解码 Base64 数据
-	_, err := base64.StdEncoding.DecodeString(audioBase64)
-	if err != nil {
-		return "", fmt.Errorf("base64 decode error: %v", err)
-	}
-
-	return audioBase64, nil
+	return common.NormalizeMediaBase64(audioBase64)
 }

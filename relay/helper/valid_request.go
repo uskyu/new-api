@@ -7,7 +7,9 @@ import (
 	"io"
 	"math"
 	"mime/multipart"
+	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 
@@ -21,6 +23,17 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+func RequestValidationError(err error) *types.NewAPIError {
+	if common.IsRequestBodyTooLargeError(err) || errors.Is(err, common.ErrRequestBodyTooLarge) {
+		return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusRequestEntityTooLarge, types.ErrOptionWithSkipRetry())
+	}
+	var fsErr *os.PathError
+	if errors.As(err, &fsErr) {
+		return types.NewError(errors.New("cannot access request body storage"), types.ErrorCodeReadRequestBodyFailed, types.ErrOptionWithSkipRetry())
+	}
+	return types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+}
 
 func GetAndValidateRequest(c *gin.Context, format types.RelayFormat) (request dto.Request, err error) {
 	relayMode := relayconstant.Path2RelayMode(c.Request.URL.Path)
@@ -71,6 +84,11 @@ func GetAndValidAudioRequest(c *gin.Context, relayMode int) (*dto.AudioRequest, 
 			return nil, errors.New("model is required")
 		}
 	default:
+		switch string(audioRequest.Stream) {
+		case "", "true", "false", `"true"`, `"false"`, `"1"`, `"0"`:
+		default:
+			return nil, errors.New("stream must be a boolean")
+		}
 		if audioRequest.Model == "" {
 			return nil, errors.New("model is required")
 		}
@@ -138,7 +156,7 @@ func GetAndValidateResponsesRequest(c *gin.Context) (*dto.OpenAIResponsesRequest
 	if request.Model == "" {
 		return nil, errors.New("model is required")
 	}
-	if request.Input == nil {
+	if request.Input == nil || common.GetJsonType(request.Input) == "null" {
 		return nil, errors.New("input is required")
 	}
 	if exceedsMaxTokensLimit(request.MaxOutputTokens) {
@@ -264,6 +282,22 @@ func GetAndValidOpenAIImageRequest(c *gin.Context, relayMode int) (*dto.ImageReq
 	return imageRequest, nil
 }
 
+func hasClaudeAudio(content any, includeTools bool) bool {
+	parts, _ := content.([]any)
+	for _, raw := range parts {
+		part, _ := raw.(map[string]any)
+		switch part["type"] {
+		case "audio", "input_audio":
+			return true
+		case "tool_result":
+			if includeTools && hasClaudeAudio(part["content"], false) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func GetAndValidateClaudeRequest(c *gin.Context) (textRequest *dto.ClaudeRequest, err error) {
 	textRequest = &dto.ClaudeRequest{}
 	err = common.UnmarshalBodyReusable(c, textRequest)
@@ -278,6 +312,11 @@ func GetAndValidateClaudeRequest(c *gin.Context) (textRequest *dto.ClaudeRequest
 	}
 	if exceedsMaxTokensLimit(textRequest.MaxTokens, textRequest.MaxTokensToSample) {
 		return nil, errors.New("max_tokens is invalid")
+	}
+	for _, msg := range textRequest.Messages {
+		if hasClaudeAudio(msg.Content, true) {
+			return nil, errors.New("Claude Messages does not support native audio blocks")
+		}
 	}
 
 	//if textRequest.Stream {

@@ -17,6 +17,7 @@ type AudioRequest struct {
 	ResponseFormat string          `json:"response_format,omitempty"`
 	Speed          *float64        `json:"speed,omitempty"`
 	StreamFormat   string          `json:"stream_format,omitempty"`
+	Stream         json.RawMessage `json:"stream,omitempty"` // multipart fields are strings; JSON sends booleans
 	Metadata       json.RawMessage `json:"metadata,omitempty"`
 }
 
@@ -32,7 +33,17 @@ func (r *AudioRequest) GetTokenCountMeta() *types.TokenCountMeta {
 }
 
 func (r *AudioRequest) IsStream(c *gin.Context) bool {
-	return r.StreamFormat == "sse"
+	if r.StreamFormat == "sse" {
+		return true
+	}
+	if c == nil || c.Request == nil || c.Request.URL == nil {
+		return false
+	}
+	switch c.Request.URL.Path {
+	case "/v1/audio/transcriptions", "/v1/audio/translations":
+		return string(r.Stream) == `"true"` || string(r.Stream) == "true" || string(r.Stream) == `"1"`
+	}
+	return false
 }
 
 func (r *AudioRequest) SetModelName(modelName string) {

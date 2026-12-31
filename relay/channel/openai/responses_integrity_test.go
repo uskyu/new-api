@@ -47,6 +47,8 @@ func TestResponsesTerminalIntegrity(t *testing.T) {
 		{"invalid json", `data: {"type":`, "terminal_missing", "terminal_missing"},
 		{"upstream error", `data: {"type":"error","message":"busy","code":"rate_limited"}`, "failed", "rate_limited"},
 		{"status failure", `data: {"type":"response.completed","response":{"status":"failed","error":{"message":"busy"}}}`, "failed", "busy"},
+		{"string error", `data: {"error":"backend unavailable"}`, "failed", "backend unavailable"},
+		{"hybrid error", `data: {"type":"response.completed","response":{"status":"completed"},"error":{"message":"not completed"}}`, "failed", "not completed"},
 		{"native failure", `data: {"type":"response.failed","response":{"status":"failed"}}`, "failed", "response.failed"},
 		{"incomplete", `data: {"type":"response.incomplete","response":{"status":"incomplete"}}`, "incomplete", "response.incomplete"},
 		{"cancelled", `data: {"type":"response.cancelled","response":{"status":"cancelled"}}`, "cancelled", "response.cancelled"},

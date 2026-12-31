@@ -94,6 +94,9 @@ func buildClaudeFileMessage(c *gin.Context, file *dto.MessageFile) (*dto.ClaudeM
 			Text: common.GetPointer(string(decodedData)),
 		}, nil
 	default:
+		if strings.HasPrefix(strings.ToLower(mimeType), "audio/") || strings.HasPrefix(strings.ToLower(mimeType), "video/") {
+			return nil, types.InputError("Claude Messages does not support audio or video files")
+		}
 		msg := fmt.Sprintf("claude: skip unsupported file content, filename=%q, mime=%q", file.FileName, mimeType)
 		if c != nil {
 			logger.LogInfo(c, msg)
@@ -105,6 +108,9 @@ func buildClaudeFileMessage(c *gin.Context, file *dto.MessageFile) (*dto.ClaudeM
 }
 
 func RequestOpenAI2ClaudeMessage(c *gin.Context, textRequest dto.GeneralOpenAIRequest) (*dto.ClaudeRequest, error) {
+	if textRequest.RequiresChatAudio() {
+		return nil, types.InputError("Claude Messages does not support audio output or audio history")
+	}
 	claudeTools := make([]any, 0, len(textRequest.Tools))
 
 	for _, tool := range textRequest.Tools {
@@ -284,10 +290,16 @@ func RequestOpenAI2ClaudeMessage(c *gin.Context, textRequest dto.GeneralOpenAIRe
 		switch textRequest.Stop.(type) {
 		case string:
 			claudeRequest.StopSequences = []string{textRequest.Stop.(string)}
+		case []string:
+			claudeRequest.StopSequences = textRequest.Stop.([]string)
 		case []interface{}:
 			stopSequences := make([]string, 0)
 			for _, stop := range textRequest.Stop.([]interface{}) {
-				stopSequences = append(stopSequences, stop.(string))
+				value, ok := stop.(string)
+				if !ok {
+					return nil, types.InputError("stop sequences must be strings")
+				}
+				stopSequences = append(stopSequences, value)
 			}
 			claudeRequest.StopSequences = stopSequences
 		}
@@ -297,6 +309,11 @@ func RequestOpenAI2ClaudeMessage(c *gin.Context, textRequest dto.GeneralOpenAIRe
 		Role: "tool",
 	}
 	for i, message := range textRequest.Messages {
+		for _, part := range message.ParseContent() {
+			if part.Type == dto.ContentTypeInputAudio || part.Type == dto.ContentTypeVideoUrl {
+				return nil, types.InputError("Claude Messages does not support audio or video input")
+			}
+		}
 		if message.Role == "" {
 			textRequest.Messages[i].Role = "user"
 		}
@@ -311,13 +328,13 @@ func RequestOpenAI2ClaudeMessage(c *gin.Context, textRequest dto.GeneralOpenAIRe
 			fmtMessage.ToolCalls = message.ToolCalls
 		}
 		if lastMessage.Role == message.Role && lastMessage.Role != "tool" {
-			if lastMessage.IsStringContent() && message.IsStringContent() {
+			if lastMessage.ToolCalls == nil && message.ToolCalls == nil && lastMessage.IsStringContent() && message.IsStringContent() {
 				fmtMessage.SetStringContent(strings.Trim(fmt.Sprintf("%s %s", lastMessage.StringContent(), message.StringContent()), "\""))
 				// delete last message
 				formatMessages = formatMessages[:len(formatMessages)-1]
 			}
 		}
-		if fmtMessage.Content == nil {
+		if fmtMessage.Content == nil && fmtMessage.ToolCalls == nil {
 			fmtMessage.SetStringContent("...")
 		}
 		formatMessages = append(formatMessages, fmtMessage)
@@ -428,7 +445,7 @@ func RequestOpenAI2ClaudeMessage(c *gin.Context, textRequest dto.GeneralOpenAIRe
 						}
 						base64Data, mimeType, err := service.GetBase64Data(c, source, "formatting image for Claude")
 						if err != nil {
-							return nil, fmt.Errorf("get file data failed: %s", err.Error())
+							return nil, fmt.Errorf("get file data failed: %w", err)
 						}
 						claudeMediaMessage.Source.MediaType = mimeType
 						claudeMediaMessage.Source.Data = base64Data
@@ -447,11 +464,12 @@ func RequestOpenAI2ClaudeMessage(c *gin.Context, textRequest dto.GeneralOpenAIRe
 				}
 				if message.ToolCalls != nil {
 					for _, toolCall := range message.ParseToolCalls() {
-						inputObj := make(map[string]any)
+						var inputObj json.RawMessage = []byte("{}")
 						if args := toolCall.Function.Arguments; args != "" {
-							if err := common.Unmarshal([]byte(args), &inputObj); err != nil {
-								common.SysLog("tool call function arguments is not a map[string]any: " + fmt.Sprintf("%v", toolCall.Function.Arguments))
+							if !gjson.Valid(args) || !gjson.Parse(args).IsObject() {
+								return nil, types.InputError("tool arguments must be a JSON object")
 							}
+							inputObj = json.RawMessage(args)
 						}
 						claudeMediaMessages = append(claudeMediaMessages, dto.ClaudeMediaMessage{
 							Type:  "tool_use",
@@ -1194,6 +1212,11 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 	}
 	var responseData []byte
 	switch info.RelayFormat {
+	case types.RelayFormatOpenAIResponses:
+		responseData, err = claudeResponsesJSON(c, info, &claudeResponse, data, claudeInfo.Usage)
+		if err != nil {
+			return types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+		}
 	case types.RelayFormatOpenAI:
 		openaiResponse := ResponseClaude2OpenAI(&claudeResponse)
 		openaiResponse.Usage = buildOpenAIStyleUsageFromClaudeUsage(claudeInfo.Usage)

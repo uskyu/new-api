@@ -129,9 +129,15 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	// 检查是否为音频模型
 	isAudioModel := strings.Contains(strings.ToLower(model), "audio")
 
+	var conversionErr error
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 		if lastStreamData != "" {
 			if err := HandleStreamFormat(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent); err != nil {
+				if info.RelayFormat == types.RelayFormatClaude {
+					conversionErr = err
+					sr.Stop(err)
+					return
+				}
 				common.SysLog("error handling stream format: " + err.Error())
 				sr.Error(err)
 			}
@@ -169,7 +175,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	shouldSendLastResp := true
 	if err := handleLastResponse(lastStreamData, &responseId, &createAt, &systemFingerprint, &model, &usage,
 		&containStreamUsage, info, &shouldSendLastResp); err != nil {
-		logger.LogError(c, fmt.Sprintf("error handling last response: %s, lastStreamData: [%s]", err.Error(), lastStreamData))
+		logger.LogError(c, fmt.Sprintf("error handling last response: %s", err.Error()))
 	}
 
 	if info.RelayFormat == types.RelayFormatOpenAI {
@@ -190,6 +196,14 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 
 	applyUsagePostProcessing(info, usage, common.StringToByteSlice(lastStreamData))
 
+	if conversionErr != nil {
+		apiErr := types.NewOpenAIError(conversionErr, types.ErrorCodeBadResponseBody, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+		if !info.StreamStatus.DownstreamStarted {
+			return nil, apiErr
+		}
+		helper.StreamErrorData(c, info.RelayFormat, apiErr, info)
+		return usage, nil
+	}
 	HandleFinalResponse(c, info, lastStreamData, responseId, createAt, model, systemFingerprint, usage, containStreamUsage)
 
 	return usage, nil
@@ -252,10 +266,10 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 				completionTokens += ctkm
 			}
 		}
-		simpleResponse.Usage = dto.Usage{
-			PromptTokens:     info.GetEstimatePromptTokens(),
-			CompletionTokens: completionTokens,
-			TotalTokens:      info.GetEstimatePromptTokens() + completionTokens,
+		simpleResponse.Usage.PromptTokens = info.GetEstimatePromptTokens()
+		simpleResponse.Usage.CompletionTokens = completionTokens
+		if simpleResponse.Usage.TotalTokens == 0 {
+			simpleResponse.Usage.TotalTokens = info.GetEstimatePromptTokens() + completionTokens
 		}
 		usageModified = true
 	}

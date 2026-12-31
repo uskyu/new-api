@@ -294,6 +294,7 @@ func loadFromBase64(base64String string, providedMimeType string) (*types.Cached
 	var cleanBase64 string
 
 	// 处理 data: 前缀
+	base64String = strings.TrimSpace(base64String)
 	if strings.HasPrefix(base64String, "data:") {
 		idx := strings.Index(base64String, ",")
 		if idx != -1 {
@@ -318,9 +319,9 @@ func loadFromBase64(base64String string, providedMimeType string) (*types.Cached
 		mimeType = providedMimeType
 	}
 
-	decodedData, err := base64.StdEncoding.DecodeString(cleanBase64)
+	decodedData, cleanBase64, err := common.DecodeMediaBase64(cleanBase64)
 	if err != nil {
-		return nil, fmt.Errorf("failed to decode base64 data: %w", err)
+		return nil, types.InputError("failed to decode base64 data")
 	}
 
 	base64Size := int64(len(cleanBase64))
@@ -378,6 +379,9 @@ func GetImageConfig(c *gin.Context, source *types.FileSource) (image.Config, str
 
 	config, format, err := decodeImageConfig(decodedData)
 	if err != nil {
+		if !source.IsURL() {
+			return image.Config{}, "", types.InputError("unsupported image data")
+		}
 		return image.Config{}, "", err
 	}
 

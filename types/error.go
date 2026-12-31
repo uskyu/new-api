@@ -239,6 +239,11 @@ func (e *NewAPIError) ToClaudeError() ClaudeError {
 	return result
 }
 
+// InputError identifies invalid client content, not a failed download, disk read or upstream call.
+type InputError string
+
+func (e InputError) Error() string { return string(e) }
+
 type NewAPIErrorOptions func(*NewAPIError)
 
 func NewError(err error, errorCode ErrorCode, ops ...NewAPIErrorOptions) *NewAPIError {
@@ -256,6 +261,11 @@ func NewError(err error, errorCode ErrorCode, ops ...NewAPIErrorOptions) *NewAPI
 		errorType:  ErrorTypeNewAPIError,
 		StatusCode: http.StatusInternalServerError,
 		errorCode:  errorCode,
+	}
+	var inputErr InputError
+	if (errorCode == ErrorCodeConvertRequestFailed || errorCode == ErrorCodeCountTokenFailed) && errors.As(err, &inputErr) {
+		e.StatusCode = http.StatusBadRequest
+		e.skipRetry = true
 	}
 	for _, op := range ops {
 		op(e)

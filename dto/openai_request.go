@@ -8,6 +8,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/samber/lo"
+	"github.com/tidwall/gjson"
 
 	"github.com/gin-gonic/gin"
 )
@@ -74,6 +75,7 @@ type GeneralOpenAIRequest struct {
 	Store json.RawMessage `json:"store,omitempty"`
 	// Used by OpenAI to cache responses for similar requests to optimize your cache hit rates. Replaces the user field
 	PromptCacheKey       string          `json:"prompt_cache_key,omitempty"`
+	PromptCacheOptions   json.RawMessage `json:"prompt_cache_options,omitempty"`
 	PromptCacheRetention json.RawMessage `json:"prompt_cache_retention,omitempty"`
 	LogitBias            json.RawMessage `json:"logit_bias,omitempty"`
 	Metadata             json.RawMessage `json:"metadata,omitempty"`
@@ -170,6 +172,7 @@ func (r *GeneralOpenAIRequest) GetTokenCountMeta() *types.TokenCountMeta {
 						}
 					case ContentTypeInputAudio:
 						meta.FileType = types.FileTypeAudio
+						meta.MimeType = source.MimeType
 					case ContentTypeFile:
 						meta.FileType = types.FileTypeFile
 					case ContentTypeVideoUrl:
@@ -304,6 +307,7 @@ type Message struct {
 	Prefix           *bool           `json:"prefix,omitempty"`
 	ReasoningContent *string         `json:"reasoning_content,omitempty"`
 	Reasoning        *string         `json:"reasoning,omitempty"`
+	Audio            json.RawMessage `json:"audio,omitempty"`
 	ToolCalls        json.RawMessage `json:"tool_calls,omitempty"`
 	ToolCallId       string          `json:"tool_call_id,omitempty"`
 	parsedContent    []MediaContent
@@ -399,11 +403,7 @@ func (m *MediaContent) ToFileSource() *types.FileSource {
 		if audio == nil || audio.Data == "" {
 			return nil
 		}
-		mimeType := ""
-		if audio.Format != "" {
-			mimeType = "audio/" + audio.Format
-		}
-		return createFileSourceWithMimeType(audio.Data, mimeType)
+		return types.NewBase64FileSource(audio.Data, InputAudioMimeType(audio.Format))
 	case ContentTypeFile:
 		file := m.GetFile()
 		if file == nil || file.FileData == "" {
@@ -490,14 +490,14 @@ func (m *Message) ParseToolCalls() []ToolCallRequest {
 		return nil
 	}
 	var toolCalls []ToolCallRequest
-	if err := json.Unmarshal(m.ToolCalls, &toolCalls); err == nil {
+	if err := common.Unmarshal(m.ToolCalls, &toolCalls); err == nil {
 		return toolCalls
 	}
 	return toolCalls
 }
 
 func (m *Message) SetToolCalls(toolCalls any) {
-	toolCallsJson, _ := json.Marshal(toolCalls)
+	toolCallsJson, _ := common.Marshal(toolCalls)
 	m.ToolCalls = toolCallsJson
 }
 
@@ -550,6 +550,9 @@ func (m *Message) IsStringContent() bool {
 func (m *Message) ParseContent() []MediaContent {
 	if m.Content == nil {
 		return nil
+	}
+	if parts, ok := m.Content.([]MediaContent); ok {
+		return parts
 	}
 	if len(m.parsedContent) > 0 {
 		return m.parsedContent
@@ -628,20 +631,10 @@ func (m *Message) ParseContent() []MediaContent {
 			})
 
 		case ContentTypeInputAudio:
-			if audioData, ok := contentItem["input_audio"].(map[string]interface{}); ok {
-				data, ok1 := audioData["data"].(string)
-				format, ok2 := audioData["format"].(string)
-				if ok1 && ok2 {
-					temp := &MessageInputAudio{
-						Data:   data,
-						Format: format,
-					}
-					contentList = append(contentList, MediaContent{
-						Type:       ContentTypeInputAudio,
-						InputAudio: temp,
-					})
-				}
-			}
+			audio, _ := contentItem["input_audio"].(map[string]any)
+			data, _ := audio["data"].(string)
+			format, _ := audio["format"].(string)
+			contentList = append(contentList, MediaContent{Type: ContentTypeInputAudio, InputAudio: &MessageInputAudio{Data: data, Format: format}})
 		case ContentTypeFile:
 			if fileData, ok := contentItem["file"].(map[string]interface{}); ok {
 				fileId, ok3 := fileData["file_id"].(string)
@@ -920,7 +913,9 @@ func (r *OpenAIResponsesRequest) GetTokenCountMeta() *types.TokenCountMeta {
 	if r.Input != nil {
 		inputs := r.ParseInput()
 		for _, input := range inputs {
-			if input.Type == "input_image" {
+			if input.Audio != nil {
+				fileMeta = append(fileMeta, input.Audio)
+			} else if input.Type == "input_image" {
 				if input.ImageUrl != "" {
 					fileMeta = append(fileMeta, &types.FileMeta{
 						FileType: types.FileTypeImage,
@@ -1004,101 +999,67 @@ type Input struct {
 }
 
 type MediaInput struct {
-	Type     string `json:"type"`
-	Text     string `json:"text,omitempty"`
-	FileUrl  string `json:"file_url,omitempty"`
-	ImageUrl string `json:"image_url,omitempty"`
-	Detail   string `json:"detail,omitempty"` // 仅 input_image 有效
+	Type     string          `json:"type"`
+	Text     string          `json:"text,omitempty"`
+	FileUrl  string          `json:"file_url,omitempty"`
+	ImageUrl string          `json:"image_url,omitempty"`
+	Detail   string          `json:"detail,omitempty"` // 仅 input_image 有效
+	Audio    *types.FileMeta `json:"-"`
 }
 
-// ParseInput parses the Responses API `input` field into a normalized slice of MediaInput.
-// Reference implementation mirrors Message.ParseContent:
-//   - input can be a string, treated as an input_text item
-//   - input can be an array of objects with a `type` field
-//     supported types: input_text, input_image, input_file
+// ParseInput only inspects protocol content blocks. Never tokenize inline
+// binary data or interpret application JSON inside a tool result as media.
 func (r *OpenAIResponsesRequest) ParseInput() []MediaInput {
-	if r.Input == nil {
-		return nil
-	}
-
-	var mediaInputs []MediaInput
-
-	// Try string first
-	// if str, ok := common.GetJsonType(r.Input); ok {
-	// 	inputs = append(inputs, MediaInput{Type: "input_text", Text: str})
-	// 	return inputs
-	// }
-	if common.GetJsonType(r.Input) == "string" {
-		var str string
-		_ = common.Unmarshal(r.Input, &str)
-		mediaInputs = append(mediaInputs, MediaInput{Type: "input_text", Text: str})
-		return mediaInputs
-	}
-
-	// Try array of parts
-	if common.GetJsonType(r.Input) == "array" {
-		var inputs []Input
-		_ = common.Unmarshal(r.Input, &inputs)
-		for _, input := range inputs {
-			if common.GetJsonType(input.Content) == "string" {
-				var str string
-				_ = common.Unmarshal(input.Content, &str)
-				mediaInputs = append(mediaInputs, MediaInput{Type: "input_text", Text: str})
-			}
-
-			if common.GetJsonType(input.Content) == "array" {
-				var array []any
-				_ = common.Unmarshal(input.Content, &array)
-				for _, itemAny := range array {
-					// Already parsed MediaContent
-					if media, ok := itemAny.(MediaInput); ok {
-						mediaInputs = append(mediaInputs, media)
-						continue
-					}
-
-					// Generic map
-					item, ok := itemAny.(map[string]any)
-					if !ok {
-						continue
-					}
-
-					typeVal, ok := item["type"].(string)
-					if !ok {
-						continue
-					}
-					switch typeVal {
-					case "input_text":
-						text, _ := item["text"].(string)
-						mediaInputs = append(mediaInputs, MediaInput{Type: "input_text", Text: text})
-					case "input_image":
-						// image_url may be string or object with url field
-						var imageUrl string
-						switch v := item["image_url"].(type) {
-						case string:
-							imageUrl = v
-						case map[string]any:
-							if url, ok := v["url"].(string); ok {
-								imageUrl = url
-							}
-						}
-						mediaInputs = append(mediaInputs, MediaInput{Type: "input_image", ImageUrl: imageUrl})
-					case "input_file":
-						// file_url may be string or object with url field
-						var fileUrl string
-						switch v := item["file_url"].(type) {
-						case string:
-							fileUrl = v
-						case map[string]any:
-							if url, ok := v["url"].(string); ok {
-								fileUrl = url
-							}
-						}
-						mediaInputs = append(mediaInputs, MediaInput{Type: "input_file", FileUrl: fileUrl})
-					}
-				}
-			}
+	var media []MediaInput
+	text := func(value string) {
+		if value != "" {
+			media = append(media, MediaInput{Type: "input_text", Text: value})
 		}
 	}
-
-	return mediaInputs
+	input := gjson.ParseBytes(r.Input)
+	if input.Type == gjson.String {
+		text(input.Str)
+		return media
+	}
+	if !input.IsArray() {
+		return nil
+	}
+	input.ForEach(func(_, item gjson.Result) bool {
+		switch item.Get("type").Str {
+		case "function_call", "custom_tool_call":
+			text(item.Get("name").Str)
+			text(item.Get("arguments").String())
+			text(item.Get("input").String())
+		}
+		content := responseItemContent(item)
+		if content.Type == gjson.String {
+			text(content.Str)
+		} else if content.IsArray() {
+			content.ForEach(func(_, part gjson.Result) bool {
+				switch part.Get("type").Str {
+				case "input_text", "output_text", "text":
+					text(part.Get("text").Str)
+				case "input_image", "input_file":
+					url := func(key string) string {
+						v := part.Get(key)
+						if v.IsObject() {
+							return v.Get("url").Str
+						}
+						return v.Str
+					}
+					media = append(media, MediaInput{Type: part.Get("type").Str, ImageUrl: url("image_url"), Detail: part.Get("detail").Str, FileUrl: url("file_url")})
+				case ContentTypeInputAudio:
+					data, format, rate := responseAudio(part)
+					file := &types.FileMeta{FileType: types.FileTypeAudio, MimeType: InputAudioMimeType(format), AudioSampleRate: rate}
+					if data != "" {
+						file.Source = types.NewBase64FileSource(data, file.MimeType)
+					}
+					media = append(media, MediaInput{Type: ContentTypeInputAudio, Audio: file})
+				}
+				return true
+			})
+		}
+		return true
+	})
+	return media
 }
